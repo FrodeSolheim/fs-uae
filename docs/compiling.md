@@ -1,16 +1,12 @@
 # Compiling FS-UAE
 
-These instructions are for you if you want to build your own version of FS-UAE
-for any reason.
+These instructions are for you if you want to build your own version of FS-UAE for any reason.
 
-Please note that the resulting build may not be built in a way that's suitable
-for distribution to other users. Often, you need to take additional steps to
-ensure that the packages work on systems with older operating system versions.
+Please note that the resulting build may not be built in a way that's suitable for distribution to other users. Often, you need to take additional steps to ensure that the packages work on systems with older operating system versions.
 
 ## Setting up a build environment
 
-First, you need to prepare your build environment. Instructions for several
-operating systems are listed below.
+First, you need to prepare your build environment. Instructions for several operating systems are listed below.
 
 ### Debian / Ubuntu
 
@@ -46,9 +42,7 @@ FIXME: Add portmidi
 
 ### Windows
 
-Install latest msys2-x86_64 from www.msys2.org/ and follow the installation
-instructions to get an updated MSYS2 installation. Then start
-`MSYS2 MinGW 64-bit`.
+Install latest msys2-x86_64 from www.msys2.org/ and follow the installation instructions to get an updated MSYS2 installation. Then start `MSYS2 MinGW 64-bit`.
 
 Install dependencies for bootstrapping and building FS-UAE:
 
@@ -60,27 +54,23 @@ Install dependencies for bootstrapping and building FS-UAE:
 
 ## macOS
 
-FIXME: Write new instructions for the fsdeps/ fsbuild scripts. Some build-time
-dependencies must be installed separately, for example via Homebrew:
+FIXME: Write new instructions for the fsdeps/ fsbuild scripts. Some build-time dependencies must be installed separately, for example via Homebrew:
 
     brew install autoconf automake cmake dos2unix libtool m4 meson pkg-config \
     wget
 
-Install homebrew from https://brew.sh (follow their instructions) and then open
-a new terminal.
+Install homebrew from https://brew.sh (follow their instructions) and then open a new terminal.
 
 Install dependencies for bootstrapping and building FS-UAE:
 
     brew install autoconf automake freetype gettext glew glib jpeg libmpeg2 \
     libpng libtool openal-soft pkg-config sdl2 sdl2_ttf zlib
 
-In order build FS-UAE itself, you need to have Apple's Xcode installed and
-command line tools for Xcode enabled.
+In order build FS-UAE itself, you need to have Apple's Xcode installed and command line tools for Xcode enabled.
 
 ## Configuring and building FS-UAE
 
-If you are using the git repository, you need to bootstrap with (skip if using
-source tarball):
+If you are using the git repository, you need to bootstrap with (skip if using source tarball):
 
     ./bootstrap
 
@@ -98,13 +88,9 @@ You can now run fs-uae from the source folder without installation:
 
 ### Configuration options
 
-The configure script can be used to enable some additional features (but they
-might not work or even compile) and disable default features.
+The configure script can be used to enable some additional features (but they might not work or even compile) and disable default features.
 
-Please note, the only _supported_ configuration is to build with the default
-option set or the ones listed below. Other options are provided for testing and
-debugging purposes - and also for your convenience, in the cases where it
-happens to work ;-).
+Please note, the only _supported_ configuration is to build with the default option set or the ones listed below. Other options are provided for testing and debugging purposes - and also for your convenience, in the cases where it happens to work ;-).
 
 Supported options:
 

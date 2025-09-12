@@ -1,13 +1,8 @@
 # Input actions
 
-Here are all the valid names for input actions listed. See
-[Input mapping](input-mapping.md) for information about how to use these action
-identifiers.
+Here are all the valid names for input actions listed. See [Input mapping](input-mapping.md) for information about how to use these action identifiers.
 
-Please note that not all actions are supported, and only digital actions are
-support for now (you cannot yet control the Amiga mouse properly with custom
-input mapping). The list will be updated later with more descriptions, and
-actions that are not supported will eventually be purged from this list.
+Please note that not all actions are supported, and only digital actions are support for now (you cannot yet control the Amiga mouse properly with custom input mapping). The list will be updated later with more descriptions, and actions that are not supported will eventually be purged from this list.
 
     action_none
 

@@ -35,6 +35,18 @@ void fsapp_main_handle_event(SDL_Event *event, bool copy_for_ui);
 
 void fsapp_main_handle_dialog_result(void);
 
+// The system's theme (light or dark, SDL_SystemTheme), for the UI thread. SDL_GetSystemTheme may
+// only be called on the main thread, so fsapp reads it there when it starts (fsapp_main_init) and
+// when SDL says it has changed (SDL_EVENT_SYSTEM_THEME_CHANGED), keeps it for
+// _fsapp.get_system_theme() (od-fs/Python/fsapp/systemtheme.py), and queues this app event, with
+// the new SDL_SystemTheme as intdata, when it differs from the one before.
+#define FSAPP_SYSTEM_THEME_CHANGED_EVENT "FSAPP_SYSTEM_THEME_CHANGED"
+
+// A test aid (FSAPP_TEST_INPUT's theme item, fsapp-testaids.h): from now on, the system's theme is
+// this one instead of SDL's. Any thread; it takes effect with the next
+// SDL_EVENT_SYSTEM_THEME_CHANGED, which the caller pushes.
+void fsapp_main_set_test_system_theme(SDL_SystemTheme theme);
+
 // Shortcuts: keys (with modifiers) of the program's, looked up in fsapp's shortcut registry
 // (fsapp-shortcuts.h has the rules) for each key event before anything else sees it. The key events
 // of a shortcut are consumed: they reach neither routing (fsapp-input.h), the event hooks (the
@@ -44,8 +56,12 @@ void fsapp_main_handle_dialog_result(void);
 // frame.
 
 // Mod, the modifier of the program's shortcuts: Left Alt, or Left GUI (Cmd) on macOS. The modifier
-// key itself is no shortcut, so its own events go on (to the Amiga).
+// key itself is no shortcut; routing keeps it, and the keys pressed while it is held, from the
+// Amiga (fsapp-routing.h).
 SDL_Keymod fsapp_main_get_shortcut_mod(void);
+
+// The key of Mod: SDL_SCANCODE_LALT, or SDL_SCANCODE_LGUI on macOS.
+SDL_Scancode fsapp_main_get_shortcut_mod_scancode(void);
 
 // Called on the main thread (the host window side) when the shortcut is pressed (not for its
 // repeats or its release).
@@ -120,8 +136,9 @@ void fsapp_main_set_relative_mouse(bool relative_mouse);
 void fsapp_main_get_window_size(int *width, int *height);
 void fsapp_main_get_window_size_in_pixels(int *width, int *height);
 
-// Converts the mouse position of a mouse event (motion, button or wheel) from window coordinates to
-// pixels, in place; relative motion is left as it is. Called on the host window side when the
+// Converts the mouse position of a mouse event (motion, button or wheel), or the position of a drop
+// event (a file, or the position of a drag), from window coordinates to pixels, in place; relative
+// motion is left as it is. Called on the host window side when the
 // event arrives, before routing and the copy for the UI.
 void fsapp_main_convert_event_to_pixels(SDL_Event *event);
 

@@ -6749,13 +6749,9 @@ static bool vsync_do(bool normal)
 		render_last_slice_fsuae();
 	}
 	// amiga_flush_audio();
+	// Handles the commands to the session (they change changed_prefs before devices_vsync_pre, as
+	// WinUAE's gui_to_prefs does) and sends the report.
 	uae_fs_end_frame();
-
-	// Note: devices_vsync_pre below indirectly calls gui_display in WinUAE which in
-	// turn calls gui_to_prefs (which updates changed_prefs when the dialog is closed).
-	// So this seems to be the correct place to modify changed_prefs.
-	// FIXME: Check that this is still true
-	uae_fs_apply_pending_config_changes();
 #endif
 	devices_vsync_pre();
 	if (normal) {
@@ -9062,6 +9058,11 @@ void check_prefs_changed_custom(void)
 		keyboard_connected(false);
 	}
 
+#ifdef FSUAE
+	// Parsing chipset_compatible sets the cs_ options below too (built_in_chipset_prefs), so the
+	// session's chipset_compatible follows them (the F12 window shows it).
+	currprefs.cs_compatible = changed_prefs.cs_compatible;
+#endif
 	currprefs.cs_ciaatod = changed_prefs.cs_ciaatod;
 	currprefs.cs_rtc = changed_prefs.cs_rtc;
 	currprefs.cs_cd32cd = changed_prefs.cs_cd32cd;

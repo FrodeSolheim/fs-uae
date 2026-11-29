@@ -11,22 +11,23 @@
  * Each surface's state is split in two, so that no field is shared between threads:
  *
  * - The client state is what its client (the UI thread) has set: its buffer, size, position, role
- *   and parent, band, key target, visibility, translucent flag, fill colour, focusable flag and
- *   scale support, its event handler, and the damage committed since the last UI frame ended. The
- *   setters below write it. Only the UI thread reads and writes it (or the main thread before the
- *   UI thread is started, when the program sets up its surfaces).
+ *   and parent, band, key target, visibility, translucent flag, opacity, drawn and clip rectangles,
+ *   fill colour, focusable flag, text input flag and area, pointer shape and scale support, its
+ *   event handler, and the damage committed since the last UI frame ended. The setters below write
+ *   it. Only the UI thread reads and writes it (or the main thread before the UI thread is
+ *   started, when the program sets up its surfaces).
  * - The applied state is what the main loop's host window side has applied from the records: the
  *   live surfaces that the flat list is built from. Only the host window side reads and writes it.
  *
  * A UI frame is one run of the UI thread's work (the program's frame function). Everything it
  * changes reaches the compositor through one record: at the end of each UI frame, fsapp collects
  * the surfaces created and changed in it, with their new client state and, for those committed,
- * their content (buffer, size and damaged rectangles), and the raise and focus requests made in it
- * (fsapp_surface_raise, fsapp_surface_request_focus), and hands the record over in a pending slot
- * under a short lock (never held while drawing, uploading or running Python), waking the main
- * loop. A UI frame that changed nothing hands over nothing (except the first UI frame, which always
- * does). Setters that set the value a surface already has change nothing. The UI frame's end is
- * fsapp's: the client calls nothing to end it.
+ * their content (buffer, size and damaged rectangles), and the raise, lower and focus requests made
+ * in it (fsapp_surface_raise, fsapp_surface_lower, fsapp_surface_request_focus), and hands the
+ * record over in a pending slot under a short lock (never held while drawing, uploading or running
+ * Python), waking the main loop. A UI frame that changed nothing hands over nothing (except the
+ * first UI frame, which always does). Setters that set the value a surface already has change
+ * nothing. The UI frame's end is fsapp's: the client calls nothing to end it.
  *
  * At most one record is in flight: the UI thread starts its next UI frame only once its last
  * record has been taken in. The host window side takes the pending record when it writes the
@@ -49,9 +50,11 @@
  * A surface without a buffer can have streamed content instead (the emulation surface; "Streamed
  * content" below). Its frames do not go through the records: its client hands them to fsapp on the
  * drawing side, uploading each into the back one of two textures and committing it, which makes it
- * the front texture, drawn into the picture rectangle; the rest of the surface's rectangle (the
- * bars) is filled with its fill colour. Its rectangle, visibility, place in the stacking order and
- * fill colour are client state like any surface's.
+ * the front texture, drawn into the picture rectangle; what is behind the surface shows in the rest
+ * of its rectangle (the bars). Its rectangle, visibility, place in the stacking order,
+ * fill colour and drawn and clip rectangles are client state like any surface's: the picture
+ * rectangle drawn with a frame is in the surface's rectangle, and goes through the transform the
+ * drawn rectangle of the frame's swap gives.
  *
  * The stacking order (back to front) of the applied surfaces is computed from their roles, parents,
  * bands and raise order (fsapp-stacking.h, which has the rules); the flat list and routing's list
@@ -99,6 +102,24 @@ typedef enum fsapp_surface_stream_filter {
     FSAPP_SURFACE_STREAM_FILTER_NEAREST,
 } fsapp_surface_stream_filter_t;
 
+// The pointer's shape over a surface (fsapp_surface_set_pointer_shape): one of the system's
+// pointers, in the order of SDL3's SDL_SystemCursor.
+typedef enum fsapp_surface_pointer_shape {
+    FSAPP_SURFACE_POINTER_DEFAULT,
+    FSAPP_SURFACE_POINTER_TEXT,
+    FSAPP_SURFACE_POINTER_WAIT,
+    FSAPP_SURFACE_POINTER_CROSSHAIR,
+    FSAPP_SURFACE_POINTER_PROGRESS,
+    FSAPP_SURFACE_POINTER_NWSE_RESIZE,
+    FSAPP_SURFACE_POINTER_NESW_RESIZE,
+    FSAPP_SURFACE_POINTER_EW_RESIZE,
+    FSAPP_SURFACE_POINTER_NS_RESIZE,
+    FSAPP_SURFACE_POINTER_MOVE,
+    FSAPP_SURFACE_POINTER_NOT_ALLOWED,
+    FSAPP_SURFACE_POINTER_HAND,
+    FSAPP_SURFACE_POINTER_COUNT,
+} fsapp_surface_pointer_shape_t;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -130,10 +151,34 @@ typedef struct fsapp_surface_state {
     fsapp_surface_t *key_target;
     // Whether the surface is translucent (fsapp_surface_set_translucent).
     bool translucent;
+    // Its opacity, 0 to 1 (fsapp_surface_set_opacity).
+    float opacity;
+    // Where the surface is drawn, in its buffer pixels, when has_drawn_rectangle (else at its
+    // rectangle; fsapp_surface_set_drawn_rectangle).
+    bool has_drawn_rectangle;
+    SDL_FRect drawn_rectangle;
+    // What it is clipped to, in its buffer pixels, when has_clip_rectangle
+    // (fsapp_surface_set_clip_rectangle).
+    bool has_clip_rectangle;
+    SDL_FRect clip_rectangle;
     // The fill colour of a surface with streamed content (fsapp_surface_set_fill_color).
     SDL_Color fill_color;
+    // Whether it is filled while it has no content (fsapp_surface_set_filled_while_empty).
+    bool filled_while_empty;
     // Whether a top-level's tree may take keyboard focus (fsapp_surface_set_focusable).
     bool focusable;
+    // Whether a press raises a top-level's tree (fsapp_surface_set_raise_on_press).
+    bool raise_on_press;
+    // Whether it asks for text input while it is the key target (fsapp_surface_set_text_input).
+    bool text_input;
+    // Where the text being edited is, in its buffer pixels relative to it, when
+    // has_text_input_area, and the caret's offset from the area's left edge
+    // (fsapp_surface_set_text_input_area).
+    bool has_text_input_area;
+    SDL_Rect text_input_area;
+    int text_input_cursor;
+    // The pointer's shape over it (fsapp_surface_set_pointer_shape).
+    fsapp_surface_pointer_shape_t pointer_shape;
     // What its client can draw at (fsapp_surface_set_scale_support).
     fsapp_pixels_scale_support_t scale_support;
 } fsapp_surface_state_t;
@@ -188,8 +233,9 @@ struct fsapp_surface {
         // Whether a surface with a buffer has content (committed with a size that is not empty).
         bool has_content;
         fsapp_surface_state_t state;
-        // The raise order (fsapp-stacking.h): 0 until it is first raised (fsapp_surface_raise).
-        uint64_t raise;
+        // The raise order (fsapp-stacking.h): 0 until it is first raised or lowered
+        // (fsapp_surface_raise, fsapp_surface_lower).
+        int64_t raise;
         // Whether it was left out of the last stacking order (logged when it is first left out).
         bool left_out;
     } applied;
@@ -221,9 +267,10 @@ void fsapp_surface_destroy(fsapp_surface_t *surface);
 // usually from the pacer's wait hook. fsapp keeps two textures for it: the slices of a frame go
 // into the back texture, and the commit makes it the front texture, the one drawn, so a frame drawn
 // without new content (a stall, a pause, no pacer) always shows one whole committed frame, never
-// half of a new one. fsapp draws the front texture's source rectangle into the picture rectangle,
-// and fills the rest of the surface's rectangle (the bars) with its fill colour
-// (fsapp_surface_set_fill_color); with no content, the whole rectangle.
+// half of a new one. fsapp draws only the front texture's source rectangle, into the picture
+// rectangle: what is behind the surface shows in the rest of its rectangle (the bars). With no
+// content nothing is drawn for it either, unless it is filled while empty with its fill colour
+// (fsapp_surface_set_filled_while_empty, fsapp_surface_set_fill_color).
 //
 // The upload region is the part of a frame the client uploads; it lands at texel (0, 0), and the
 // slices and the source rectangle are given in its coordinates (its top row first). The picture
@@ -247,8 +294,8 @@ int fsapp_surface_get_stream_pixel_size(fsapp_surface_stream_format_t format);
 // data, when a larger one comes), never above the GPU's largest texture: a larger region is cut to
 // it, with a warning logged once. Only its top left part is then uploaded, and of the source
 // rectangle given at the commit only what lies in that part is shown, in the part of the picture
-// rectangle it maps to (the scale stays that of the whole source); the rest of the picture
-// rectangle shows the fill colour, as the bars do.
+// rectangle it maps to (the scale stays that of the whole source); in the rest of the picture
+// rectangle what is behind the surface shows, as in the bars.
 void fsapp_surface_begin_streamed_frame(fsapp_surface_t *surface, int width, int height);
 
 // Upload a slice of the frame begun: height rows of the upload region from row y, full width.
@@ -274,7 +321,7 @@ void fsapp_surface_set_streamed_filter(fsapp_surface_t *surface,
 void fsapp_surface_set_streamed_picture(fsapp_surface_t *surface, const SDL_Rect *picture);
 
 // Drop the content: from now on (in this frame when called before drawing below) the surface has
-// no content, and its fill colour shows over its whole rectangle, until the next commit.
+// no content, and is drawn as before its first commit (nothing, unless filled while empty).
 void fsapp_surface_drop_streamed_content(fsapp_surface_t *surface);
 
 // The surface's rectangle (pixels) in the frame being drawn, as the frame's snapshot
@@ -343,16 +390,67 @@ void fsapp_surface_set_key_target(fsapp_surface_t *top_level, fsapp_surface_t *s
 // overlays raised.
 void fsapp_surface_raise(fsapp_surface_t *surface);
 
+// Unstable: lowers the surface behind the others of its kind, as fsapp_surface_raise raises it: a
+// top-level behind the top-levels in its band, an overlay behind the overlays, and a child or popup
+// behind its siblings. It goes with the UI frame's record, in order with its raise requests. When
+// the lowered top-level's tree has keyboard focus, focus moves to the topmost focusable top-level
+// in its band (fsapp-routing.h), which is the lowered one when it is alone there. Called as
+// fsapp_surface_set_role (_fsapp_surface's lower_surface does the same).
+void fsapp_surface_lower(fsapp_surface_t *surface);
+
+// Unstable: the depth gadget: lowers a top-level as fsapp_surface_lower when no top-level of its
+// band in front of it overlaps it (fsapp_routing_is_covered), but without moving keyboard focus
+// from its tree, and otherwise raises it as fsapp_surface_raise, deciding when the request is
+// applied, in order with the UI frame's other raise requests. A child, popup or overlay is raised.
+// Called as fsapp_surface_set_role
+// (_fsapp_surface's raise_or_lower_surface does the same).
+void fsapp_surface_raise_or_lower(fsapp_surface_t *surface);
+
 // Unstable: whether the surface is translucent (blended with its content's alpha, premultiplied) or
 // opaque (its content's alpha ignored). Opaque by default. Called as fsapp_surface_set_role
 // (_fsapp_surface's set_translucent does the same).
 void fsapp_surface_set_translucent(fsapp_surface_t *surface, bool translucent);
 
-// Unstable: the fill colour of a surface with streamed content (the emulation surface), for fsapp
-// to fill the surface's rectangle with before the wait, so that the bars around its content and a
-// surface with no content show it. Its alpha is ignored (the fill is opaque). Black by default.
+// Unstable: the surface's opacity, from 0 to 1 (clamped), 1 by default. It is drawn with its
+// content's alpha (1 when it is opaque) times its opacity: below 1 it is blended, also when it is
+// not translucent; at 1 it is drawn as without one; at 0 it is not drawn. A surface with streamed
+// content (the emulation surface) is always drawn opaque, whatever its opacity. Called as
+// fsapp_surface_set_role (_fsapp_surface's set_opacity does the same).
+void fsapp_surface_set_opacity(fsapp_surface_t *surface, float opacity);
+
+// Where the surface is drawn in the host window, in its buffer pixels with sub-pixel edges, or with
+// NULL at its rectangle, as by default: its rectangle is mapped onto it, so that a surface with a
+// buffer has its whole buffer drawn into it (with linear filtering unless it has the rectangle's
+// size), and one with streamed content (the emulation surface) its picture, transformed
+// alike. Visual only: hit testing and pointer positions keep using the surface's rectangle. Called
+// as fsapp_surface_set_role.
+void fsapp_surface_set_drawn_rectangle(fsapp_surface_t *surface, const SDL_FRect *rectangle);
+
+// Whether a drawn rectangle is set, and which (fsapp_surface_set_drawn_rectangle), in the client
+// state. For tests.
+bool fsapp_surface_get_drawn_rectangle(const fsapp_surface_t *surface, SDL_FRect *rectangle);
+
+// The rectangle in the host window that the surface is clipped to, in its buffer pixels with
+// sub-pixel edges, or with NULL none, as by default. Nothing of the surface is drawn outside it
+// (where its drawn rectangle puts it, if it has one). fsapp rounds its edges to whole pixels only
+// where it draws. Hit testing keeps the surface's own rectangle (the drawn rectangle is visual
+// only), cut to the clip rectangle: the surface takes the pointer only where it can be shown.
 // Called as fsapp_surface_set_role.
+void fsapp_surface_set_clip_rectangle(fsapp_surface_t *surface, const SDL_FRect *rectangle);
+
+// Whether a clip rectangle is set, and which (fsapp_surface_set_clip_rectangle), in the client
+// state. For tests.
+bool fsapp_surface_get_clip_rectangle(const fsapp_surface_t *surface, SDL_FRect *rectangle);
+
+// Unstable: the fill colour of a surface with streamed content (the emulation surface), with which
+// it is filled while it has no content when it is filled while empty. Its alpha is ignored (the
+// fill is opaque). Black by default. Called as fsapp_surface_set_role.
 void fsapp_surface_set_fill_color(fsapp_surface_t *surface, SDL_Color fill_color);
+
+// Unstable: whether a surface with streamed content is filled with its fill colour while it has no
+// content (before its first frame, after its content is dropped), instead of drawing nothing there.
+// Off by default. Called as fsapp_surface_set_role.
+void fsapp_surface_set_filled_while_empty(fsapp_surface_t *surface, bool filled);
 
 // The surface's position in its buffer pixels. Called as fsapp_surface_set_role
 // (_fsapp_surface's set_position does the same).
@@ -366,6 +464,27 @@ void fsapp_surface_set_visible(fsapp_surface_t *surface, bool visible);
 // it does not count). Not focusable by default. Called as fsapp_surface_set_role (_fsapp_surface's
 // set_focusable does the same).
 void fsapp_surface_set_focusable(fsapp_surface_t *surface, bool focusable);
+
+// Unstable: whether a press raises a top-level's tree (fsapp-input.h; for other surfaces it does
+// not count). On by default. Called as fsapp_surface_set_role (_fsapp_surface's
+// set_raise_on_press does the same).
+void fsapp_surface_set_raise_on_press(fsapp_surface_t *surface, bool raise_on_press);
+
+// Unstable: whether the surface asks for text input (fsapp-input.h): while it is the key target and
+// the emulation does not have the input, SDL's text input is on and the surface gets the text. Off
+// by default. Called as fsapp_surface_set_role (_fsapp_surface's set_text_input does the same).
+void fsapp_surface_set_text_input(fsapp_surface_t *surface, bool text_input);
+
+// Unstable: where the text being edited is in the surface (area, in its buffer pixels relative to
+// it), and the caret's offset from the area's left edge (fsapp-input.h): while the surface is the
+// key target with text input on, the host's input method places its candidate window by it. NULL
+// for none, as by default. Called as fsapp_surface_set_role.
+void fsapp_surface_set_text_input_area(fsapp_surface_t *surface, const SDL_Rect *area, int cursor);
+
+// Unstable: the pointer's shape while the surface has pointer focus (fsapp-input.h), default by
+// default. An unknown shape is logged as an error and ignored. Called as fsapp_surface_set_role.
+void fsapp_surface_set_pointer_shape(fsapp_surface_t *surface,
+                                     fsapp_surface_pointer_shape_t pointer_shape);
 
 // Unstable: the surface's scale support (fsapp-pixels.h): "1 only" (FSAPP_PIXELS_SCALE_ONE) by
 // default, or "any" (FSAPP_PIXELS_SCALE_ANY). Its handler's configure follows it: the host
@@ -455,9 +574,10 @@ void fsapp_surface_write_snapshot(fsapp_snapshot_layout_t *layout,
 
 // The host window side: the applied surfaces for routing (fsapp-routing.h), in the stacking order
 // (back to front), with their device rectangles (fsapp_pixels_get_device_rectangle), visibility,
-// focusable flag, whether they take pointer input, their tree's top-level and a top-level's key
-// target, as of the last record applied or raise. The storage is the host window side's, until the
-// next record is applied or a surface is raised.
+// focusable flag, whether a press raises them, whether they take pointer input, whether they ask
+// for text input, their tree's top-level and a top-level's key target, as of the last record
+// applied or raise. The storage is the host window side's, until the next record is applied or a
+// surface is raised.
 const fsapp_routing_surface_t *fsapp_surface_get_routing_surfaces(int *count);
 
 // The host window side: a position in device pixels relative to an applied surface in routing's
@@ -465,6 +585,15 @@ const fsapp_routing_surface_t *fsapp_surface_get_routing_surfaces(int *count);
 // in it.
 void fsapp_surface_get_relative_position(const void *surface, double x, double y, float *relative_x,
                                          float *relative_y);
+
+// The host window side: an applied surface's pointer shape (fsapp_surface_set_pointer_shape), or
+// the default for a surface not in routing's list.
+fsapp_surface_pointer_shape_t fsapp_surface_get_pointer_shape(const void *surface);
+
+// The host window side: an applied surface's text input area (fsapp_surface_set_text_input_area)
+// in device pixels relative to the host window's drawable, and the caret's offset in device pixels.
+// Returns false for a surface without one, or not in routing's list.
+bool fsapp_surface_get_text_input_area(const void *surface, SDL_Rect *area, int *cursor);
 
 // The host window side, with each configure: the display scale, which the applied surfaces' ratios
 // follow (fsapp_pixels_get_ratio). A change rebuilds routing's list at once and the flat list with

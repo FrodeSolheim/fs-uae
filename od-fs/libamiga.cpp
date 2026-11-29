@@ -318,22 +318,6 @@ int amiga_set_synchronization_log_file(const char *path)
 #endif
 }
 
-int amiga_quickstart(int quickstart_model, int quickstart_config, int accuracy)
-{
-    int quickstart_compa = 1 - accuracy;
-    int quickstart_romcheck = 0;
-    write_log("amiga_quickstart model=%d config=%d compa=%d (accuracy %d)\n",
-              quickstart_model,
-              quickstart_config,
-              quickstart_compa,
-              accuracy);
-    return built_in_prefs(&currprefs,
-                          quickstart_model,
-                          quickstart_config,
-                          quickstart_compa,
-                          quickstart_romcheck);
-}
-
 int amiga_get_rand_checksum()
 {
     return uaerand() & 0x00ffffff;
@@ -532,6 +516,7 @@ int amiga_floppy_set_from_list(int drive, int index)
     }
     write_log("perform disk_swap drive %d floppy entry %d\n", drive, index);
     strcpy(changed_prefs.floppyslots[drive].df, currprefs.dfxlist[index]);
+    uae_fs_floppy_change_made_by(drive, currprefs.dfxlist[index], "disk swapper");
     // strcpy(currprefs.floppyslots[drive].df, currprefs.dfxlist[entry]);
     disk_insert(drive, currprefs.floppyslots[drive].df);
     /*

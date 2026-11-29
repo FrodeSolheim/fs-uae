@@ -9,6 +9,8 @@
 #include "uae/fs.h"
 #include "xwin.h"
 
+#include <SDL3/SDL.h>
+
 int tablet_log = 0;
 
 int key_swap_hack = 0;
@@ -224,8 +226,32 @@ void gui_gameport_axis_change(int port, int axis, int state, int max)
 {
 }
 
+// FSUAE_TEST_LOG_PORTS=1 (for od-fs/tests/configreport): logs each change of a button on the
+// Amiga's joystick ports as the core makes it, button 0 being fire.
 void gui_gameport_button_change(int port, int button, int onoff)
 {
+    static int enabled = -1;
+    static int buttons[MAX_JPORTS];
+    if (enabled == -1) {
+        const char *value = SDL_getenv("FSUAE_TEST_LOG_PORTS");
+        enabled = value && SDL_strcmp(value, "1") == 0;
+    }
+    if (!enabled || port < 0 || port >= MAX_JPORTS) {
+        return;
+    }
+    int bit = 1 << button;
+    if (((buttons[port] & bit) != 0) == (onoff != 0)) {
+        return;
+    }
+    buttons[port] ^= bit;
+    char name[16];
+    if (button == JOYBUTTON_1) {
+        SDL_strlcpy(name, "fire", sizeof(name));
+    } else {
+        SDL_snprintf(name, sizeof(name), "button %d", button);
+    }
+    SDL_Log("Amiga port %d: %s %s (FSUAE_TEST_LOG_PORTS)", port, name,
+            onoff ? "pressed" : "released");
 }
 
 #ifdef _WIN32

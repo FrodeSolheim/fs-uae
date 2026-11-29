@@ -81,7 +81,7 @@ typedef enum fsapp_pixels_hit {
 
 // The height of the host window's title bar in design units (_fsapp.TITLE_BAR_HEIGHT, which the
 // main window's title bar in Python takes).
-#define FSAPP_PIXELS_TITLE_BAR_HEIGHT 36
+#define FSAPP_PIXELS_TITLE_BAR_HEIGHT 40
 
 // The hit test of a point in pixels in a host window of a size in pixels. The zones are lengths in
 // design units scaled with fsapp_pixels_scale_length, so that they match the title bar: its

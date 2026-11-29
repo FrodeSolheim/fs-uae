@@ -9,6 +9,7 @@
 #include <Python.h>
 #include <SDL3/SDL.h>
 
+#include <string>
 #include <vector>
 
 #include "fsapp-events.h"
@@ -46,6 +47,11 @@ struct queued_event {
     int clicks;
     float wheel_x;
     float wheel_y;
+    // Text input, text editing and clipboard text events: the text (UTF-8); for text editing, the
+    // selection in it (start and length, in characters).
+    std::string text;
+    int edit_start;
+    int edit_length;
 };
 
 // A window state, and whether one has been sent (or got).
@@ -70,6 +76,17 @@ static struct {
     fsapp_navigation_t *navigation;
     fsapp_surface_t *emulation_surface;
     bool session;
+    // Whether SDL's text input is on for the host window.
+    bool text_input;
+    // The text input area given to SDL while text input is on (window coordinates), and the
+    // caret's offset in it; has_text_input_area is false when none has been given since text input
+    // went on (or the area was cleared).
+    bool has_text_input_area;
+    SDL_Rect text_input_area;
+    int text_input_cursor;
+    // The pointer shape set, and the system cursors made for the shapes so far.
+    fsapp_surface_pointer_shape_t pointer_shape;
+    SDL_Cursor *cursors[FSAPP_SURFACE_POINTER_COUNT];
     // Mirrors fsapp_routing_is_grab_wanted, for other threads.
     SDL_AtomicInt grab_wanted;
     SDL_Mutex *mutex;
@@ -243,10 +260,102 @@ static bool is_pointer_event(const fsapp_routing_event_t *event)
            event->kind == FSAPP_ROUTING_MOUSE_WHEEL;
 }
 
+// Turns SDL's text input on or off for the host window (once it exists).
+static void set_text_input(bool text_input)
+{
+    if (text_input == fsapp_input.text_input || g_window == NULL) {
+        return;
+    }
+    bool done = text_input ? SDL_StartTextInput(g_window) : SDL_StopTextInput(g_window);
+    if (!done) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Could not turn text input %s: %s",
+                     text_input ? "on" : "off", SDL_GetError());
+        return;
+    }
+    fsapp_input.text_input = text_input;
+    SDL_Log("Text input %s", text_input ? "on" : "off");
+}
+
+// Gives SDL the key target's text input area (in window coordinates) while text input is on, when
+// it has changed.
+static void update_text_input_area(bool text_input)
+{
+    if (!text_input || g_window == NULL) {
+        fsapp_input.has_text_input_area = false;
+        return;
+    }
+    SDL_Rect area = {};
+    int cursor = 0;
+    const void *key_target = fsapp_routing_get_key_target(fsapp_input.routing);
+    bool has_area =
+        key_target != NULL && fsapp_surface_get_text_input_area(key_target, &area, &cursor);
+    if (has_area) {
+        float density = SDL_GetWindowPixelDensity(g_window);
+        if (density <= 0.0f) {
+            density = 1.0f;
+        }
+        int right = (int)SDL_ceilf((area.x + area.w) / density);
+        int bottom = (int)SDL_ceilf((area.y + area.h) / density);
+        area.x = (int)SDL_floorf(area.x / density);
+        area.y = (int)SDL_floorf(area.y / density);
+        area.w = right - area.x;
+        area.h = bottom - area.y;
+        cursor = (int)SDL_roundf(cursor / density);
+    }
+    if (fsapp_input.has_text_input_area == has_area &&
+        (!has_area || (SDL_RectsEqual(&fsapp_input.text_input_area, &area) &&
+                       fsapp_input.text_input_cursor == cursor))) {
+        return;
+    }
+    if (!SDL_SetTextInputArea(g_window, has_area ? &area : NULL, cursor)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not set the text input area: %s",
+                    SDL_GetError());
+    }
+    fsapp_input.has_text_input_area = has_area;
+    fsapp_input.text_input_area = area;
+    fsapp_input.text_input_cursor = cursor;
+}
+
+// Sets the pointer's shape to that of the surface with pointer focus (the default over none), but
+// not while the grab is applied, which hides the pointer.
+static void update_pointer_shape(void)
+{
+    if (g_window == NULL || fsapp_routing_is_grab_applied(fsapp_input.routing)) {
+        return;
+    }
+    const void *pointer_focus = fsapp_routing_get_pointer_focus(fsapp_input.routing);
+    fsapp_surface_pointer_shape_t shape = pointer_focus != NULL
+                                              ? fsapp_surface_get_pointer_shape(pointer_focus)
+                                              : FSAPP_SURFACE_POINTER_DEFAULT;
+    if (shape == fsapp_input.pointer_shape) {
+        return;
+    }
+    SDL_Cursor *cursor;
+    if (shape == FSAPP_SURFACE_POINTER_DEFAULT) {
+        cursor = SDL_GetDefaultCursor();
+    } else {
+        if (fsapp_input.cursors[shape] == NULL) {
+            // The shapes are in SDL_SystemCursor's order.
+            fsapp_input.cursors[shape] = SDL_CreateSystemCursor((SDL_SystemCursor)shape);
+            if (fsapp_input.cursors[shape] == NULL) {
+                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                            "No system cursor for pointer shape %d: %s", (int)shape,
+                            SDL_GetError());
+            }
+        }
+        cursor = fsapp_input.cursors[shape];
+    }
+    // The shape is taken as set also without a cursor, so that the warning comes once.
+    fsapp_input.pointer_shape = shape;
+    if (cursor != NULL) {
+        SDL_SetCursor(cursor);
+    }
+}
+
 // Routes an event in the applied state, and carries out what changed: pointer focus (the crossings
 // after a pointer event are left to its caller, which queues them after the event), focus events,
-// the grab's wanted state for the UI (FSAPP_MOUSE_GRAB) and a frame for the program to apply the
-// grab.
+// the grab's wanted state for the UI (FSAPP_MOUSE_GRAB), a frame for the program to apply the grab,
+// and SDL's text input.
 static void route(const fsapp_routing_event_t *event, fsapp_routing_result_t *result)
 {
     fsapp_routing_t *routing = get_routing();
@@ -287,21 +396,46 @@ static void route(const fsapp_routing_event_t *event, fsapp_routing_result_t *re
         // idles.
         fsapp_frame_wake();
     }
+    // The area is given before text input goes on, so that the input method starts with it.
+    update_text_input_area(result->text_input);
+    set_text_input(result->text_input);
+    update_pointer_shape();
 }
 
-void fsapp_input_on_record_applied(fsapp_surface_t *const *focus_requests, int count)
+void fsapp_input_on_record_applied(fsapp_surface_t *const *lowered, int lowered_count,
+                                   fsapp_surface_t *const *focus_requests, int count)
 {
     FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE();
     fsapp_routing_result_t result;
     fsapp_routing_event_t event = {};
     event.kind = FSAPP_ROUTING_SURFACES_CHANGED;
     route(&event, &result);
+    for (int i = 0; i < lowered_count; i++) {
+        event = {};
+        event.kind = FSAPP_ROUTING_LOWERED;
+        event.surface = lowered[i];
+        route(&event, &result);
+    }
     for (int i = 0; i < count; i++) {
         event = {};
         event.kind = FSAPP_ROUTING_FOCUS_REQUEST;
         event.surface = focus_requests[i];
         route(&event, &result);
     }
+}
+
+const void *fsapp_input_find_drop_target(float x, float y, float *relative_x, float *relative_y)
+{
+    FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE();
+    *relative_x = x;
+    *relative_y = y;
+    int count;
+    const fsapp_routing_surface_t *surfaces = fsapp_surface_get_routing_surfaces(&count);
+    const void *surface = fsapp_routing_hit_test(surfaces, count, x, y);
+    if (surface != NULL) {
+        fsapp_surface_get_relative_position(surface, x, y, relative_x, relative_y);
+    }
+    return surface;
 }
 
 void fsapp_input_toggle_grab(void)
@@ -324,12 +458,20 @@ bool fsapp_input_is_grab_applied(void)
     return fsapp_routing_is_grab_applied(get_routing());
 }
 
+// Whether a key event is the shortcut modifier's, or comes while it is held.
+static bool is_shortcut_modifier_event(const SDL_Event *event)
+{
+    return event->key.scancode == fsapp_main_get_shortcut_mod_scancode() ||
+           (event->key.mod & fsapp_main_get_shortcut_mod()) != 0;
+}
+
 static int handle_key_event(const SDL_Event *event)
 {
     fsapp_routing_event_t routing_event = {};
     routing_event.kind = FSAPP_ROUTING_KEY;
     routing_event.code = event->key.scancode;
     routing_event.down = event->key.down;
+    routing_event.shortcut_modifier = is_shortcut_modifier_event(event);
     fsapp_routing_result_t result;
     route(&routing_event, &result);
     switch (result.destination) {
@@ -349,6 +491,86 @@ static int handle_key_event(const SDL_Event *event)
         return 0;
     default:
         return 0;
+    }
+}
+
+static void handle_text_input_event(const SDL_Event *event)
+{
+    fsapp_routing_event_t routing_event = {};
+    routing_event.kind = FSAPP_ROUTING_TEXT;
+    fsapp_routing_result_t result;
+    route(&routing_event, &result);
+    if (result.destination != FSAPP_ROUTING_SURFACE || event->text.text == NULL) {
+        return;
+    }
+    queued_event queued = {};
+    queued.surface = (fsapp_surface_t *)result.surface;
+    queued.kind = FSAPP_INPUT_EVENT_TEXT_INPUT;
+    queued.text = event->text.text;
+    push_event(queued);
+}
+
+// The input method's composition goes where text goes.
+static void handle_text_editing_event(const SDL_Event *event)
+{
+    fsapp_routing_event_t routing_event = {};
+    routing_event.kind = FSAPP_ROUTING_TEXT;
+    fsapp_routing_result_t result;
+    route(&routing_event, &result);
+    if (result.destination != FSAPP_ROUTING_SURFACE) {
+        return;
+    }
+    queued_event queued = {};
+    queued.surface = (fsapp_surface_t *)result.surface;
+    queued.kind = FSAPP_INPUT_EVENT_TEXT_EDITING;
+    queued.text = event->edit.text != NULL ? event->edit.text : "";
+    queued.edit_start = event->edit.start;
+    queued.edit_length = event->edit.length;
+    push_event(queued);
+}
+
+static void set_clipboard_text_on_main_thread(void *userdata)
+{
+    char *text = (char *)userdata;
+    if (!SDL_SetClipboardText(text)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not set the clipboard's text: %s",
+                    SDL_GetError());
+    }
+    SDL_free(text);
+}
+
+void fsapp_input_set_clipboard_text(const char *text)
+{
+    char *copy = SDL_strdup(text);
+    if (copy == NULL || !SDL_RunOnMainThread(set_clipboard_text_on_main_thread, copy, false)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not set the clipboard's text: %s",
+                    SDL_GetError());
+        SDL_free(copy);
+    }
+}
+
+// Queues the clipboard's text for the surface, which holds a reference that is released here.
+static void get_clipboard_text_on_main_thread(void *userdata)
+{
+    fsapp_surface_t *surface = (fsapp_surface_t *)userdata;
+    get_routing();
+    char *text = SDL_GetClipboardText();
+    queued_event event = {};
+    event.surface = surface;
+    event.kind = FSAPP_INPUT_EVENT_CLIPBOARD_TEXT;
+    event.text = text != NULL ? text : "";
+    SDL_free(text);
+    push_event(event);
+    fsapp_surface_unref(surface);
+}
+
+void fsapp_input_request_clipboard_text(fsapp_surface_t *surface)
+{
+    fsapp_surface_ref(surface);
+    if (!SDL_RunOnMainThread(get_clipboard_text_on_main_thread, surface, false)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not ask for the clipboard's text: %s",
+                    SDL_GetError());
+        fsapp_surface_unref(surface);
     }
 }
 
@@ -626,8 +848,12 @@ int fsapp_input_handle_event(const SDL_Event *event)
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
         return handle_key_event(event);
-    case SDL_EVENT_TEXT_EDITING:
     case SDL_EVENT_TEXT_INPUT:
+        handle_text_input_event(event);
+        return 0;
+    case SDL_EVENT_TEXT_EDITING:
+        handle_text_editing_event(event);
+        return 0;
     case SDL_EVENT_TEXT_EDITING_CANDIDATES:
         return 0;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
@@ -850,6 +1076,16 @@ static PyObject *build_event_data(const queued_event &event)
     case FSAPP_INPUT_EVENT_POINTER_WHEEL:
         return Py_BuildValue("(ddddI)", (double)event.x, (double)event.y, (double)event.wheel_x,
                              (double)event.wheel_y, (unsigned int)event.modifiers);
+    case FSAPP_INPUT_EVENT_TEXT_INPUT:
+    case FSAPP_INPUT_EVENT_CLIPBOARD_TEXT:
+        // SDL's text is UTF-8: anything else is replaced, rather than losing the other events.
+        return Py_BuildValue("(N)", PyUnicode_DecodeUTF8(event.text.data(),
+                                                         (Py_ssize_t)event.text.size(), "replace"));
+    case FSAPP_INPUT_EVENT_TEXT_EDITING:
+        return Py_BuildValue(
+            "(Nii)",
+            PyUnicode_DecodeUTF8(event.text.data(), (Py_ssize_t)event.text.size(), "replace"),
+            event.edit_start, event.edit_length);
     default:
         return PyTuple_New(0);
     }

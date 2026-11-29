@@ -1,0 +1,91 @@
+/*
+ * The configuration report's slot: the emulation thread sends the report of the options the session
+ * runs with, with the launch whose configuration the session runs with, when it differs from the
+ * last one sent, and the UI thread takes the newest. The session's events (outcomes of requests and
+ * changes made in the session, each with its launch) go into the slot with the report made at the
+ * same frame boundary, in session order; a frame with events sends its report even when its text
+ * is unchanged. A newer report replaces the report in the slot, never the events.
+ *
+ * Copyright (c) 2026 Frode Solheim
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+
+#ifndef FSUAE_REPORT_H
+#define FSUAE_REPORT_H
+
+#include <Python.h>
+#include <SDL3/SDL.h>
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// The app event (no payload) that a report put into the empty slot pushes to wake the UI thread;
+// _fsuae_main.REPORT_EVENT in Python.
+#define FSUAE_REPORT_EVENT "FSUAE_REPORT_SENT"
+
+typedef enum {
+    // Equal to the last report sent, of the same launch, with no events: not sent.
+    FSUAE_REPORT_UNCHANGED,
+    // Put into the empty slot, which woke the UI thread.
+    FSUAE_REPORT_WOKE_UI_THREAD,
+    // Replaced a report that the UI thread had not taken.
+    FSUAE_REPORT_REPLACED,
+} fsuae_report_sent_t;
+
+// The kinds of outcome, named as Python's uae.config.session.OutcomeKind.
+typedef enum {
+    // The request's value is in effect.
+    FSUAE_REPORT_OUTCOME_APPLIED,
+    // Not done, with a reason; the value is what the session has now.
+    FSUAE_REPORT_OUTCOME_REJECTED,
+    // Dropped for a newer request before it took effect.
+    FSUAE_REPORT_OUTCOME_SUPERSEDED,
+    // The command was handled (provisional operations only).
+    FSUAE_REPORT_OUTCOME_PROCESSED,
+} fsuae_report_outcome_kind_t;
+
+// Adds an outcome of a launch's request for a key to the events, with the value the session has for
+// the key now. A NULL value is the key's value in changed_prefs as the report writes it once the
+// frame boundary's commands have been handled, filled in then (fsuae_report_fill_values), so that a
+// boundary formats the preferences at most once. Emulation thread only.
+void fsuae_report_add_outcome(int launch, int request, const char *key,
+                              fsuae_report_outcome_kind_t kind, const char *value);
+
+// Adds a rejected outcome, with the value as fsuae_report_add_outcome takes it and the reason
+// (printf-style). Emulation thread only.
+void fsuae_report_add_rejection(int launch, int request, const char *key, const char *value,
+                                SDL_PRINTF_FORMAT_STRING const char *reason_format, ...)
+    SDL_PRINTF_VARARG_FUNC(5);
+
+// Adds a change made in the session that no request made to the events: the key's new value and
+// what made it. Emulation thread only.
+void fsuae_report_add_change(int launch, const char *key, const char *value, const char *cause);
+
+// Whether an outcome added with a NULL value waits for its value. Emulation thread only.
+bool fsuae_report_has_values_to_fill(void);
+
+// Fills in the values of the outcomes added with a NULL value from the text of preferences in the
+// report's form (a key's last line; "" for a key it does not have). Emulation thread only.
+void fsuae_report_fill_values(const char *preferences);
+
+// The number of events added since the last report sent. Emulation thread only.
+size_t fsuae_report_get_pending_event_count(void);
+
+// Sends a report (length bytes) of the launch, with the events added since the last report sent,
+// unless it is equal to the last one sent, of the same launch, and there are no events: a launch's
+// first report is sent even when its text is the last launch's. Emulation thread only.
+fsuae_report_sent_t fsuae_report_send(int launch, const char *report, size_t length);
+
+// take_report_and_events() -> (report, events): the newest report not taken as (launch, text), or
+// None, and the events not taken, in session order, each ("outcome", launch, request, key, kind,
+// value, reason) or ("change", launch, key, value, cause), the kind being "applied", "rejected",
+// "superseded" or "processed". Empties the slot.
+PyObject *fsuae_report_python_take(PyObject *self, PyObject *args);
+
+#ifdef __cplusplus
+} // extern "C"
+#endif
+
+#endif /* FSUAE_REPORT_H */

@@ -28,6 +28,7 @@
 #include "fsemu-mainloop.h"
 #include "fsemu-option.h"
 #include "fsemu-python.h"
+#include "fsuae-directories.h"
 #include "fsuae-main.h"
 #include "fsuae-path.h"
 #include "fsuae-plugins.h"
@@ -40,71 +41,128 @@ PyMODINIT_FUNC PyInit_lzhlib(void);
 static const char *g_cache_dir = NULL;
 static const char *g_data_dir = NULL;
 
-static bool check_portable_ini(const char *path)
+// Large (fsuae-directories.h), so not on the stack.
+static fsuae_directories_result_t g_directories;
+static bool g_directories_resolved = false;
+
+// FS-UAE's per-user locations: the C implementation's, with SDL_GetPrefPath's data directory.
+// Called only in per-user mode, since SDL_GetPrefPath creates the directory.
+static bool get_user_locations(void *user_data, fsuae_directories_user_locations_t *locations)
 {
-    FILE *f = FS_OpenFile(path, "r");
-    if (f != NULL) {
-        char buffer[9];
-        int read = fread(buffer, 1, 8, f);
-        fclose(f);
-        buffer[8] = '\0';
-        if (read == 8 && strcmp(buffer, "# FS-UAE") == 0) {
-            SDL_Log("Portable.ini starts with # FS-UAE");
-            return true;
+    if (!fsuae_directories_get_user_locations(user_data, locations)) {
+        return false;
+    }
+    char *pref_path = SDL_GetPrefPath("", "FS-UAE");
+    if (pref_path == NULL) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_GetPrefPath failed: %s", SDL_GetError());
+        return false;
+    }
+    // With a trailing separator, which the resolver strips.
+    bool fits = SDL_strlcpy(locations->data_dir, pref_path, sizeof(locations->data_dir)) <
+                sizeof(locations->data_dir);
+    SDL_free(pref_path);
+    return fits;
+}
+
+// Logs the error and shows it in a message box if it can (it cannot without a display).
+static void show_directories_error(const char *problem, const fsuae_directories_error_t *error,
+                                   const char *hint)
+{
+    char *where = NULL;
+    if (error->path[0] && error->line > 0) {
+        SDL_asprintf(&where, "%s, line %d: ", error->path, error->line);
+    } else if (error->path[0]) {
+        SDL_asprintf(&where, "%s: ", error->path);
+    }
+    char *message = NULL;
+    SDL_asprintf(&message, "FS-UAE cannot start: %s\n\n%s%s\n\n%s", problem, where ? where : "",
+                 error->message, hint);
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", message);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "FS-UAE", message, NULL);
+    SDL_free(message);
+    SDL_free(where);
+}
+
+static void log_directories(const fsuae_directories_result_t *result)
+{
+    SDL_Log("Directories: lookup %s, Paths.ini %s: %s",
+            fsuae_directories_get_lookup_name(result->lookup),
+            fsuae_directories_get_paths_ini_status_name(result->paths_ini_status),
+            result->paths_ini);
+    SDL_Log("Directories: base_dir = %s", result->base_dir);
+    for (int i = 0; i < FSUAE_DIRECTORIES_KNOWN_DIR_COUNT; i++) {
+        SDL_Log("Directories: %s = %s", fsuae_directories_get_key((fsuae_directories_known_dir_t)i),
+                result->known_dirs[i]);
+    }
+    SDL_Log("Directories: settings_file = %s", result->settings_file);
+}
+
+// Finds the data directory and Paths.ini, by the lookup order (a chosen base directory from
+// FS_UAE_BASE_DIR, the portable directory, the per-user data directory), and resolves the known
+// directories. Also sets FSAPP_DATA_DIR (the data directory, the folder Paths.ini is in) and
+// FSAPP_CACHE_DIR, for fsapp's Python side.
+static bool resolve_directories(void)
+{
+    fsuae_directories_input_t input;
+    fsuae_directories_input_init(&input);
+    input.exe_dir = SDL_GetBasePath();
+    input.env_base_dir = SDL_getenv("FS_UAE_BASE_DIR");
+    input.get_user_locations = get_user_locations;
+    char timestamp[32] = "";
+    SDL_Time ticks;
+    SDL_DateTime now;
+    if (SDL_GetCurrentTime(&ticks) && SDL_TimeToDateTime(ticks, &now, true)) {
+        SDL_snprintf(timestamp, sizeof(timestamp), "%04d-%02d-%02d %02d:%02d:%02d", now.year,
+                     now.month, now.day, now.hour, now.minute, now.second);
+    }
+    input.timestamp = timestamp;
+
+    if (!fsuae_directories_resolve(&input, &g_directories)) {
+        const fsuae_directories_error_t *error = &g_directories.error;
+        if (error->code == FSUAE_DIRECTORIES_ERROR_INVALID_PATHS_INI ||
+            error->code == FSUAE_DIRECTORIES_ERROR_READ_PATHS_INI) {
+            show_directories_error("Paths.ini is not valid.", error,
+                                   "Correct it, or delete it to detect the directories again.");
         } else {
-            SDL_Log("Portable.ini does not start with # FS-UAE");
+            show_directories_error("its directories could not be found.", error, "");
         }
-    } else {
-        SDL_Log("Could not open Portable.ini for reading");
+        return false;
     }
-    return false;
-}
+    log_directories(&g_directories);
+    g_directories_resolved = true;
 
-static void use_base_directory(const char *path)
-{
-    g_data_dir = FS_JoinPath(path, "Data");
-    g_cache_dir = FS_JoinPath(path, "Cache");
-}
-
-static void init_data_and_cache_directories(void)
-{
-    // The portable directory is the closest one, from the executable's directory upwards, with a
-    // Portable.ini file starting with "# FS-UAE".
-    const char *base_path = SDL_GetBasePath();
-    char *dir = SDL_strdup(base_path ? base_path : "");
-    while (dir[0] != '\0') {
-        char *path = FS_JoinPath(dir, "Portable.ini");
-        SDL_Log("Checking %s", path);
-        bool portable = false;
-        if (SDL_GetPathInfo(path, NULL)) {
-            SDL_Log("Found potential portable directory!");
-            portable = check_portable_ini(path);
-        }
-        SDL_free(path);
-        if (portable) {
-            use_base_directory(dir);
-            break;
-        }
-        char *parent = FS_GetParentPath(dir);
-        SDL_free(dir);
-        dir = parent;
-    }
-    SDL_free(dir);
-
-    if (g_data_dir == NULL) {
-        char *pref_path = SDL_GetPrefPath("", "FS-UAE");
-        SDL_Log("SDL_GetPrefPath(...) = %s\n", pref_path);
-        // FIXME: SDL_GetPrefPath returns NULL when it cannot create the directory, which is not
-        // handled.
-        use_base_directory(pref_path);
-        SDL_free(pref_path);
-    }
-
-    SDL_Log("   Data dir: %s", g_data_dir);
+    g_data_dir = FS_GetParentPath(g_directories.paths_ini);
+    g_cache_dir = SDL_strdup(g_directories.known_dirs[FSUAE_DIRECTORIES_CACHE_DIR]);
     SDL_setenv_unsafe("FSAPP_DATA_DIR", g_data_dir, 1);
-
-    SDL_Log("  Cache dir: %s", g_cache_dir);
     SDL_setenv_unsafe("FSAPP_CACHE_DIR", g_cache_dir, 1);
+    return true;
+}
+
+// Shows that a directory could not be created, naming it and Paths.ini.
+static void show_create_error(const fsuae_directories_error_t *error)
+{
+    char *hint = NULL;
+    if (g_directories.paths_ini_status == FSUAE_DIRECTORIES_PATHS_INI_DETECTED) {
+        SDL_asprintf(&hint, "It was found by directory detection, with no Paths.ini (%s).",
+                     g_directories.paths_ini);
+    } else {
+        SDL_asprintf(&hint, "The directories are set in %s.", g_directories.paths_ini);
+    }
+    show_directories_error("a directory could not be created.", error, hint ? hint : "");
+    SDL_free(hint);
+}
+
+// Creates the logs directory, or with startup the startup directories, showing an error.
+static bool create_dirs(bool startup)
+{
+    fsuae_directories_error_t error;
+    bool ok =
+        startup ? fsuae_directories_create_startup_dirs(&g_directories, &error)
+                : fsuae_directories_create_dir(&g_directories, FSUAE_DIRECTORIES_LOGS_DIR, &error);
+    if (!ok) {
+        show_create_error(&error);
+    }
+    return ok;
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -273,21 +331,15 @@ static bool init_python(int argc, char *argv[])
 
 // -------------------------------------------------------------------------------------------------
 
-// Opens the log file, by default FS-UAE.log.txt in the cache directory's Log folder (FS_LOG_FILE
-// puts it elsewhere, fs/log.h). It gets every line logged since the start, the build header first.
+// Opens the log file, by default FS-UAE-5.log.txt in the logs directory, created by create_dirs
+// (FS_LOG_FILE puts it elsewhere, fs/log.h). It gets every line logged since the start, the build
+// header first.
 static void open_log_file(void)
 {
-    char *dir = FS_JoinPath(g_cache_dir, "Log");
-    if (!SDL_GetPathInfo(dir, NULL)) {
-        SDL_Log("Creating the log directory %s", dir);
-        if (!SDL_CreateDirectory(dir)) {
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Could not create directory '%s'", dir);
-        }
-    }
-    char *path = FS_JoinPath(dir, "FS-UAE.log.txt");
+    char *path =
+        FS_JoinPath(g_directories.known_dirs[FSUAE_DIRECTORIES_LOGS_DIR], "FS-UAE-5.log.txt");
     FS_OpenLogFile(path);
     SDL_free(path);
-    SDL_free(dir);
 }
 
 // Checks that the Python code folder and the resources folder of the layout are there. If one is
@@ -346,6 +398,15 @@ static void init_fsemu(void)
     fsemu_mainloop_init();
 }
 
+// Sets the error code, when the caller asked for one, and returns false.
+static bool fail_init(int *error, int code)
+{
+    if (error != NULL) {
+        *error = code;
+    }
+    return false;
+}
+
 bool fsuae_init(int argc, char *argv[], int *error)
 {
     if (error != NULL) {
@@ -353,26 +414,25 @@ bool fsuae_init(int argc, char *argv[], int *error)
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         SDL_Log("Couldn't initialize SDL: %s", SDL_GetError());
-        if (error != NULL) {
-            *error = 1;
-        }
-        return false;
+        return fail_init(error, 1);
     }
 
-    init_data_and_cache_directories();
-
-    // The log file, now that the cache directory is known.
+    // The directories, before the log file (in the cache directory) and Python. The log keeps
+    // the lines logged until it opens.
+    if (!resolve_directories() || !create_dirs(false)) {
+        return fail_init(error, 1);
+    }
     open_log_file();
+    if (!create_dirs(true)) {
+        return fail_init(error, 1);
+    }
 
     // Where FS-UAE's own files are (the layout it was built for), and stop now if they are not
     // there.
 
     fsuae_path_init();
     if (!check_layout()) {
-        if (error != NULL) {
-            *error = 1;
-        }
-        return false;
+        return fail_init(error, 1);
     }
 
     // Modules must be initialized before init_python creates the Python interpreter, because
@@ -402,10 +462,7 @@ bool fsuae_init(int argc, char *argv[], int *error)
 
     if (!init_python(argc, argv)) {
         SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Could not init Python\n");
-        if (error != NULL) {
-            *error = 3;
-        }
-        return false;
+        return fail_init(error, 3);
     }
 
     return true;
@@ -416,7 +473,15 @@ const char *fsuae_init_get_data_dir(void)
     return g_data_dir;
 }
 
-const char *fsuae_init_get_cache_dir(void)
+const fsuae_directories_result_t *fsuae_init_get_directories(void)
 {
-    return g_cache_dir;
+    return g_directories_resolved ? &g_directories : NULL;
+}
+
+const char *fsuae_init_get_known_dir(fsuae_directories_known_dir_t dir)
+{
+    if (!g_directories_resolved || (int)dir < 0 || dir >= FSUAE_DIRECTORIES_KNOWN_DIR_COUNT) {
+        return NULL;
+    }
+    return g_directories.known_dirs[dir];
 }

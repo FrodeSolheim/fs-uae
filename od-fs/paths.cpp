@@ -17,6 +17,59 @@ static const char **g_native_library_dirs;
 static char *g_module_ripper_dir = NULL;
 static std::string g_rom_dir;
 
+// The session's base directory (absolute), empty for none: relative paths of the session's
+// configuration, and those sent during the session, are relative to it; with none, to the working
+// directory, which FS-UAE never changes. Set on the emulation thread before a configuration is
+// parsed, while no other thread of the session resolves paths.
+static std::string g_session_base;
+
+static bool is_absolute_path(const TCHAR *path)
+{
+	if (path[0] == '/' || path[0] == '\\') {
+		return true;
+	}
+#ifdef _WIN32
+	if (path[0] && path[1] == ':') {
+		return true;
+	}
+#endif
+	return false;
+}
+
+static bool is_separator(TCHAR c)
+{
+#ifdef _WIN32
+	return c == '/' || c == '\\';
+#else
+	return c == '/';
+#endif
+}
+
+// The session's base directory with a separator at the end, or "" for none: the directory that
+// WinUAE's fetch_*path functions give for files the session reads or writes without a folder of
+// their own (as the working directory did when FS-UAE changed it to the configuration's).
+static void fetch_session_base(TCHAR *out, int size)
+{
+	uae_tcslcpy(out, g_session_base.c_str(), size);
+	if (out[0]) {
+		fixtrailing(out);
+	}
+}
+
+void uae_fs_set_session_base(const char *base)
+{
+	g_session_base = base ? base : "";
+	while (g_session_base.size() > 1 && is_separator(g_session_base.back())) {
+		g_session_base.pop_back();
+	}
+	if (!g_session_base.empty() && !is_absolute_path(g_session_base.c_str())) {
+		write_log("Session base directory '%s' is not absolute: none\n", g_session_base.c_str());
+		g_session_base.clear();
+	}
+	write_log("Session base directory: %s\n",
+	          g_session_base.empty() ? "none" : g_session_base.c_str());
+}
+
 // FIXME:
 extern int relativepaths;
 
@@ -91,6 +144,23 @@ void fullpath(TCHAR *path, int size, bool userelative)
 	    path[0] == ':') {
 		return;
 	}
+#ifdef FSUAE
+	// A relative path is relative to the session's base directory; FS-UAE writes no relative
+	// paths (userelative), and leaves absolute ones as they are.
+	if (g_session_base.empty() || is_absolute_path(path)) {
+		return;
+	}
+	std::string full = g_session_base;
+	if (!is_separator(full.back())) {
+		full += FSDB_DIR_SEPARATOR;
+	}
+	full += path;
+	if (full.size() >= (size_t)size) {
+		write_log("fullpath: '%s' is too long, left as '%s'\n", full.c_str(), path);
+		return;
+	}
+	uae_tcslcpy(path, full.c_str(), size);
+#endif
 	/* <drive letter>: is supposed to mean same as <drive letter>:\ */
 #if 0
 	if (path[0] == 0 || (path[0] == '\\' && path[1] == '\\') || path[0] == ':')
@@ -174,6 +244,8 @@ static void fetch_path (const TCHAR *name, TCHAR *out, int size)
 	//_tcscpy (start_path_data, "./");
 	_tcscpy (start_path_data, "");
 	_tcscpy (out, start_path_data);
+	// No folders of their own (yet): the configuration's directory.
+	fetch_session_base(out, size);
 	/*
 	   if (!name) {
 	    return;
@@ -201,7 +273,7 @@ void fetch_saveimagepath (TCHAR *out, int size, int dir)
 	if (g_libamiga_save_image_path) {
 		_tcscpy(out, g_libamiga_save_image_path);
 	} else {
-		_tcscpy(out, _T(""));
+		fetch_session_base(out, size);
 	}
 }
 
@@ -231,7 +303,7 @@ void fetch_ripperpath (TCHAR *out, int size)
 		_tcscpy(out, g_module_ripper_dir);
 		fixtrailing(out);
 	} else {
-		_tcscpy(out, _T(""));
+		fetch_session_base(out, size);
 	}
 }
 

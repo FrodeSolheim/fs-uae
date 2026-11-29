@@ -8,7 +8,7 @@
 #include "fsapp-image.h"
 
 #include <Python.h>
-#include <SDL3_ttf/SDL_ttf.h>
+#include <plutosvg.h>
 
 #include "fsapp-pythonthread.h"
 #include "fsapp-refable.h"
@@ -90,51 +90,62 @@ fsapp_image_t *fsapp_image_load(const char *name)
     return image;
 }
 
+static void fsapp_image_free_svg_data(void *data)
+{
+    SDL_free(data);
+}
+
+// Renders the SVG file with plutosvg at width x height pixels (a size of 0 or less follows the
+// other's aspect ratio, or the SVG's own size when both are), as straight alpha RGBA32 like the
+// images fsapp_image_load loads.
 fsapp_image_t *fsapp_image_load_sized_svg(const char *name, int width, int height)
 {
+    size_t size;
+    // SDL_LoadFile opens UTF-8 paths on all platforms; plutosvg's own loader uses fopen.
+    char *data = (char *)SDL_LoadFile(name, &size);
+    if (!data) {
+        fsapp_image_log_error("Could not open SVG file %s: %s", name, SDL_GetError());
+        return NULL;
+    }
+    // The document refers to data until it is destroyed, and frees it then (also on failure).
+    plutosvg_document_t *document =
+        plutosvg_document_load_from_data(data, (int)size, -1, -1, fsapp_image_free_svg_data, data);
+    if (!document) {
+        SDL_SetError("plutosvg could not parse the SVG file");
+        fsapp_image_log_error("Could not load sized SVG %s: %s", name, SDL_GetError());
+        return NULL;
+    }
+    plutovg_surface_t *rendered =
+        plutosvg_document_render_to_surface(document, NULL, width, height, NULL, NULL, NULL);
+    plutosvg_document_destroy(document);
+    if (!rendered) {
+        SDL_SetError("plutosvg could not render the SVG file at %dx%d", width, height);
+        fsapp_image_log_error("Could not load sized SVG %s: %s", name, SDL_GetError());
+        return NULL;
+    }
+
+    int w = plutovg_surface_get_width(rendered);
+    int h = plutovg_surface_get_height(rendered);
+    int stride = plutovg_surface_get_stride(rendered);
+    SDL_Surface *surface = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32);
+    if (!surface) {
+        plutovg_surface_destroy(rendered);
+        fsapp_image_log_error("Could not load sized SVG %s: %s", name, SDL_GetError());
+        return NULL;
+    }
+    // plutovg draws premultiplied ARGB in native 32-bit words; this unpremultiplies it into RGBA
+    // bytes, row by row as the strides may differ.
+    const unsigned char *source = plutovg_surface_get_data(rendered);
+    for (int y = 0; y < h; y++) {
+        plutovg_convert_argb_to_rgba((unsigned char *)surface->pixels + y * surface->pitch,
+                                     source + y * stride, w, 1, stride);
+    }
+    plutovg_surface_destroy(rendered);
+
     fsapp_image_t *image = FSAPP_UTIL_MALLOC0(fsapp_image_t);
     fsapp_refable_init_with_finalizer(&image->refable, fsapp_image_finalize);
-
-    const char *path = name;
-
-    // Open the file as an IO stream for SDL_image
-    SDL_IOStream *io = SDL_IOFromFile(path, "rb");
-    if (!io) {
-        fsapp_image_log_error("Could not open SVG file %s: %s", path, SDL_GetError());
-        free(image);
-        return NULL;
-    }
-
-    // Use IMG_LoadSizedSVG_IO to load the SVG at the specified size. When SDL_image is built
-    // without SVG support, this returns NULL without setting an error, so clear any stale error.
-    SDL_ClearError();
-    SDL_Surface *surface = IMG_LoadSizedSVG_IO(io, width, height);
-    SDL_CloseIO(io);
-
-    if (!surface) {
-        fsapp_image_log_error("Could not load sized SVG %s: %s", path, SDL_GetError());
-        free(image);
-        return NULL;
-    }
-
     image->surface = surface;
-
-    if (surface->format == SDL_PIXELFORMAT_RGBA32) {
-        fsapp_image_log_debug("Sized SVG pixel format RGBA32!\n");
-    } else if (surface->format == SDL_PIXELFORMAT_BGRA32) {
-        fsapp_image_log_debug("Sized SVG pixel format BGRA32!\n");
-    } else {
-        SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Sized SVG pixel format (0x%x) is not RGBA32",
-                     surface->format);
-        fsapp_image_log_warning("Sized SVG neither ARGB32 nor RGBA32!\n");
-    }
-
-    if (image->surface->pitch != image->surface->w * 4) {
-        SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Sized SVG pitch is not width * 4");
-    }
-
-    fsapp_image_log_debug("Loaded sized SVG %s (%dx%d)\n", name, width, height);
-
+    fsapp_image_log_debug("Loaded sized SVG %s (%dx%d)\n", name, w, h);
     return image;
 }
 
@@ -255,6 +266,56 @@ fsapp_image_t *fsapp_image_create_tinted(fsapp_image_t *image, uint8_t r, uint8_
     return tinted;
 }
 
+fsapp_image_t *fsapp_image_create_faded(fsapp_image_t *image, float opacity)
+{
+    SDL_Surface *surface = SDL_ConvertSurface(image->surface, SDL_PIXELFORMAT_RGBA32);
+    if (surface == NULL) {
+        return NULL;
+    }
+    // Straight alpha, as fsapp_image_tint: only the alpha bytes (the fourth of RGBA32's) change.
+    int alpha = (int)(SDL_clamp(opacity, 0.0f, 1.0f) * 255.0f + 0.5f);
+    for (int y = 0; y < surface->h; y++) {
+        uint8_t *pixel = (uint8_t *)surface->pixels + y * surface->pitch;
+        for (int x = 0; x < surface->w; x++, pixel += 4) {
+            pixel[3] = (uint8_t)((pixel[3] * alpha + 127) / 255);
+        }
+    }
+    fsapp_image_t *faded = FSAPP_UTIL_MALLOC0(fsapp_image_t);
+    fsapp_refable_init_with_finalizer(&faded->refable, fsapp_image_finalize);
+    faded->surface = surface;
+    return faded;
+}
+
+fsapp_image_t *fsapp_image_create_from_pixels(int width, int height, const uint8_t *pixels)
+{
+    // Kept with straight alpha, as loaded images are (fsapp_image_tint works on them).
+    SDL_Surface *surface = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_BGRA32);
+    if (surface == NULL) {
+        return NULL;
+    }
+    for (int y = 0; y < height; y++) {
+        const uint8_t *source = pixels + (size_t)y * width * 4;
+        uint8_t *pixel = (uint8_t *)surface->pixels + y * surface->pitch;
+        for (int x = 0; x < width; x++, source += 4, pixel += 4) {
+            int alpha = source[3];
+            if (alpha == 255) {
+                SDL_memcpy(pixel, source, 4);
+            } else if (alpha == 0) {
+                SDL_memset(pixel, 0, 4);
+            } else {
+                for (int i = 0; i < 3; i++) {
+                    pixel[i] = (uint8_t)SDL_min((source[i] * 255 + alpha / 2) / alpha, 255);
+                }
+                pixel[3] = (uint8_t)alpha;
+            }
+        }
+    }
+    fsapp_image_t *image = FSAPP_UTIL_MALLOC0(fsapp_image_t);
+    fsapp_refable_init_with_finalizer(&image->refable, fsapp_image_finalize);
+    image->surface = surface;
+    return image;
+}
+
 // ----------------------------------------------------------------------------
 
 // The capsule holds the image's reference from its load, released on the UI thread, where the
@@ -350,6 +411,58 @@ static PyObject *fsapp_image_python_create_tinted(PyObject *self, PyObject *args
         return NULL;
     }
     return PyCapsule_New(tinted, "fsapp_image_t", fsapp_image_python_destructor);
+}
+
+// _fsapp_image.create_faded(image, opacity): a copy of the image with each pixel's alpha
+// multiplied by the opacity (0 to 1, clamped).
+static PyObject *fsapp_image_python_create_faded(PyObject *self, PyObject *args)
+{
+    PyObject *image_capsule;
+    float opacity;
+    if (!PyArg_ParseTuple(args, "Of:create_faded", &image_capsule, &opacity)) {
+        return NULL;
+    }
+    fsapp_image_t *image = (fsapp_image_t *)PyCapsule_GetPointer(image_capsule, "fsapp_image_t");
+    if (image == NULL) {
+        return NULL;
+    }
+    fsapp_image_t *faded = fsapp_image_create_faded(image, opacity);
+    if (faded == NULL) {
+        PyErr_Format(PyExc_RuntimeError, "Could not copy the image: %s", SDL_GetError());
+        return NULL;
+    }
+    return PyCapsule_New(faded, "fsapp_image_t", fsapp_image_python_destructor);
+}
+
+// _fsapp_image.create(width, height, pixels): an image from premultiplied BGRA pixels, rows of
+// width * 4 bytes (any object with the buffer protocol).
+static PyObject *fsapp_image_python_create(PyObject *self, PyObject *args)
+{
+    int width, height;
+    Py_buffer pixels;
+    if (!PyArg_ParseTuple(args, "iiy*:create", &width, &height, &pixels)) {
+        return NULL;
+    }
+    if (width <= 0 || height <= 0 || width > 16384 || height > 16384) {
+        PyBuffer_Release(&pixels);
+        PyErr_Format(PyExc_ValueError, "Invalid image size %dx%d", width, height);
+        return NULL;
+    }
+    Py_ssize_t expected = (Py_ssize_t)width * height * 4;
+    if (pixels.len != expected) {
+        PyErr_Format(PyExc_ValueError, "%zd bytes of pixels for a %dx%d image, expected %zd",
+                     pixels.len, width, height, expected);
+        PyBuffer_Release(&pixels);
+        return NULL;
+    }
+    fsapp_image_t *image =
+        fsapp_image_create_from_pixels(width, height, (const uint8_t *)pixels.buf);
+    PyBuffer_Release(&pixels);
+    if (image == NULL) {
+        PyErr_Format(PyExc_RuntimeError, "Could not create the image: %s", SDL_GetError());
+        return NULL;
+    }
+    return PyCapsule_New(image, "fsapp_image_t", fsapp_image_python_destructor);
 }
 
 // _fsapp_image.get_pixels(image): the image's pixels as bytes, premultiplied, in the surface
@@ -488,6 +601,8 @@ static PyMethodDef fsapp_image_python_methods[] = {
     {"draw", fsapp_image_python_draw, METH_VARARGS, "..."},
     {"draw_part", fsapp_image_python_draw_part, METH_VARARGS, "..."},
     {"create_tinted", fsapp_image_python_create_tinted, METH_VARARGS, "..."},
+    {"create_faded", fsapp_image_python_create_faded, METH_VARARGS, "..."},
+    {"create", fsapp_image_python_create, METH_VARARGS, "..."},
     {"get_pixels", fsapp_image_python_get_pixels, METH_VARARGS, "..."},
     {"load", fsapp_image_python_load, METH_VARARGS, "..."},
     {"load_sized_svg", fsapp_image_python_load_sized_svg, METH_VARARGS, "..."},

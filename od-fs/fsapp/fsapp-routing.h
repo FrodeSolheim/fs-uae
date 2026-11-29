@@ -18,8 +18,9 @@
  *   focusable (the requested surface's own focusable flag does not count), and ignored otherwise.
  *   When the focused tree's top-level has left the list, is hidden or is no longer focusable,
  *   focus falls back to the topmost focusable and visible top-level, else none. This is checked
- *   with every event. FocusOut and FocusIn go to the key targets as the key target changes
- *   (focus_out and focus_in).
+ *   with every event. When the focused tree's top-level is lowered, focus moves to the topmost
+ *   focusable top-level in its band, so that only the window in front looks active. FocusOut and
+ * FocusIn go to the key targets as the key target changes (focus_out and focus_in).
  * - The input grab is wanted (toggled by the user) and applied (relative mouse mode) only while
  *   wanted and the focused tree's key target is the emulation surface: focus on another tree
  *   suspends it, and focus back applies it again. The toggle changes nothing while the key target
@@ -28,8 +29,15 @@
  * - A key the shortcut registry consumed goes to its shortcut. Other keys, and gamepad buttons and
  *   axes, go to the Amiga when it has the input, else to the key target (gamepads through the
  *   navigation mapper), else nowhere.
+ * - The shortcut modifier (Mod: Left Alt, Left GUI on macOS), and a key pressed while it is held,
+ *   never reach the Amiga: such a press that would go to the Amiga goes nowhere (a UI surface still
+ *   gets it). Its release follows the press (below), so a key held when Mod comes down reaches the
+ *   Amiga with its press and its release, and one pressed while Mod is held with neither.
  * - The menu input goes to the top (FSAPP_ROUTING_SHORTCUT) when the Amiga has the input, else to
  *   the key target (as the menu navigation value), else nowhere.
+ * - Text input is on while the key target asks for it and the Amiga does not have the input
+ *   (text_input in the result, after every event), and text goes to the key target then, else
+ *   nowhere.
  * - Pointer events (mouse buttons, motion and the wheel) go to the Amiga while the grab is applied.
  *   Otherwise they go to the pointer focus: the topmost surface taking pointer input under the
  *   pointer (fsapp_routing_hit_test), recomputed with every event while the pointer is in the host
@@ -41,12 +49,12 @@
  *   position gives it back (the host window's mouse enter has none); the grab applied takes it
  *   away, and the grab let go gives it back where the pointer was last.
  * - A press (any button but the middle one) on a surface raises its tree's top-level within its
- *   band and, when that top-level is focusable, gives the tree keyboard focus, before the press is
- *   delivered. A press of the middle button toggles the grab instead, and goes nowhere, nor does
- *   its release. A left or right press without the grab, on the emulation surface: with a session,
- *   focuses its tree and, when that makes the emulation surface the key target, turns the grab on
- *   and goes to the Amiga (the click on the Amiga); without a session, focuses its tree and goes
- *   to it.
+ *   band, unless that top-level does not raise on a press, and, when it is focusable, gives the
+ *   tree keyboard focus, before the press is delivered. A press of the middle button toggles the
+ * grab instead, and goes nowhere, nor does its release. A left or right press without the grab, on
+ * the emulation surface: with a session, focuses its tree and, when that makes the emulation
+ * surface the key target, turns the grab on and goes to the Amiga (the click on the Amiga); without
+ * a session, focuses its tree and goes to it.
  * - While any popup is open (shown, so not while its tree is hidden), a press (any button, the
  *   middle one too) without the grab applied outside every open popup is the outside click: it is
  *   consumed (no surface gets it, nothing is raised or focused, the grab is not toggled), its
@@ -103,6 +111,12 @@ typedef struct fsapp_routing_surface {
     const void *key_target;
     // Whether its role is popup.
     bool popup;
+    // A top-level's band (fsapp_stacking_band_t's value), for a lowered top-level's focus.
+    int band;
+    // Whether a press raises a top-level's tree (for other surfaces it does not count).
+    bool raise_on_press;
+    // Whether it asks for text input while it is the key target.
+    bool text_input;
 } fsapp_routing_surface_t;
 
 // The applied state an event is routed in.
@@ -121,6 +135,9 @@ typedef enum fsapp_routing_event_kind {
     FSAPP_ROUTING_SURFACES_CHANGED,
     // A request for keyboard focus for surface.
     FSAPP_ROUTING_FOCUS_REQUEST,
+    // The top-level surface was lowered behind the others in its band: when its tree has keyboard
+    // focus, focus moves to the topmost focusable top-level in the band (itself when alone there).
+    FSAPP_ROUTING_LOWERED,
     // The user toggled the input grab (Mod+G): off when applied, else on; nothing while a UI
     // surface has focus.
     FSAPP_ROUTING_GRAB_TOGGLE,
@@ -142,12 +159,14 @@ typedef enum fsapp_routing_event_kind {
     // The pointer entered or left the host window.
     FSAPP_ROUTING_MOUSE_ENTER,
     FSAPP_ROUTING_MOUSE_LEAVE,
+    // Text typed while text input is on.
+    FSAPP_ROUTING_TEXT,
 } fsapp_routing_event_kind_t;
 
 // A reduced input event.
 typedef struct fsapp_routing_event {
     fsapp_routing_event_kind_t kind;
-    // FSAPP_ROUTING_FOCUS_REQUEST: the surface.
+    // FSAPP_ROUTING_FOCUS_REQUEST and FSAPP_ROUTING_LOWERED: the surface.
     const void *surface;
     // The key, button or axis.
     int code;
@@ -157,6 +176,8 @@ typedef struct fsapp_routing_event {
     bool down;
     // FSAPP_ROUTING_KEY: the shortcut registry consumed it.
     bool shortcut;
+    // FSAPP_ROUTING_KEY: the key is the shortcut modifier, or the shortcut modifier is held.
+    bool shortcut_modifier;
     // FSAPP_ROUTING_MOUSE_BUTTON, _MOTION and _WHEEL: the pointer, in device pixels.
     double x;
     double y;
@@ -183,7 +204,8 @@ typedef struct fsapp_routing_result {
     const void *focus_in;
     // The grab's applied state changed: set relative mouse mode to fsapp_routing_is_grab_applied.
     bool grab_changed;
-    // A press: the top-level to raise within its band before the press is delivered, else NULL.
+    // A press: the top-level to raise within its band before the press is delivered, else NULL
+    // (also for a top-level that does not raise on a press).
     const void *raise;
     // A press outside every open popup (fsapp_routing_is_open_popup), which is consumed: each open
     // popup gets OutsideClick.
@@ -195,6 +217,9 @@ typedef struct fsapp_routing_result {
     const void *enter;
     const void *leave_after;
     const void *enter_after;
+    // Whether text input is to be on after the event: the key target asks for it and the Amiga does
+    // not have the input.
+    bool text_input;
 } fsapp_routing_result_t;
 
 // Creates routing with no keyboard focus and the input grab off.
@@ -213,6 +238,9 @@ const void *fsapp_routing_get_focus(const fsapp_routing_t *routing);
 // The focused tree's key target (the surface that gets keys), as of the last event, or NULL.
 const void *fsapp_routing_get_key_target(const fsapp_routing_t *routing);
 
+// The surface with pointer focus, as of the last event, or NULL.
+const void *fsapp_routing_get_pointer_focus(const fsapp_routing_t *routing);
+
 // Whether the user wants the input grab (it may be suspended).
 bool fsapp_routing_is_grab_wanted(const fsapp_routing_t *routing);
 
@@ -230,6 +258,13 @@ bool fsapp_routing_is_open_popup(const fsapp_routing_surface_t *surface);
 // or NULL.
 const void *fsapp_routing_hit_test(const fsapp_routing_surface_t *surfaces, int surface_count,
                                    double x, double y);
+
+// Whether a top-level in the list (back to front) is covered: a top-level of its band in front of
+// it that takes pointer input (visible, not an overlay, a rectangle that is not empty) overlaps its
+// rectangle. For the depth gadget (fsapp_surface_raise_or_lower).
+// REVIEW: Only top-levels' own rectangles count, not their children's or popups'.
+bool fsapp_routing_is_covered(const fsapp_routing_surface_t *surfaces, int surface_count,
+                              const void *top_level);
 
 #ifdef __cplusplus
 } // extern "C"

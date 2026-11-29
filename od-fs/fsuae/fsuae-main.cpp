@@ -24,11 +24,13 @@
 #include "fsuae-bridge.h"
 #include "fsuae-buildinfo.h"
 #include "fsuae-extras.h"
+#include "fsuae-hardware.h"
 #include "fsuae-init.h"
 #include "fsuae-mainthread.h"
 #include "fsuae-messages.h"
 #include "fsuae-path.h"
 #include "fsuae-plugins.h"
+#include "fsuae-report.h"
 #include "uae/uae.h"
 
 #define FSEMU_INTERNAL 1
@@ -348,6 +350,48 @@ static PyObject *fsuae_main_python_run_without_emulation(PyObject *self, PyObjec
 
 // -------------------------------------------------------------------------------------------------
 
+static bool add_path_to_dict(PyObject *dict, const char *key, const char *path)
+{
+    PyObject *value = PyUnicode_DecodeFSDefault(path);
+    if (value == NULL) {
+        return false;
+    }
+    int status = PyDict_SetItemString(dict, key, value);
+    Py_DECREF(value);
+    return status == 0;
+}
+
+static PyObject *fsuae_main_python_get_directories(PyObject *self, PyObject *args)
+{
+    if (!PyArg_ParseTuple(args, ":get_directories")) {
+        return NULL;
+    }
+    const fsuae_directories_result_t *result = fsuae_init_get_directories();
+    if (result == NULL) {
+        PyErr_SetString(PyExc_RuntimeError, "the directories are not resolved");
+        return NULL;
+    }
+    PyObject *dict = PyDict_New();
+    if (dict == NULL) {
+        return NULL;
+    }
+    bool ok = add_path_to_dict(dict, "data_dir", fsuae_init_get_data_dir()) &&
+              add_path_to_dict(dict, "paths_ini", result->paths_ini) &&
+              add_path_to_dict(dict, "base_dir", result->base_dir) &&
+              add_path_to_dict(dict, "settings_file", result->settings_file);
+    for (int i = 0; ok && i < FSUAE_DIRECTORIES_KNOWN_DIR_COUNT; i++) {
+        ok = add_path_to_dict(dict, fsuae_directories_get_key((fsuae_directories_known_dir_t)i),
+                              result->known_dirs[i]);
+    }
+    if (!ok) {
+        Py_DECREF(dict);
+        return NULL;
+    }
+    return dict;
+}
+
+// -------------------------------------------------------------------------------------------------
+
 static PyMethodDef fsuae_main_python_methods[] = {
     {"init", fsuae_main_python_init, METH_VARARGS, "..."},
     {"start", fsuae_main_python_start, METH_VARARGS, "..."},
@@ -357,6 +401,22 @@ static PyMethodDef fsuae_main_python_methods[] = {
      "Set a callable (or None) that is called on the main thread when FS-UAE exits, after the "
      "emulation thread has stopped and the Python thread has ended. Not called if the emulation "
      "thread did not stop."},
+    {"list_sound_boards", fsuae_hardware_python_list_sound_boards, METH_VARARGS,
+     "The emulation core's sound boards: (name, friendly name, manufacturer, bus, single only)."},
+    {"list_midi_output_devices", fsuae_hardware_python_list_midi_output_devices, METH_VARARGS,
+     "The names of the MIDI output devices (empty without PortMidi)."},
+    {"has_midi_devices", fsuae_hardware_python_has_midi_devices, METH_VARARGS,
+     "Whether FS-UAE is built with PortMidi, for MIDI devices of the host."},
+    {"add_rom", fsuae_hardware_python_add_rom, METH_VARARGS,
+     "Add a scanned ROM (path, CRC32) to the core's ROM list, before emulation starts."},
+    {"find_rom", fsuae_hardware_python_find_rom, METH_VARARGS,
+     "The path of the first ROM found by WinUAE ROM ID, or an empty string."},
+    {"get_directories", fsuae_main_python_get_directories, METH_VARARGS,
+     "The directories resolved at startup: data_dir (the folder Paths.ini is in), paths_ini, "
+     "base_dir, settings_file and every known directory by its Paths.ini key, absolute."},
+    {"take_report_and_events", fsuae_report_python_take, METH_VARARGS,
+     "The newest report of the options the session runs with, not taken before, or None, and "
+     "the session's events not taken before, in session order."},
     {NULL, NULL, 0, NULL}};
 
 static PyModuleDef fsuae_main_python_module = {PyModuleDef_HEAD_INIT,
@@ -371,7 +431,13 @@ static PyModuleDef fsuae_main_python_module = {PyModuleDef_HEAD_INIT,
 
 static PyObject *fsuae_main_python_initfunc(void)
 {
-    return PyModule_Create(&fsuae_main_python_module);
+    PyObject *module = PyModule_Create(&fsuae_main_python_module);
+    if (module != NULL &&
+        PyModule_AddStringConstant(module, "REPORT_EVENT", FSUAE_REPORT_EVENT) < 0) {
+        Py_DECREF(module);
+        return NULL;
+    }
+    return module;
 }
 
 // -------------------------------------------------------------------------------------------------

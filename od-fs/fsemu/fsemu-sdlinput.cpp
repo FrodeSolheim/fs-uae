@@ -421,6 +421,18 @@ void fsemu_sdlinput_work(void)
 
 // ----------------------------------------------------------------------------
 
+// A test aid for headless runs (FSEMU_TEST_LOG_KEYS=1): logs each key event that reaches the
+// emulation, so that a test can check which keys the Amiga gets.
+static bool fsemu_sdlinput_should_log_keys(void)
+{
+    static int log_keys = -1;
+    if (log_keys < 0) {
+        const char *value = SDL_getenv("FSEMU_TEST_LOG_KEYS");
+        log_keys = value && value[0] && SDL_strcmp(value, "0") != 0 ? 1 : 0;
+    }
+    return log_keys != 0;
+}
+
 static bool fsemu_sdlinput_handle_key_event(SDL_Event *event)
 {
     if (event->key.repeat) {
@@ -432,6 +444,10 @@ static bool fsemu_sdlinput_handle_key_event(SDL_Event *event)
     //                 event->key.state ? "press" : "release",
     //                 event->key.keysym.scancode);
 
+    if (fsemu_sdlinput_should_log_keys()) {
+        SDL_Log("Emulation key: %s %s (FSEMU_TEST_LOG_KEYS)",
+                SDL_GetScancodeName(event->key.scancode), event->key.down ? "down" : "up");
+    }
     // This cast works because fsemu_key_t values are the same - or a
     // superset - of SDL_Scancode.
     fsemu_key_t key = (fsemu_key_t)event->key.scancode;
@@ -498,7 +514,7 @@ static void fsemu_sdlinput_add_builtin_gamepad_mappings(void)
 
 static void fsemu_sdlinput_add_database_gamepad_mappings(void)
 {
-    // FIXME: Re-enable later
+    // FIXME: Re-enable later, from a resolved directory (fsemu_application_base_dir is gone)
 #if 0
     char *db_file =
         g_strdup_printf("%s/Data/Devs/Controllers/gamecontrollerdb.txt",

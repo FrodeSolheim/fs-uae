@@ -8,7 +8,8 @@
  * Its wait hook is where the program hands over its content: it uploads the slices of the paced
  * surface's streamed content as they come and commits a frame once it is whole (fsapp-surface.h,
  * "Streamed content"), so that the main loop draws the new frame into the picture rectangle right
- * after the wait; the bars around the picture were filled before the wait.
+ * after the wait; what is behind it, which shows in the bars around the picture, was drawn before
+ * the wait.
  *
  * Copyright (c) 2026 Frode Solheim
  */

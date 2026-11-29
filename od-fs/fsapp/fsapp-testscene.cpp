@@ -63,6 +63,8 @@ struct scene_surface {
     // (RGB565, else BGRA).
     bool nearest;
     bool rgb565;
+    // For the emulation surface: whether it is filled while empty.
+    bool filled_while_empty;
     // Whether a delete line before the one being read deletes it (while reading the file).
     bool deleted;
 };
@@ -79,12 +81,26 @@ struct scene_adornment {
 
 // A change that the stand-in UI thread makes in a later UI frame, to the surface with an index.
 struct scene_change {
-    enum kind { MOVE, SHOW, HIDE, RAISE, TRANSLUCENT, DRAW, COMMIT, RESIZE, DESTROY } kind;
+    enum kind {
+        MOVE,
+        SHOW,
+        HIDE,
+        RAISE,
+        TRANSLUCENT,
+        DRAW,
+        COMMIT,
+        RESIZE,
+        DESTROY,
+        DRAWN,
+        CLIP,
+        FILLED_WHILE_EMPTY,
+        OPACITY
+    } kind;
     int surface;
     // MOVE: the new position.
     int x;
     int y;
-    // TRANSLUCENT: on or off.
+    // TRANSLUCENT, FILLED_WHILE_EMPTY: on or off.
     bool on;
     // DRAW: the rectangle (surface pixels) and its colour (straight RGBA). RESIZE: the new size
     // (w, h) and the colour to fill the new buffer with.
@@ -92,6 +108,10 @@ struct scene_change {
     SDL_Color color;
     // COMMIT: the damaged rectangles (none: the whole surface).
     std::vector<SDL_Rect> damage;
+    // DRAWN, CLIP: the rectangle, or none (on false).
+    SDL_FRect area;
+    // OPACITY: the opacity.
+    float opacity;
 };
 
 // The change instructions, and the kinds of change they make.
@@ -108,6 +128,10 @@ const struct {
     {"commit", scene_change::COMMIT},
     {"resize", scene_change::RESIZE},
     {"delete", scene_change::DESTROY},
+    {"drawn", scene_change::DRAWN},
+    {"clip", scene_change::CLIP},
+    {"filled-while-empty", scene_change::FILLED_WHILE_EMPTY},
+    {"opacity", scene_change::OPACITY},
 };
 
 // The changes of an at line: made in the stand-in UI thread's first UI frame after the swap.
@@ -211,6 +235,7 @@ class line_parser
     bool size(size_t index, int *value, std::string &error);
     bool color(size_t index, int count, SDL_Color *color, std::string &error);
     bool rect(size_t index, SDL_Rect *rect, std::string &error);
+    bool area(size_t index, SDL_FRect *area, std::string &error);
     bool count(size_t minimum, size_t maximum, std::string &error);
 
     fsapp_testscene_t *scene;
@@ -263,6 +288,22 @@ bool line_parser::rect(size_t index, SDL_Rect *rect, std::string &error)
 {
     return integer(index, &rect->x, error) && integer(index + 1, &rect->y, error) &&
            size(index + 2, &rect->w, error) && size(index + 3, &rect->h, error);
+}
+
+bool line_parser::area(size_t index, SDL_FRect *area, std::string &error)
+{
+    float *values[] = {&area->x, &area->y, &area->w, &area->h};
+    for (size_t i = 0; i < SDL_arraysize(values); i++) {
+        const char *text = words[index + i].c_str();
+        char *end = NULL;
+        double value = SDL_strtod(text, &end);
+        if (end == text || *end != '\0' || (i >= 2 && value < 0)) {
+            error = "not a number: " + words[index + i];
+            return false;
+        }
+        *values[i] = (float)value;
+    }
+    return true;
 }
 
 bool line_parser::surface_index(size_t index, int *value, std::string &error)
@@ -352,6 +393,9 @@ bool line_parser::parse_surface(bool emulation, std::string &error)
             index += 1;
         } else if (emulation && words[index] == "rgb565") {
             surface.rgb565 = true;
+            index += 1;
+        } else if (emulation && words[index] == "filled-while-empty") {
+            surface.filled_while_empty = true;
             index += 1;
         } else if (words[index] == "band" && index + 1 < words.size()) {
             const std::string &band = words[index + 1];
@@ -475,6 +519,7 @@ bool line_parser::parse_change(enum scene_change::kind kind, std::string &error)
         }
         break;
     case scene_change::TRANSLUCENT:
+    case scene_change::FILLED_WHILE_EMPTY:
         if (!count(3, 3, error)) {
             return false;
         }
@@ -511,6 +556,30 @@ bool line_parser::parse_change(enum scene_change::kind kind, std::string &error)
             return false;
         }
         break;
+    case scene_change::DRAWN:
+    case scene_change::CLIP:
+        if (words.size() == 3 && words[2] == "none") {
+            change.on = false;
+        } else if (count(6, 6, error) && area(2, &change.area, error)) {
+            change.on = true;
+        } else {
+            return false;
+        }
+        break;
+    case scene_change::OPACITY: {
+        if (!count(3, 3, error)) {
+            return false;
+        }
+        const char *text = words[2].c_str();
+        char *end = NULL;
+        double value = SDL_strtod(text, &end);
+        if (end == text || *end != '\0' || value < 0.0 || value > 1.0) {
+            error = "not an opacity (0 to 1): " + words[2];
+            return false;
+        }
+        change.opacity = (float)value;
+        break;
+    }
     case scene_change::SHOW:
     case scene_change::HIDE:
     case scene_change::RAISE:
@@ -526,6 +595,11 @@ bool line_parser::parse_change(enum scene_change::kind kind, std::string &error)
     if ((change.kind == scene_change::DRAW || change.kind == scene_change::COMMIT) &&
         scene->surfaces[change.surface].emulation) {
         error = "the emulation surface has no buffer";
+        return false;
+    }
+    if (change.kind == scene_change::FILLED_WHILE_EMPTY &&
+        !scene->surfaces[change.surface].emulation) {
+        error = "not the emulation surface";
         return false;
     }
     scene_surface &item = scene->surfaces[change.surface];
@@ -764,6 +838,7 @@ static fsapp_surface_t *create_surface(const fsapp_testscene_t *scene, const sce
         fsapp_surface_attach_streamed_content(surface, item->rgb565 ? FSAPP_SURFACE_STREAM_RGB565
                                                                     : FSAPP_SURFACE_STREAM_BGRA);
         fsapp_surface_set_fill_color(surface, scene->fill);
+        fsapp_surface_set_filled_while_empty(surface, item->filled_while_empty);
         fsapp_surface_set_scale_support(surface, FSAPP_PIXELS_SCALE_ANY);
     } else {
         surface = fsapp_surface_create(item->rect.w, item->rect.h, false);
@@ -838,6 +913,12 @@ static void make_change(fsapp_testscene_t *scene, const scene_change &change)
     case scene_change::TRANSLUCENT:
         fsapp_surface_set_translucent(surface, change.on);
         break;
+    case scene_change::FILLED_WHILE_EMPTY:
+        fsapp_surface_set_filled_while_empty(surface, change.on);
+        break;
+    case scene_change::OPACITY:
+        fsapp_surface_set_opacity(surface, change.opacity);
+        break;
     case scene_change::DRAW:
         fsapp_surface_draw_filled_rectangle(surface, &change.rect, change.color);
         break;
@@ -851,6 +932,12 @@ static void make_change(fsapp_testscene_t *scene, const scene_change &change)
             SDL_Rect whole = {0, 0, change.rect.w, change.rect.h};
             fsapp_surface_draw_filled_rectangle(surface, &whole, change.color);
         }
+        break;
+    case scene_change::DRAWN:
+        fsapp_surface_set_drawn_rectangle(surface, change.on ? &change.area : NULL);
+        break;
+    case scene_change::CLIP:
+        fsapp_surface_set_clip_rectangle(surface, change.on ? &change.area : NULL);
         break;
     case scene_change::DESTROY:
         // The scene's reference goes with it.

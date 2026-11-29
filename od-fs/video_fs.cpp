@@ -2686,6 +2686,17 @@ bool uae_fsvideo_renderframe(int monid, int mode, bool immediate)
 	if (currprefs.turbo_emulation) {
 		frame->flags |= FSEMU_FRAME_FLAG_TURBO;
 	}
+	// The fixed crops (below) at exactly 4:3: PAL's 692x540 at a PAR of 720/692 (1.0405, the
+	// real PAR is 1.0396), NTSC's 672x432 at 6/7 (the real PAR). Auto-crop has the same PAR, and
+	// RTG square pixels.
+	bool ntsc = (beamcon0 & BEAMCON0_PAL) == 0;
+	if (mon->screen_is_picasso) {
+		frame->pixel_aspect_ratio = 1.0;
+	} else if (ntsc) {
+		frame->pixel_aspect_ratio = 6.0 / 7.0;
+	} else {
+		frame->pixel_aspect_ratio = 720.0 / 692.0;
+	}
 	if (mon->screen_is_picasso) {
 		// RTG pixels are written to video_memory via D3D_locktexture (see gfx_lock_picasso2), a
 		// VIDEO_MEMORY_SIZE x VIDEO_MEMORY_SIZE buffer, so clamp to that (fsapp's textures grow with
@@ -2833,14 +2844,12 @@ bool uae_fsvideo_renderframe(int monid, int mode, bool immediate)
 			int center_x = 74 + 640 / 2;
 			int center_y;
 
-			if (fsemu_layout_ntsc_mode()) {
+			if (ntsc) {
 				center_y = 46 + 400 / 2;
 
-				frame->limits.w = 692;
-				frame->limits.h = 432; // 216 divides 1080 nicely
-
-				// frame->limits.x = 74 - 10;
-				// frame->limits.y = 46 - 14;
+				// At (58, 30): 4:3 at NTSC's PAR, and 432 lines scale 2.5x to 1080.
+				frame->limits.w = 672;
+				frame->limits.h = 432;
 			} else {
 				center_y = 36 + 512 / 2;
 
@@ -2873,10 +2882,6 @@ bool uae_fsvideo_renderframe(int monid, int mode, bool immediate)
 	// frame->limits.y = 22;
 	// frame->limits.w = 692;
 	// frame->limits.h = 540;
-
-	int isntsc = (beamcon0 & BEAMCON0_PAL) ? 0 : 1;		
-	// FIXME: Set after the crop above is chosen, so the crop uses the previous frame's mode.
-	fsemu_layout_set_ntsc_mode(isntsc == 1);
 
 	// fsemu_video_post_partial_frame(avidinfo->);
 	fsemu_video_post_frame(frame);

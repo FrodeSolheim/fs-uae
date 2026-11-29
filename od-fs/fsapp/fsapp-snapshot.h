@@ -19,7 +19,7 @@
  * Streamed content (the emulation surface's) is not in the snapshot: its client hands it to the
  * drawing side itself (fsapp-surface.h, "Streamed content"), which keeps it by the surface's id
  * (fsapp-streamed.h). The snapshot only says which surfaces have it, with their fill colour, which
- * fills the bars around the picture (or the whole surface without content).
+ * fills the whole surface while it has no content, when it is filled while empty.
  *
  * Copyright (c) 2026 Frode Solheim
  */
@@ -70,22 +70,34 @@ typedef struct fsapp_snapshot_surface {
     const void *id;
     // The device rectangle (fsapp_pixels_get_device_rectangle): for a surface with a buffer, its
     // last committed content (its texture's size, in buffer pixels) at its position, at its ratio.
-    // The whole texture is drawn into it.
     int x;
     int y;
     int width;
     int height;
-    // Whether its texture is drawn with nearest sampling (its ratio is whole), else linear.
+    // Where the device rectangle is drawn, in pixels with sub-pixel edges: its drawn rectangle at
+    // its ratio, or the device rectangle itself. A surface with a buffer has its whole texture
+    // drawn into it, one with streamed content its picture mapped alike.
+    SDL_FRect drawn;
+    // Whether it is clipped, and to what (its clip rectangle at its ratio, pixels).
+    bool clipped;
+    SDL_FRect clip;
+    // Whether its texture is drawn with nearest sampling (its ratio is whole, and it is drawn at
+    // the device rectangle's size), else linear.
     bool nearest;
     bool visible;
     // Translucent (blended with its content's alpha, premultiplied) or opaque (its content's alpha
     // ignored), as the client set it (fsapp_surface_set_translucent).
     bool translucent;
+    // The opacity, 0 to 1 (fsapp_surface_set_opacity): its content's alpha (1 when opaque) is
+    // multiplied by it, and below 1 it is blended whatever its translucent flag.
+    float opacity;
     // Whether a surface without a buffer has streamed content instead (the emulation surface,
     // fsapp_surface_attach_streamed_content), which the drawing side keeps by the surface's id.
     bool streamed;
     // The fill colour of a surface with streamed content (fsapp_surface_set_fill_color).
     SDL_Color fill_color;
+    // Whether it is filled while it has no content (fsapp_surface_set_filled_while_empty).
+    bool filled_while_empty;
 } fsapp_snapshot_surface_t;
 
 // The most damaged rectangles a surface has in one UI frame's record: above this, they are merged

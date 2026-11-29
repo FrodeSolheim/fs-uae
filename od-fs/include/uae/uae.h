@@ -67,7 +67,6 @@ void uae_main_free_event(int event, void *data);
 // ----------------------------------------------------------------------------
 
 int amiga_set_synchronization_log_file(const char *path);
-int amiga_quickstart(int model, int config, int accuracy);
 //int amiga_main(int argc, char** argv);
 
 // must call before amiga_main

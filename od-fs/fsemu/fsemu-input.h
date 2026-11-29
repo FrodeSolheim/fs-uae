@@ -18,7 +18,8 @@ extern "C" {
 // (g_fsapp_main_channel), next to fsapp's own (fsapp.h).
 enum {
     FSEMU_MESSAGE_BEFORE_FIRST = 0x20000,
-    // Data "<port instance id>:<device type>:<device instance id>": connect the device to the port.
+    // Data "<port instance id>:<device type>:<device instance id>": connect the device to the port;
+    // "<port instance id>": no device.
     FSEMU_MESSAGE_SET_PORT_DEVICE = 0x20001,
 };
 

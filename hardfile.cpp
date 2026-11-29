@@ -787,7 +787,16 @@ int hdf_open (struct hardfiledata *hfd)
 	if (!v)
 		return v;
 	get_hd_geometry(&hfd->ci);
+#ifdef FSUAE
+	// The geometry file's path is as the configuration has it: resolved against the session's
+	// base directory, as when it was read while parsing.
+	TCHAR geometry_path[MAX_DPATH] = { 0 };
+	if (hfd->ci.geometry[0])
+		cfgfile_resolve_path_out_load(hfd->ci.geometry, geometry_path, MAX_DPATH, PATH_HDF);
+	hfd->geometry = ini_load(geometry_path, true);
+#else
 	hfd->geometry = ini_load(hfd->ci.geometry, true);
+#endif
 	return v;
 }
 

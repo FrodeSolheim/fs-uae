@@ -5223,6 +5223,9 @@ static bool inputdevice_handle_inputcode2(int monid, int code, int state, const 
 	case AKS_DISKSWAPPER_INSERT2:
 	case AKS_DISKSWAPPER_INSERT3:
 		_tcscpy (changed_prefs.floppyslots[code - AKS_DISKSWAPPER_INSERT0].df, currprefs.dfxlist[swapperslot]);
+#ifdef FSUAE
+		uae_fs_floppy_change_made_by(code - AKS_DISKSWAPPER_INSERT0, currprefs.dfxlist[swapperslot], "disk swapper");
+#endif
 		set_config_changed ();
 		break;
 	case AKS_INPUT_CONFIG_1:

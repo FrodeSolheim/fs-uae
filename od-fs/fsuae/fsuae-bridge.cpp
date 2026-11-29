@@ -4,9 +4,6 @@
 #include <stdlib.h>
 #include <uae/uae.h>
 
-#include <string>
-
-#include "fs/path.h"
 #include "fsemu-audio.h"
 #include "fsuae-events.h"
 #include "fsuae-init.h"
@@ -15,25 +12,6 @@
 static void fsuae_bridge_gui_message(const char *message)
 {
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "GUI message: %s", message);
-}
-
-// The first of the ROM folder's spellings that exists (the names the Python path service also
-// accepts), else Data/ROM.
-static std::string fsuae_bridge_rom_dir(void)
-{
-    std::string first;
-    for (const char *name : {"ROM", "ROMs", "rom", "roms"}) {
-        char *path = FS_JoinPath(fsuae_init_get_data_dir(), name);
-        std::string dir = path;
-        SDL_free(path);
-        if (FS_IsDirectory(dir.c_str())) {
-            return dir;
-        }
-        if (first.empty()) {
-            first = dir;
-        }
-    }
-    return first;
 }
 
 static void fsuae_bridge_write_log(const char *message)
@@ -50,7 +28,10 @@ void fsuae_bridge_configure_libuae(void)
 
     amiga_init();
 
-    amiga_set_rom_dir(fsuae_bridge_rom_dir().c_str());
+    // The core finds ROMs by name here (MT-32, flash and board ROMs); Kickstarts reach it from the
+    // Kickstart scan (add_rom), which also covers Amiga Forever's ROM folder.
+    const char *roms_dir = fsuae_init_get_known_dir(FSUAE_DIRECTORIES_ROMS_DIR);
+    amiga_set_rom_dir(roms_dir != NULL ? roms_dir : "");
 
     // libuae_set_plugin_dir();
 

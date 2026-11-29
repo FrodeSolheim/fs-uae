@@ -39,7 +39,8 @@ dist-hook:
 # Directories distributed whole (EXTRA_DIST; add new ones here). In a VPATH build, distdir also
 # copies the build directory's directory of the same name, with its objects, which a build from the
 # tarball would then take for up to date (found through VPATH) and fail to link.
-DIST_SOURCE_DIRS = 86box od-fs/3rdparty/lhafile od-fs/3rdparty/mt32emu
+DIST_SOURCE_DIRS = 86box od-fs/3rdparty/lhafile od-fs/3rdparty/mt32emu od-fs/3rdparty/plutosvg \
+	od-fs/3rdparty/plutovg
 
 WARNINGS =
 
@@ -56,6 +57,7 @@ AM_LDFLAGS =
 CM_CFLAGS += @ALSA_CFLAGS@
 CM_CFLAGS += @FLAC_CFLAGS@
 CM_CFLAGS += @FREETYPE_CFLAGS@
+CM_CFLAGS += @HARFBUZZ_CFLAGS@
 CM_CFLAGS += @GLIB_CFLAGS@
 CM_CFLAGS += @MIR_CFLAGS@
 CM_CFLAGS += @MPG123_CFLAGS@
@@ -66,7 +68,6 @@ CM_CFLAGS += @PNG_CFLAGS@
 CM_CFLAGS += @PYTHON3_CFLAGS@
 CM_CFLAGS += @SDL3_CFLAGS@
 CM_CFLAGS += @SDL3_IMAGE_CFLAGS@
-CM_CFLAGS += @SDL3_TTF_CFLAGS@
 CM_CFLAGS += @X11_CFLAGS@
 CM_CFLAGS += @ZLIB_CFLAGS@
 CM_CFLAGS += @ZSTD_CFLAGS@
@@ -231,6 +232,8 @@ fs_uae_SOURCES = \
 	od-fs/fsapp/fsapp-config.h \
 	od-fs/fsapp/fsapp-data.cpp \
 	od-fs/fsapp/fsapp-data.h \
+	od-fs/fsapp/fsapp-drop.cpp \
+	od-fs/fsapp/fsapp-drop.h \
 	od-fs/fsapp/fsapp-events.cpp \
 	od-fs/fsapp/fsapp-events.h \
 	od-fs/fsapp/fsapp-file.cpp \
@@ -258,6 +261,8 @@ fs_uae_SOURCES = \
 	od-fs/fsapp/fsapp-navigation.h \
 	od-fs/fsapp/fsapp-os.h \
 	od-fs/fsapp/fsapp-pacer.h \
+	od-fs/fsapp/fsapp-path.cpp \
+	od-fs/fsapp/fsapp-path.h \
 	od-fs/fsapp/fsapp-pixels.cpp \
 	od-fs/fsapp/fsapp-pixels.h \
 	od-fs/fsapp/fsapp-presentation-backend.h \
@@ -298,10 +303,16 @@ fs_uae_SOURCES = \
 	od-fs/fsuae/fsuae-bridge.h \
 	od-fs/fsuae/fsuae-buildinfo.cpp \
 	od-fs/fsuae/fsuae-buildinfo.h \
+	od-fs/fsuae/fsuae-directories.c \
+	od-fs/fsuae/fsuae-directories.h \
 	od-fs/fsuae/fsuae-events.cpp \
 	od-fs/fsuae/fsuae-events.h \
 	od-fs/fsuae/fsuae-extras.cpp \
 	od-fs/fsuae/fsuae-extras.h \
+	od-fs/fsuae/fsuae-floppy.cpp \
+	od-fs/fsuae/fsuae-floppy.h \
+	od-fs/fsuae/fsuae-hardware.cpp \
+	od-fs/fsuae/fsuae-hardware.h \
 	od-fs/fsuae/fsuae-init.cpp \
 	od-fs/fsuae/fsuae-init.h \
 	od-fs/fsuae/fsuae-main.cpp \
@@ -314,6 +325,8 @@ fs_uae_SOURCES = \
 	od-fs/fsuae/fsuae-path.h \
 	od-fs/fsuae/fsuae-plugins.cpp \
 	od-fs/fsuae/fsuae-plugins.h \
+	od-fs/fsuae/fsuae-report.cpp \
+	od-fs/fsuae/fsuae-report.h \
 	od-fs/libuae/libuae-config.h \
 	od-fs/libuae/libuae-main.cpp \
 	od-fs/libuae/libuae-main.h \
@@ -500,6 +513,7 @@ libuae_a_SOURCES = \
 	include/mackbd.h \
 	include/memory.h \
 	include/memory.h \
+	include/midi_parser.h \
 	include/midiemu.h \
 	include/mmu_common.h \
 	include/moduleripper.h \
@@ -617,6 +631,7 @@ libuae_a_SOURCES = \
 	od-generic/clipboard.cpp \
 	od-generic/display_modes.cpp \
 	od-generic/display_modes.h \
+	od-generic/midi_parser.cpp \
 	od-generic/mman.cpp \
 	od-generic/mman_host.h \
 	od-generic/prowizard_host.cpp \
@@ -1255,6 +1270,8 @@ libfsemu_a_SOURCES = \
 	od-fs/fsemu/fsemu-emuthread.h \
 	od-fs/fsemu/fsemu-events.cpp \
 	od-fs/fsemu/fsemu-events.h \
+	od-fs/fsemu/fsemu-fit.cpp \
+	od-fs/fsemu/fsemu-fit.h \
 	od-fs/fsemu/fsemu-follow.cpp \
 	od-fs/fsemu/fsemu-follow.h \
 	od-fs/fsemu/fsemu-frame.cpp \
@@ -1311,6 +1328,8 @@ libfsemu_a_SOURCES = \
 	od-fs/fsemu/fsemu-savestate.h \
 	od-fs/fsemu/fsemu-screenshot.cpp \
 	od-fs/fsemu/fsemu-screenshot.h \
+	od-fs/fsemu/fsemu-screenshotdir.cpp \
+	od-fs/fsemu/fsemu-screenshotdir.h \
 	od-fs/fsemu/fsemu-sdl.h \
 	od-fs/fsemu/fsemu-sdlaudio.cpp \
 	od-fs/fsemu/fsemu-sdlaudio.h \
@@ -2080,6 +2099,49 @@ EXTRA_DIST += od-fs/3rdparty/mt32emu
 
 # --------------------------------------------------------------------------------------------------
 
+# plutosvg: SVG images (od-fs/fsapp/fsapp-image.cpp), drawn with plutovg, built as a static library
+# with only its own and plutovg's include directories. Linked before libplutovg.a, which it uses.
+noinst_LIBRARIES += libplutosvg.a
+# For <plutosvg.h> (od-fs/3rdparty/plutosvg/include/plutosvg.h)
+AM_CPPFLAGS += -I$(srcdir)/od-fs/3rdparty/plutosvg/include -DPLUTOSVG_BUILD_STATIC
+libplutosvg_a_CPPFLAGS = -I$(srcdir)/od-fs/3rdparty/plutosvg/include \
+	-I$(srcdir)/od-fs/3rdparty/plutovg/include -DPLUTOSVG_BUILD -DPLUTOSVG_BUILD_STATIC \
+	-DPLUTOVG_BUILD_STATIC
+libplutosvg_a_CFLAGS = -std=gnu11
+fs_uae_LDADD += libplutosvg.a
+libplutosvg_a_SOURCES = od-fs/3rdparty/plutosvg/source/plutosvg.c
+# The header and license are in the directory (also in DIST_SOURCE_DIRS)
+EXTRA_DIST += od-fs/3rdparty/plutosvg
+
+# --------------------------------------------------------------------------------------------------
+
+# plutovg: antialiased paths (od-fs/fsapp/fsapp-path.cpp), built as a static library with only its
+# own include directory.
+noinst_LIBRARIES += libplutovg.a
+# For <plutovg.h> (od-fs/3rdparty/plutovg/include/plutovg.h)
+AM_CPPFLAGS += -I$(srcdir)/od-fs/3rdparty/plutovg/include -DPLUTOVG_BUILD_STATIC
+libplutovg_a_CPPFLAGS = -I$(srcdir)/od-fs/3rdparty/plutovg/include -DPLUTOVG_BUILD \
+	-DPLUTOVG_BUILD_STATIC
+libplutovg_a_CFLAGS = -std=gnu11
+fs_uae_LDADD += libplutovg.a
+libplutovg_a_SOURCES = \
+	od-fs/3rdparty/plutovg/source/plutovg-blend.c \
+	od-fs/3rdparty/plutovg/source/plutovg-canvas.c \
+	od-fs/3rdparty/plutovg/source/plutovg-font.c \
+	od-fs/3rdparty/plutovg/source/plutovg-ft-math.c \
+	od-fs/3rdparty/plutovg/source/plutovg-ft-raster.c \
+	od-fs/3rdparty/plutovg/source/plutovg-ft-stroker.c \
+	od-fs/3rdparty/plutovg/source/plutovg-matrix.c \
+	od-fs/3rdparty/plutovg/source/plutovg-paint.c \
+	od-fs/3rdparty/plutovg/source/plutovg-path.c \
+	od-fs/3rdparty/plutovg/source/plutovg-rasterize.c \
+	od-fs/3rdparty/plutovg/source/plutovg-surface.c
+# Headers and licenses are not listed individually above (the directory is also in
+# DIST_SOURCE_DIRS)
+EXTRA_DIST += od-fs/3rdparty/plutovg
+
+# --------------------------------------------------------------------------------------------------
+
 # LHA decompression used by the lhafile Python package (od-fs/Python/lhafile), compiled into the
 # executable and registered as the embedded Python module lzhlib
 fs_uae_SOURCES += \
@@ -2093,6 +2155,7 @@ fs_uae_LDADD += @ALSA_LIBS@
 fs_uae_LDADD += @CARBON_LIBS@
 fs_uae_LDADD += @FLAC_LIBS@
 fs_uae_LDADD += @FREETYPE_LIBS@
+fs_uae_LDADD += @HARFBUZZ_LIBS@
 fs_uae_LDADD += @GLIB_LIBS@
 fs_uae_LDADD += @IOKIT_LIBS@
 fs_uae_LDADD += @MIDI_LIBS@
@@ -2103,7 +2166,6 @@ fs_uae_LDADD += @PNG_LIBS@
 fs_uae_LDADD += @PYTHON3_LIBS@
 fs_uae_LDADD += @SDL3_IMAGE_LIBS@
 fs_uae_LDADD += @SDL3_LIBS@
-fs_uae_LDADD += @SDL3_TTF_LIBS@
 fs_uae_LDADD += @X11_LIBS@
 fs_uae_LDADD += @ZLIB_LIBS@
 fs_uae_LDADD += @ZSTD_LIBS@
@@ -2406,24 +2468,39 @@ endif
 EXTRA_DIST += \
 	od-fs/Python/app/__init__.py \
 	od-fs/Python/app/app_init.py \
+	od-fs/Python/app/dock.py \
+	od-fs/Python/app/dropfiles.py \
+	od-fs/Python/app/filedialog.py \
+	od-fs/Python/app/launch.py \
+	od-fs/Python/app/maindock.py \
+	od-fs/Python/app/mainwindow.py \
+	od-fs/Python/app/mainwindowborder.py \
+	od-fs/Python/app/mainwindowtitlebar.py \
 	od-fs/Python/app/map_ports.py \
-	od-fs/Python/app/testwindow.py \
+	od-fs/Python/app/sessionwindow.py \
+	od-fs/Python/app/startzoom.py \
+	od-fs/Python/app/startzoomplan.py \
+	od-fs/Python/app/testedits.py \
+	od-fs/Python/app/testlaunches.py \
+	od-fs/Python/app/uiwindows.py \
 	od-fs/Python/fsapp/__init__.py \
 	od-fs/Python/fsapp/_frame.py \
-	od-fs/Python/fsapp/connectable.py \
 	od-fs/Python/fsapp/constants.py \
 	od-fs/Python/fsapp/event.py \
-	od-fs/Python/fsapp/eventhandler.py \
 	od-fs/Python/fsapp/eventname.py \
 	od-fs/Python/fsapp/eventservice.py \
-	od-fs/Python/fsapp/frameservice.py \
+	od-fs/Python/fsapp/log.py \
 	od-fs/Python/fsapp/main.py \
-	od-fs/Python/fsapp/reactive.py \
-	od-fs/Python/fsapp/signal.py \
-	od-fs/Python/fsapp/surface.py \
-	od-fs/Python/fsapp/surfaceenums.py \
-	od-fs/Python/fsapp/tickservice.py \
-	od-fs/Python/fsapp/var.py \
+	od-fs/Python/fsapp/surfaceapi/__init__.py \
+	od-fs/Python/fsapp/surfaceapi/_capsule.py \
+	od-fs/Python/fsapp/surfaceapi/_enums_v1.py \
+	od-fs/Python/fsapp/surfaceapi/_events_v1.py \
+	od-fs/Python/fsapp/surfaceapi/_handover.py \
+	od-fs/Python/fsapp/surfaceapi/_uiframe.py \
+	od-fs/Python/fsapp/surfaceapi/v1.py \
+	od-fs/Python/fsapp/surfaceevent.py \
+	od-fs/Python/fsapp/systemtheme.py \
+	od-fs/Python/fsapp/timerservice.py \
 	od-fs/Python/fsemu/__init__.py \
 	od-fs/Python/fsemu/actions.py \
 	od-fs/Python/fsemu/constants.py \
@@ -2432,25 +2509,27 @@ EXTRA_DIST += \
 	od-fs/Python/fsemu/inputport.py \
 	od-fs/Python/fsemu/inputportmode.py \
 	od-fs/Python/fsemu/inputportservice.py \
-	od-fs/Python/fsemu/signal.py \
+	od-fs/Python/fsemu/pause.py \
 	od-fs/Python/fsgui/__init__.py \
 	od-fs/Python/fsgui/_frame.py \
+	od-fs/Python/fsgui/_stale.py \
 	od-fs/Python/fsgui/borderlesswindow.py \
 	od-fs/Python/fsgui/button.py \
 	od-fs/Python/fsgui/checkbox.py \
 	od-fs/Python/fsgui/choice.py \
 	od-fs/Python/fsgui/container.py \
 	od-fs/Python/fsgui/dataimage.py \
-	od-fs/Python/fsgui/decoratedwindow.py \
+	od-fs/Python/fsgui/decorationwindow.py \
 	od-fs/Python/fsgui/drawingcontext.py \
-	od-fs/Python/fsgui/filedialog.py \
+	od-fs/Python/fsgui/easing.py \
 	od-fs/Python/fsgui/font.py \
 	od-fs/Python/fsgui/fontmanager.py \
 	od-fs/Python/fsgui/heading.py \
+	od-fs/Python/fsgui/iconbutton.py \
 	od-fs/Python/fsgui/image.py \
 	od-fs/Python/fsgui/imagelabel.py \
 	od-fs/Python/fsgui/internal/__init__.py \
-	od-fs/Python/fsgui/internal/flags.py \
+	od-fs/Python/fsgui/internal/api.py \
 	od-fs/Python/fsgui/internal/id.py \
 	od-fs/Python/fsgui/internal/surface.py \
 	od-fs/Python/fsgui/item.py \
@@ -2458,72 +2537,82 @@ EXTRA_DIST += \
 	od-fs/Python/fsgui/layout.py \
 	od-fs/Python/fsgui/lineheightwidget.py \
 	od-fs/Python/fsgui/listview.py \
-	od-fs/Python/fsgui/mainwindow.py \
-	od-fs/Python/fsgui/mainwindowborder.py \
-	od-fs/Python/fsgui/mainwindowtitlebar.py \
+	od-fs/Python/fsgui/menubutton.py \
 	od-fs/Python/fsgui/parentstack.py \
+	od-fs/Python/fsgui/path.py \
+	od-fs/Python/fsgui/reactive.py \
+	od-fs/Python/fsgui/resources.py \
+	od-fs/Python/fsgui/scale.py \
+	od-fs/Python/fsgui/scrollarea.py \
+	od-fs/Python/fsgui/segmentedchoice.py \
+	od-fs/Python/fsgui/signal.py \
 	od-fs/Python/fsgui/slider.py \
 	od-fs/Python/fsgui/spacer.py \
-	od-fs/Python/fsgui/specialwindow.py \
 	od-fs/Python/fsgui/style.py \
+	od-fs/Python/fsgui/surfacewindow.py \
 	od-fs/Python/fsgui/test/__init__.py \
 	od-fs/Python/fsgui/test/widgettestwindow.py \
 	od-fs/Python/fsgui/textfield.py \
-	od-fs/Python/fsgui/transparentwindow.py \
+	od-fs/Python/fsgui/theme.py \
 	od-fs/Python/fsgui/types.py \
-	od-fs/Python/fsgui/valuewidget.py \
 	od-fs/Python/fsgui/widget.py \
 	od-fs/Python/fsgui/widgetorlayout.py \
-	od-fs/Python/fsgui/widgetpainter.py \
 	od-fs/Python/fsgui/window.py \
 	od-fs/Python/fsgui/windowmanager.py \
 	od-fs/Python/fsgui/windowtitlebar.py \
 	od-fs/Python/fsuae/__init__.py \
 	od-fs/Python/fsuae/aboutwindow.py \
 	od-fs/Python/fsuae/actions.py \
-	od-fs/Python/fsuae/advchipsetwindow.py \
 	od-fs/Python/fsuae/amigacontext.py \
-	od-fs/Python/fsuae/chipsetwindow.py \
 	od-fs/Python/fsuae/config/__init__.py \
-	od-fs/Python/fsuae/cpuwindow.py \
-	od-fs/Python/fsuae/displaywindow.py \
+	od-fs/Python/fsuae/configbottombar.py \
+	od-fs/Python/fsuae/configrows.py \
+	od-fs/Python/fsuae/configsidebar.py \
+	od-fs/Python/fsuae/configwindow.py \
 	od-fs/Python/fsuae/emulatorwindow.py \
-	od-fs/Python/fsuae/f12window.py \
-	od-fs/Python/fsuae/floppycontrolwindow.py \
 	od-fs/Python/fsuae/fsuaemainwindow.py \
 	od-fs/Python/fsuae/gui/inputgrabnotification.py \
 	od-fs/Python/fsuae/gui/notificationservice.py \
 	od-fs/Python/fsuae/gui/notificationtype.py \
+	od-fs/Python/fsuae/gui/theme.py \
+	od-fs/Python/fsuae/gui/workspacetitlebar.py \
+	od-fs/Python/fsuae/gui/workspacewindow.py \
+	od-fs/Python/fsuae/hardware.py \
 	od-fs/Python/fsuae/init.py \
 	od-fs/Python/fsuae/input/__init__.py \
+	od-fs/Python/fsuae/input/autodevices.py \
 	od-fs/Python/fsuae/input/devicerobotservice.py \
-	od-fs/Python/fsuae/input/inputcontrolwindow.py \
-	od-fs/Python/fsuae/input/inputdeviceselector.py \
 	od-fs/Python/fsuae/input/inputdevicewindow.py \
-	od-fs/Python/fsuae/input/inputmodeselector.py \
-	od-fs/Python/fsuae/message.py \
+	od-fs/Python/fsuae/launches.py \
+	od-fs/Python/fsuae/machinebar.py \
 	od-fs/Python/fsuae/messages.py \
 	od-fs/Python/fsuae/misc/__init__.py \
 	od-fs/Python/fsuae/misc/clockapp.py \
-	od-fs/Python/fsuae/quickstartwindow.py \
-	od-fs/Python/fsuae/reactive2.py \
+	od-fs/Python/fsuae/multiview/__init__.py \
+	od-fs/Python/fsuae/multiview/cycler.py \
+	od-fs/Python/fsuae/multiview/iff.py \
+	od-fs/Python/fsuae/multiview/ilbm.py \
+	od-fs/Python/fsuae/multiview/multiviewwindow.py \
+	od-fs/Python/fsuae/portdevices.py \
 	od-fs/Python/fsuae/roms/__init__.py \
 	od-fs/Python/fsuae/roms/rom.py \
 	od-fs/Python/fsuae/roms/rommanagerwindow.py \
 	od-fs/Python/fsuae/roms/romscanner.py \
 	od-fs/Python/fsuae/roms/romservice.py \
 	od-fs/Python/fsuae/rundirectory.py \
+	od-fs/Python/fsuae/screenshots.py \
 	od-fs/Python/fsuae/servicecontainer.py \
 	od-fs/Python/fsuae/services/__init__.py \
 	od-fs/Python/fsuae/services/amigaforeverservice.py \
 	od-fs/Python/fsuae/services/pathservice.py \
+	od-fs/Python/fsuae/services/settingsservice.py \
 	od-fs/Python/fsuae/services/windowsservice.py \
-	od-fs/Python/fsuae/shortcutswindow.py \
+	od-fs/Python/fsuae/settingswindow.py \
+	od-fs/Python/fsuae/startconfig.py \
+	od-fs/Python/fsuae/summarypage.py \
 	od-fs/Python/fsuae/svgicon.py \
-	od-fs/Python/fsuae/uaeconfig.py \
-	od-fs/Python/fsuae/uaeconfig2.py \
+	od-fs/Python/fsuae/testoptions.py \
 	od-fs/Python/fsuae/uaeconfigservice.py \
-	od-fs/Python/fsuae/uaeconfigwidgets.py \
 	od-fs/Python/fsuae/vfs/__init__.py \
 	od-fs/Python/fsuae/vfs/vfsicon.py \
 	od-fs/Python/fsuae/vfs/vfsservice.py \
@@ -2537,8 +2626,7 @@ EXTRA_DIST += \
 	od-fs/Python/fsuae/workspace/systemwindow.py \
 	od-fs/Python/lhafile/__init__.py \
 	od-fs/Python/lhafile/lhafile.py \
-	od-fs/Python/sdl3/__doc__.py \
-	od-fs/Python/sdl3/__init__.py \
+	od-fs/Python/sdl3/SDL.py \
 	od-fs/Python/sdl3/SDL_assert.py \
 	od-fs/Python/sdl3/SDL_asyncio.py \
 	od-fs/Python/sdl3/SDL_atomic.py \
@@ -2568,8 +2656,8 @@ EXTRA_DIST += \
 	od-fs/Python/sdl3/SDL_loadso.py \
 	od-fs/Python/sdl3/SDL_locale.py \
 	od-fs/Python/sdl3/SDL_log.py \
-	od-fs/Python/sdl3/SDL_main_impl.py \
 	od-fs/Python/sdl3/SDL_main.py \
+	od-fs/Python/sdl3/SDL_main_impl.py \
 	od-fs/Python/sdl3/SDL_messagebox.py \
 	od-fs/Python/sdl3/SDL_metal.py \
 	od-fs/Python/sdl3/SDL_misc.py \
@@ -2603,9 +2691,21 @@ EXTRA_DIST += \
 	od-fs/Python/sdl3/SDL_version.py \
 	od-fs/Python/sdl3/SDL_video.py \
 	od-fs/Python/sdl3/SDL_vulkan.py \
-	od-fs/Python/sdl3/SDL.py \
+	od-fs/Python/sdl3/__doc__.py \
+	od-fs/Python/sdl3/__init__.py \
 	od-fs/Python/uae/__init__.py \
 	od-fs/Python/uae/config/__init__.py \
+	od-fs/Python/uae/config/basemodels.py \
+	od-fs/Python/uae/config/configuration.py \
+	od-fs/Python/uae/config/configurationview.py \
+	od-fs/Python/uae/config/files.py \
+	od-fs/Python/uae/config/liveoperations.py \
+	od-fs/Python/uae/config/livestate.py \
+	od-fs/Python/uae/config/problems.py \
+	od-fs/Python/uae/config/roms.py \
+	od-fs/Python/uae/config/session.py \
+	od-fs/Python/uae/config/settings.py \
+	od-fs/Python/uae/config/variants.py \
 	od-fs/Python/uae/configkey.py \
 	od-fs/Python/uae/configurations/a1000.py \
 	od-fs/Python/uae/configurations/a1200.py \
@@ -2632,10 +2732,15 @@ EXTRA_DIST += \
 # install-data-local installs them in <datadir>/<share dir name>/resources, where an installed
 # FS-UAE (the system install layout, without --enable-dist-layout) looks for them
 # (od-fs/fsuae/fsuae-path.cpp). The fonts and images are listed file by file below, the others
-# as directories.
+# (and the font families in a directory of their own, with their licences) as directories.
 FSUAE_RESOURCE_DIRS = Fonts Images WHDLoad UAE SKick src/svg svg-custom
 
 EXTRA_DIST += \
+	od-fs/Resources/Fonts/Inter \
+	od-fs/Resources/Fonts/JetBrainsMono \
+	od-fs/Resources/Images/Config \
+	od-fs/Resources/Images/Dock \
+	od-fs/Resources/Images/Summary \
 	od-fs/Resources/SKick \
 	od-fs/Resources/UAE \
 	od-fs/Resources/WHDLoad \
@@ -2644,24 +2749,24 @@ EXTRA_DIST += \
 
 EXTRA_DIST += \
 	od-fs/Resources/Fonts/other/AdwaitaSans-Regular.ttf \
-	od-fs/Resources/Fonts/other/Roboto-Medium.ttf \
 	od-fs/Resources/Fonts/other/SairaCondensed-Bold.ttf \
 	od-fs/Resources/Fonts/other/SairaCondensed-Medium.ttf \
 	od-fs/Resources/Fonts/other/SairaCondensed-Regular.ttf \
 	od-fs/Resources/Fonts/other/SairaCondensed-SemiBold.ttf \
-	od-fs/Resources/Fonts/Roboto-Bold.ttf \
-	od-fs/Resources/Fonts/Roboto-Regular.ttf \
-	od-fs/Resources/Fonts/Roboto-SemiBold.ttf \
 	od-fs/Resources/Images/Icons/FS-UAE/64.png \
-	od-fs/Resources/Images/widgets/button_disabled.9p.png \
-	od-fs/Resources/Images/widgets/button-pressed.9p.png \
-	od-fs/Resources/Images/widgets/button.9p.png \
-	od-fs/Resources/Images/widgets/choice-arrow-disabled.png \
-	od-fs/Resources/Images/widgets/choice-arrow.png \
-	od-fs/Resources/Images/window/close.png \
-	od-fs/Resources/Images/window/maximize.png \
-	od-fs/Resources/Images/window/menu.png \
-	od-fs/Resources/Images/window/minimize.png
+	od-fs/Resources/Images/Widgets/button_disabled.9p.png \
+	od-fs/Resources/Images/Widgets/button-pressed.9p.png \
+	od-fs/Resources/Images/Widgets/button.9p.png \
+	od-fs/Resources/Images/Widgets/choice-arrow-disabled.png \
+	od-fs/Resources/Images/Widgets/choice-arrow.png \
+	od-fs/Resources/Images/Widgets/eject.svg \
+	od-fs/Resources/Images/Window/close.png \
+	od-fs/Resources/Images/Window/maximize.png \
+	od-fs/Resources/Images/Window/menu.png \
+	od-fs/Resources/Images/Window/minimize.png \
+	od-fs/Resources/Images/Window/titlebar-close.svg \
+	od-fs/Resources/Images/Window/titlebar-maximize.svg \
+	od-fs/Resources/Images/Window/titlebar-minimize.svg
 
 # --------------------------------------------------------------------------------------------------
 

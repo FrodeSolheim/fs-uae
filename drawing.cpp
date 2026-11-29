@@ -2555,8 +2555,8 @@ int isvsync_chipset(void)
 #ifdef FSUAE
 	// fsemu paces the emulation and does vsync itself (the scanline pacer, linesync_fsuae in
 	// custom.cpp), so none of WinUAE's vsync code may run, whatever gfx_vsync says: FS-UAE turns it
-	// off in graphics_init, but changed_prefs can still have it on (fsemu.set) and be copied into
-	// currprefs (a reset).
+	// off in graphics_init, but changed_prefs can still have it on (an option command) and be copied
+	// into currprefs (a reset).
 	return 0;
 #else
 	struct amigadisplay *ad = &adisplays[0];

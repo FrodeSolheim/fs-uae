@@ -10,7 +10,6 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>
-#include <SDL3_ttf/SDL_ttf.h>
 #include <glib.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -108,6 +107,13 @@ typedef struct {
     SDL_Window *window;
     PyObject *dialog;
     char *selected_path;
+    // A dialog that chooses where to save a file, instead of a file to open.
+    bool save;
+    // The file type the dialog offers, if any: SDL keeps a pointer to it until the callback.
+    SDL_DialogFileFilter filter;
+    bool has_filter;
+    // Where the dialog starts (a folder), or NULL.
+    char *default_location;
 } dialog_data_type;
 
 static GList *dialog_data_results = NULL;
@@ -133,6 +139,10 @@ void fsapp_main_handle_dialog_result(void)
         PyObject_CallMethod(dialog_data->dialog, callable_name, "");
 
         Py_DECREF(dialog_data->dialog);
+        SDL_free((void *)dialog_data->filter.name);
+        SDL_free((void *)dialog_data->filter.pattern);
+        SDL_free(dialog_data->default_location);
+        SDL_free(dialog_data);
 
         // item = item->next;
     }
@@ -180,19 +190,36 @@ static void SDLCALL open_file_dialog_run_in_main(void *userdata)
     dialog_data_type *dialog_data = (dialog_data_type *)userdata;
 
     SDL_Window *window = dialog_data->window;
-    const SDL_DialogFileFilter *filters = NULL;
-    int nfilters = 0;
-    const char *default_location = NULL;
+    const SDL_DialogFileFilter *filters = dialog_data->has_filter ? &dialog_data->filter : NULL;
+    int nfilters = dialog_data->has_filter ? 1 : 0;
+    const char *default_location = dialog_data->default_location;
     bool allow_many = false;
-    SDL_ShowOpenFileDialog(open_file_dialog_callback, userdata, window, filters, nfilters,
-                           default_location, allow_many);
+    if (dialog_data->save) {
+        SDL_ShowSaveFileDialog(open_file_dialog_callback, userdata, window, filters, nfilters,
+                               default_location);
+    } else {
+        SDL_ShowOpenFileDialog(open_file_dialog_callback, userdata, window, filters, nfilters,
+                               default_location, allow_many);
+    }
 }
 
 static PyObject *fsapp_py_open_file_dialog(PyObject *self, PyObject *args)
 {
     PyObject *capsule;
     PyObject *dialog;
-    if (!PyArg_ParseTuple(args, "OO", &capsule, &dialog)) {
+    int save = 0;
+    // A file type: its name and its extensions, separated by semicolons ("fs-uae;uae"), or None.
+    PyObject *file_type = Py_None;
+    const char *filter_name = NULL;
+    const char *filter_pattern = NULL;
+    // The folder the dialog starts in, or None.
+    const char *default_location = NULL;
+    if (!PyArg_ParseTuple(args, "OO|pOz", &capsule, &dialog, &save, &file_type,
+                          &default_location)) {
+        return NULL;
+    }
+    if (!Py_IsNone(file_type) &&
+        !PyArg_ParseTuple(file_type, "ss", &filter_name, &filter_pattern)) {
         return NULL;
     }
     Py_INCREF(dialog);
@@ -209,6 +236,15 @@ static PyObject *fsapp_py_open_file_dialog(PyObject *self, PyObject *args)
     dialog_data_type *dialog_data = (dialog_data_type *)SDL_calloc(1, sizeof(dialog_data_type));
     dialog_data->dialog = dialog;
     dialog_data->window = window;
+    dialog_data->save = save != 0;
+    if (filter_name != NULL) {
+        dialog_data->filter.name = SDL_strdup(filter_name);
+        dialog_data->filter.pattern = SDL_strdup(filter_pattern);
+        dialog_data->has_filter = true;
+    }
+    if (default_location != NULL && default_location[0]) {
+        dialog_data->default_location = SDL_strdup(default_location);
+    }
 
     SDL_RunOnMainThread(open_file_dialog_run_in_main, dialog_data, false);
 
@@ -587,6 +623,64 @@ static PyObject *fsapp_main_python_get_display_scale(PyObject *self, PyObject *a
     return PyFloat_FromDouble(get_display_scale());
 }
 
+// The system's theme (an SDL_SystemTheme), read on the main thread (fsapp-main.h), and the test
+// aid's theme that stands for it (-1: none).
+static SDL_AtomicInt g_system_theme;
+static SDL_AtomicInt g_test_system_theme = {-1};
+
+static const char *system_theme_name(int theme)
+{
+    switch (theme) {
+    case SDL_SYSTEM_THEME_LIGHT:
+        return "light";
+    case SDL_SYSTEM_THEME_DARK:
+        return "dark";
+    default:
+        return "unknown";
+    }
+}
+
+// The system's theme as SDL has it, or the test aid's. Main thread.
+static int read_system_theme(void)
+{
+    int test_theme = SDL_GetAtomicInt(&g_test_system_theme);
+    return test_theme >= 0 ? test_theme : (int)SDL_GetSystemTheme();
+}
+
+// Reads the system's theme when fsapp starts, before the UI thread does.
+static void init_system_theme(void)
+{
+    int theme = read_system_theme();
+    SDL_SetAtomicInt(&g_system_theme, theme);
+    SDL_Log("System theme: %s", system_theme_name(theme));
+}
+
+// SDL says the system's theme has changed: keeps the new one, and tells the UI thread when it
+// differs. Main thread.
+static void update_system_theme(void)
+{
+    int theme = read_system_theme();
+    int previous = SDL_SetAtomicInt(&g_system_theme, theme);
+    if (theme != previous) {
+        SDL_Log("System theme: %s (was %s)", system_theme_name(theme), system_theme_name(previous));
+        fsapp_events_push_int(FSAPP_SYSTEM_THEME_CHANGED_EVENT, theme);
+    }
+}
+
+void fsapp_main_set_test_system_theme(SDL_SystemTheme theme)
+{
+    SDL_SetAtomicInt(&g_test_system_theme, (int)theme);
+}
+
+// _fsapp.get_system_theme(): the system's theme, an SDL_SystemTheme (0 unknown, 1 light, 2 dark).
+static PyObject *fsapp_main_python_get_system_theme(PyObject *self, PyObject *args)
+{
+    if (!PyArg_ParseTuple(args, ":get_system_theme")) {
+        return NULL;
+    }
+    return PyLong_FromLong(SDL_GetAtomicInt(&g_system_theme));
+}
+
 static PyObject *fsapp_main_python_register_shortcut(PyObject *self, PyObject *args);
 static PyObject *fsapp_main_python_take_shortcut_callbacks(PyObject *self, PyObject *args);
 static PyObject *fsapp_main_python_register_menu_input(PyObject *self, PyObject *args);
@@ -602,7 +696,11 @@ static PyMethodDef EmbMethods[] = {
     {"restore_window", fsapp_py_restore_window, METH_VARARGS, "..."},
     {"minimize_window", fsapp_py_minimize_window, METH_VARARGS, "..."},
     {"close_window", fsapp_py_close_window, METH_VARARGS, "..."},
-    {"open_file_dialog", fsapp_py_open_file_dialog, METH_VARARGS, "..."},
+    {"open_file_dialog", fsapp_py_open_file_dialog, METH_VARARGS,
+     "open_file_dialog(surface, dialog, save=False, file_type=None, default_location=None): a "
+     "file dialog that calls the dialog's _add_file and on_accept, or on_cancel; with save, it "
+     "chooses where to save a file. file_type is (name, extensions), the extensions separated by "
+     "semicolons; default_location is the folder it starts in."},
     {"open_url", fsapp_py_open_url, METH_VARARGS, "..."},
     {"set_fullscreen", fsapp_py_set_fullscreen, METH_VARARGS, "..."},
     {"quit", fsapp_main_python_quit, METH_VARARGS, "..."},
@@ -617,6 +715,8 @@ static PyMethodDef EmbMethods[] = {
     {"take_shortcut_callbacks", fsapp_main_python_take_shortcut_callbacks, METH_VARARGS, "..."},
     {"register_menu_input", fsapp_main_python_register_menu_input, METH_VARARGS, "..."},
     {"get_display_scale", fsapp_main_python_get_display_scale, METH_VARARGS, "..."},
+    {"get_system_theme", fsapp_main_python_get_system_theme, METH_VARARGS,
+     "get_system_theme(): the system's theme, an SDL_SystemTheme (0 unknown, 1 light, 2 dark)"},
     {NULL, NULL, 0, NULL}};
 
 static PyModuleDef EmbModule = {
@@ -786,17 +886,13 @@ bool fsapp_main_init(int argc, char *argv[], int *error)
 
     // We want all clicks, also the "first ones"
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
+    // Text fields draw the input method's composition themselves (TextEditing, fsapp-input.h); the
+    // system draws the candidates.
+    SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition");
 
     g_predicted_display_scale = predict_display_scale();
     SDL_Log("Predicted display scale: %g", g_predicted_display_scale);
-
-    if (!TTF_Init()) {
-        SDL_Log("Couldn't initialize SDL_ttf: %s", SDL_GetError());
-        if (error != NULL) {
-            *error = SDL_APP_FAILURE;
-        }
-        return false;
-    }
+    init_system_theme();
 
     // Init fsapp modules
     fsapp_channel_init();
@@ -858,6 +954,11 @@ void fsapp_main_convert_event_to_pixels(SDL_Event *event)
     case SDL_EVENT_MOUSE_WHEEL:
         x = &event->wheel.mouse_x;
         y = &event->wheel.mouse_y;
+        break;
+    case SDL_EVENT_DROP_FILE:
+    case SDL_EVENT_DROP_POSITION:
+        x = &event->drop.x;
+        y = &event->drop.y;
         break;
     default:
         return;
@@ -921,6 +1022,15 @@ SDL_Keymod fsapp_main_get_shortcut_mod(void)
     return SDL_KMOD_LGUI;
 #else
     return SDL_KMOD_LALT;
+#endif
+}
+
+SDL_Scancode fsapp_main_get_shortcut_mod_scancode(void)
+{
+#ifdef FSAPP_OS_MACOS
+    return SDL_SCANCODE_LGUI;
+#else
+    return SDL_SCANCODE_LALT;
 #endif
 }
 
@@ -1283,6 +1393,7 @@ static void create_window(fsapp_window_t *window)
 
     g_fsapp_window = window;
     g_window = window->window;
+    fsapp_testaids_set_host_window_id(SDL_GetWindowID(g_window));
 
     SDL_GetWindowSize(window->window, &g_window_width, &g_window_height);
     window->width = g_window_width;
@@ -1325,6 +1436,10 @@ void fsapp_main_handle_event(SDL_Event *event, bool copy_for_ui)
 
     case SDL_EVENT_QUIT:
         fsapp_main_quit();
+        break;
+
+    case SDL_EVENT_SYSTEM_THEME_CHANGED:
+        update_system_theme();
         break;
 
     case SDL_EVENT_WINDOW_RESIZED:

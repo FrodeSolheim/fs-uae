@@ -12,14 +12,6 @@
 
 #include <ctype.h>
 
-#ifdef FSUAE
-#ifdef _WIN32
-#include <winsock2.h>
-#else
-#include <arpa/inet.h>
-#endif
-#endif
-
 #include "options.h"
 #include "cfgfile_mount.h"
 #include "uae.h"
@@ -55,10 +47,17 @@
 #include "ide.h"
 
 #ifdef FSUAE
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <arpa/inet.h>
+#endif
 #include <uae/fs.h>
 // FIXME: Maybe not error_log ?
 #define cfgfile_warning error_log
 #define cfgfile_warning_obsolete error_log
+// Set while the report is formatted (cfgfile_save_report): no ROM id lines and no input section.
+static bool cfgfile_report;
 #else
 #define cfgfile_warning write_log
 #define cfgfile_warning_obsolete write_log
@@ -1106,6 +1105,12 @@ static void cfgfile_write_rom (struct zfile *f, struct multipath *mp, const TCHA
 	TCHAR *str = cfgfile_subst_path (mp->path[0], UNEXPANDED, romfile);
 	str = cfgfile_put_multipath (mp, str);
 	cfgfile_write_str (f, name, str);
+#ifdef FSUAE
+	if (cfgfile_report) {
+		xfree (str);
+		return;
+	}
+#endif
 	struct zfile *zf = zfile_fopen (str, _T("rb"), ZFD_ALL);
 	if (zf) {
 		struct romdata *rd = getromdatabyzfile (zf);
@@ -1217,6 +1222,15 @@ static void cfgfile_resolve_path_out_all(const TCHAR *path, TCHAR *out, int size
 {
 	struct uae_prefs *p = &currprefs;
 	TCHAR *s = NULL;
+#ifdef FSUAE
+	// The report has the paths as the configuration has them, for the UI to compare with its own;
+	// the session resolves them against its base directory when it opens them.
+	if (save && cfgfile_report) {
+		if (out != path)
+			uae_tcslcpy(out, path, size);
+		return;
+	}
+#endif
 	switch (type)
 	{
 	case PATH_DIR:
@@ -1759,6 +1773,10 @@ static bool cfgfile_readromboard(const TCHAR *option, const TCHAR *value, struct
 				TCHAR *p = cfgfile_unescape(s1, NULL);
 				_tcscpy(rb->lf.loadfile, p);
 				xfree(p);
+#ifdef FSUAE
+				// Opened as it is (memory.cpp): resolved against the session's base directory.
+				cfgfile_adjust_path(rb->lf.loadfile, MAX_DPATH, NULL);
+#endif
 			}
 			xfree(s1);
 			s1 = cfgfile_option_get(value, _T("offset"));
@@ -1884,6 +1902,10 @@ static bool cfgfile_readramboard(const TCHAR *option, const TCHAR *value, const 
 				TCHAR *p = cfgfile_unescape(s1, NULL);
 				_tcscpy(rb->lf.loadfile, p);
 				xfree(p);
+#ifdef FSUAE
+				// Opened as it is (memory.cpp): resolved against the session's base directory.
+				cfgfile_adjust_path(rb->lf.loadfile, MAX_DPATH, NULL);
+#endif
 			}
 			xfree(s1);
 			s1 = cfgfile_option_get(value, _T("offset"));
@@ -3123,6 +3145,10 @@ void cfgfile_save_options (struct zfile *f, struct uae_prefs *p, int type)
 #endif
 	cfgfile_dwrite_bool(f, _T("harddrive_write_protect"), p->harddrive_read_only);
 
+#ifdef FSUAE
+	if (cfgfile_report)
+		return;
+#endif
 	write_inputdevice_config (p, f);
 }
 
@@ -3777,9 +3803,16 @@ static int cfgfile_parse_host (struct uae_prefs *p, TCHAR *option, TCHAR *value)
 		|| cfgfile_intval (option, value, _T("filesys_max_name_length"), &p->filesys_max_name, 1)
 		|| cfgfile_intval (option, value, _T("filesys_max_file_size"), &p->filesys_max_file_size, 1)
 		|| cfgfile_yesno (option, value, _T("filesys_inject_icons"), &p->filesys_inject_icons)
+#ifdef FSUAE
+		// Opened as they are (filesys.cpp): resolved against the session's base directory here.
+		|| cfgfile_path (option, value, _T("filesys_inject_icons_drawer"), p->filesys_inject_icons_drawer, sizeof p->filesys_inject_icons_drawer / sizeof (TCHAR))
+		|| cfgfile_path (option, value, _T("filesys_inject_icons_project"), p->filesys_inject_icons_project, sizeof p->filesys_inject_icons_project / sizeof (TCHAR))
+		|| cfgfile_path (option, value, _T("filesys_inject_icons_tool"), p->filesys_inject_icons_tool, sizeof p->filesys_inject_icons_tool / sizeof (TCHAR))
+#else
 		|| cfgfile_string (option, value, _T("filesys_inject_icons_drawer"), p->filesys_inject_icons_drawer, sizeof p->filesys_inject_icons_drawer / sizeof (TCHAR))
 		|| cfgfile_string (option, value, _T("filesys_inject_icons_project"), p->filesys_inject_icons_project, sizeof p->filesys_inject_icons_project / sizeof (TCHAR))
 		|| cfgfile_string (option, value, _T("filesys_inject_icons_tool"), p->filesys_inject_icons_tool, sizeof p->filesys_inject_icons_tool / sizeof (TCHAR))
+#endif
 
 		|| cfgfile_intval(option, value, _T("gfx_luminance"), &p->gfx_luminance, 1)
 		|| cfgfile_intval(option, value, _T("gfx_contrast"), &p->gfx_contrast, 1)
@@ -6223,8 +6256,15 @@ static int cfgfile_parse_hardware (struct uae_prefs *p, const TCHAR *option, TCH
 		|| cfgfile_path (option, value, _T("cart_file"), p->cartfile, sizeof p->cartfile / sizeof (TCHAR), &p->path_rom)
 		|| cfgfile_string(option, value, _T("rtc_file"), p->rtcfile, sizeof p->rtcfile / sizeof (TCHAR))
 		|| cfgfile_path(option, value, _T("picassoiv_rom_file"), p->picassoivromfile, sizeof p->picassoivromfile / sizeof(TCHAR), &p->path_rom)
+#ifdef FSUAE
+		// Opened as they are (specialmonitors.cpp): resolved against the session's base directory
+		// here, so that each session loads its own image, also when two give the same relative path.
+		|| cfgfile_path(option, value, _T("genlock_image"), p->genlock_image_file, sizeof p->genlock_image_file / sizeof(TCHAR))
+		|| cfgfile_path(option, value, _T("genlock_video"), p->genlock_video_file, sizeof p->genlock_video_file / sizeof(TCHAR))
+#else
 		|| cfgfile_string(option, value, _T("genlock_image"), p->genlock_image_file, sizeof p->genlock_image_file / sizeof(TCHAR))
 		|| cfgfile_string(option, value, _T("genlock_video"), p->genlock_video_file, sizeof p->genlock_video_file / sizeof(TCHAR))
+#endif
 		|| cfgfile_string(option, value, _T("genlock_font"), p->genlock_font, sizeof p->genlock_font / sizeof(TCHAR))
 		|| cfgfile_string(option, value, _T ("pci_devices"), p->pci_devices, sizeof p->pci_devices / sizeof(TCHAR))
 		|| cfgfile_string (option, value, _T("ghostscript_parameters"), p->ghostscript_parameters, sizeof p->ghostscript_parameters / sizeof (TCHAR)))
@@ -7443,21 +7483,36 @@ int cfgfile_load (struct uae_prefs *p, const TCHAR *filename, int *type, int ign
 		target_addtorecent (filename, 0);
 	if (!ignorelink) {
 		if (p->config_all_path[0]) {
+#ifdef FSUAE
+			// Resolved against the session's base directory when parsed (cfgfile_path).
+			uae_tcslcpy(tmp, p->config_all_path, sizeof(tmp) / sizeof(TCHAR));
+#else
 			fetch_configurationpath(tmp, sizeof(tmp) / sizeof(TCHAR));
 			_tcsncat(tmp, p->config_all_path, sizeof(tmp) / sizeof(TCHAR) - _tcslen(tmp) - 1);
+#endif
 			type2 = CONFIG_TYPE_HOST | CONFIG_TYPE_HARDWARE;
 			target_setdefaultstatefilename(filename);
 			cfgfile_load(p, tmp, &type2, 1, 0);
 		}
 		if (p->config_hardware_path[0]) {
+#ifdef FSUAE
+			// Resolved against the session's base directory when parsed (cfgfile_path).
+			uae_tcslcpy(tmp, p->config_hardware_path, sizeof(tmp) / sizeof(TCHAR));
+#else
 			fetch_configurationpath (tmp, sizeof (tmp) / sizeof (TCHAR));
 			_tcsncat (tmp, p->config_hardware_path, sizeof (tmp) / sizeof (TCHAR) - _tcslen(tmp) - 1);
+#endif
 			type2 = CONFIG_TYPE_HARDWARE;
 			cfgfile_load (p, tmp, &type2, 1, 0);
 		}
 		if (p->config_host_path[0]) {
+#ifdef FSUAE
+			// Resolved against the session's base directory when parsed (cfgfile_path).
+			uae_tcslcpy(tmp, p->config_host_path, sizeof(tmp) / sizeof(TCHAR));
+#else
 			fetch_configurationpath (tmp, sizeof (tmp) / sizeof (TCHAR));
 			_tcsncat (tmp, p->config_host_path, sizeof (tmp) / sizeof (TCHAR) - _tcslen(tmp) - 1);
+#endif
 			type2 = CONFIG_TYPE_HOST;
 			target_setdefaultstatefilename(filename);
 			cfgfile_load (p, tmp, &type2, 1, 0);
@@ -8099,8 +8154,13 @@ static bool cfgfile_parse_uaelib_option (struct uae_prefs *p, TCHAR *option, TCH
 	if (cfgfile_path(option, value, _T("statefile_save"), tmp, sizeof(tmp) / sizeof(TCHAR))) {
 		if (!savestate_state) {
 			savestate_state = STATE_SAVE;
+#ifdef FSUAE
+			// Resolved against the session's base directory (cfgfile_path), the state folder.
+			uae_tcslcpy(savestate_fname, tmp, sizeof(savestate_fname) / sizeof(TCHAR));
+#else
 			fetch_statefilepath(savestate_fname, sizeof(savestate_fname) / sizeof(TCHAR));
 			_tcscat(savestate_fname, tmp);
+#endif
 			if (_tcslen(savestate_fname) >= 4 && _tcsicmp(savestate_fname + _tcslen(savestate_fname) - 4, _T(".uss"))) {
 				_tcscat(savestate_fname, _T(".uss"));
 			}
@@ -10325,3 +10385,30 @@ void error_log (const TCHAR *format, ...)
 	if (bufp != buffer)
 		xfree (bufp);
 }
+
+#ifdef FSUAE
+// The options the preferences have (currprefs for the report), as save_configuration writes them,
+// but without the ROM id lines and the input section, and with no limit on a line's or the text's
+// length. Leaves configstore alone. The text ends with a null byte, counted in len; free it with
+// xfree.
+uae_u8 *cfgfile_save_report (struct uae_prefs *p, size_t *len)
+{
+	struct zfile *f = zfile_fopen_empty (NULL, _T("report"));
+	if (!f) {
+		*len = 0;
+		return NULL;
+	}
+	uaeconfig++;
+	cfgfile_report = true;
+	cfgfile_save_options (f, p, 0);
+	cfgfile_report = false;
+	uaeconfig--;
+	uae_u8 zero = 0;
+	zfile_fwrite (&zero, 1, 1, f);
+	int length;
+	uae_u8 *text = zfile_getdata (f, 0, -1, &length);
+	zfile_fclose (f);
+	*len = length;
+	return text;
+}
+#endif

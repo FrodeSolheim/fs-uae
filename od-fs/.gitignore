@@ -26,10 +26,19 @@ windows/fs-uae.rc
 /FS-UAE.exe
 /FS-UAE.app/
 
-# Files created by running FS-UAE
+# Files created by running FS-UAE (od-fs/Portable.ini makes od-fs a portable directory: Paths.ini
+# and the startup directories)
 
 /Cache
+/CD-ROMs
+/Configurations
 /Data
+/Floppies
+/Hard drives
+/Logs
+/Paths.ini
+/Plugins
+/ROMs
 
 # WinUAE's settings, created by "make winuae" (winuae64.exe is ignored as *.exe)
 

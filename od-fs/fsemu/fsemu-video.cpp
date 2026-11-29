@@ -2,6 +2,7 @@
 #include "fsemu-video.h"
 
 #include "fsapp-bitmap.h"
+#include "fsapp-events.h"
 #include "fsapp-frame.h"
 #include "fsapp-surface.h"
 #include "fsapp-time.h"
@@ -169,9 +170,10 @@ static struct {
     // The frame's rows taken in so far (from row 0, in the frame's coordinates).
     int rows_taken;
     // Whether fsapp has content (committed, and not dropped since), and its source rectangle (in
-    // the upload region).
+    // the upload region), and the pixel aspect ratio it is shown at.
     bool has_content;
     SDL_Rect source;
+    double pixel_aspect_ratio;
     // The picture rectangle last given to fsapp (the surface's pixels).
     SDL_Rect picture;
     // The emulation surface's rectangle (pixels) as last seen by the drawing hook (surface_known),
@@ -185,9 +187,39 @@ static struct {
     fsemu_layout_filter_t filter;
 } fsemu_video_stream;
 
-// The picture rectangle for the content shown (its source size) in the emulation surface's
-// rectangle, by fsemu's layout code under the fit policy, in the surface's pixels. Places the
-// performance graph's sidebars from it when the surface is in this frame.
+// A copy of the picture rectangle and the surface's rectangle (in the host window) for
+// fsemu_video_get_picture_rectangle on any thread.
+static struct {
+    SDL_SpinLock lock;
+    bool has_picture;
+    SDL_Rect surface;
+    SDL_Rect picture;
+} fsemu_video_shown;
+
+static void fsemu_video_update_shown(void)
+{
+    SDL_LockSpinlock(&fsemu_video_shown.lock);
+    fsemu_video_shown.has_picture = fsemu_video_stream.has_content;
+    fsemu_video_shown.surface = fsemu_video_stream.surface_rect;
+    fsemu_video_shown.picture = fsemu_video_stream.picture;
+    fsemu_video_shown.picture.x += fsemu_video_stream.surface_rect.x;
+    fsemu_video_shown.picture.y += fsemu_video_stream.surface_rect.y;
+    SDL_UnlockSpinlock(&fsemu_video_shown.lock);
+}
+
+bool fsemu_video_get_picture_rectangle(SDL_Rect *surface, SDL_Rect *picture)
+{
+    SDL_LockSpinlock(&fsemu_video_shown.lock);
+    bool has_picture = fsemu_video_shown.has_picture;
+    *surface = fsemu_video_shown.surface;
+    *picture = fsemu_video_shown.picture;
+    SDL_UnlockSpinlock(&fsemu_video_shown.lock);
+    return has_picture;
+}
+
+// The picture rectangle for the content shown (its source size and pixel aspect ratio) in the
+// emulation surface's rectangle, by fsemu's layout code under the fit policy, in the surface's
+// pixels. Places the performance graph's sidebars from it when the surface is in this frame.
 static SDL_Rect fsemu_video_fit_picture(void)
 {
     SDL_Rect picture = {0, 0, 0, 0};
@@ -201,7 +233,7 @@ static SDL_Rect fsemu_video_fit_picture(void)
     fsemu_layout_set_client_area(surface_rect);
     fsemu_layout_set_size_2(surface_rect->w, surface_rect->h);
     fsemu_layout_set_video_size(source->w, source->h);
-    fsemu_layout_set_pixel_aspect(((double)source->w / source->h) / (4.0 / 3.0));
+    fsemu_layout_set_pixel_aspect_ratio(fsemu_video_stream.pixel_aspect_ratio);
     fsemu_layout_video_rect(&picture);
     if (fsemu_video_stream.surface_visible) {
         fsemu_perfgui_place_sidebars(surface_rect, &picture);
@@ -290,13 +322,18 @@ static void fsemu_video_take_in_slice(fsemu_video_frame_t *frame)
     }
     if (fsemu_video_stream.stopped) {
         // The session has stopped (its content dropped): its last frames, still in the queue, are
-        // not shown, so that the next session starts from the fill colour, never this session's
-        // picture (fsemu_video_update_picture).
+        // not shown, so that the next session never starts from this session's picture
+        // (fsemu_video_update_picture).
         return;
     }
+    if (!fsemu_video_stream.has_content) {
+        fsapp_events_push_int(FSEMU_VIDEO_FIRST_FRAME_EVENT, 0);
+    }
     fsemu_video_stream.source = source;
+    fsemu_video_stream.pixel_aspect_ratio = frame->pixel_aspect_ratio;
     fsemu_video_stream.has_content = true;
     fsemu_video_stream.picture = fsemu_video_fit_picture();
+    fsemu_video_update_shown();
     fsapp_surface_commit_streamed_frame(surface, &source, &fsemu_video_stream.picture);
 
     fsemu_frame_number_posted = frame->number;
@@ -342,7 +379,7 @@ void fsemu_video_update_picture(bool session_stopped)
     // and must not take in slices the stopped session left in the queue.
     fsemu_video_stream.stopped = session_stopped;
     if (session_stopped && fsemu_video_stream.has_content) {
-        // The next session starts from the fill colour, never the old picture.
+        // The next session never starts from the old picture.
         fsemu_video_log("Session stopped: dropping the emulated picture\n");
         fsapp_surface_drop_streamed_content(surface);
         fsemu_video_stream.has_content = false;
@@ -352,6 +389,7 @@ void fsemu_video_update_picture(bool session_stopped)
         return;
     }
     if (!fsemu_video_stream.has_content) {
+        fsemu_video_update_shown();
         // The fill shows in the whole surface, so no sidebars are shown.
         fsemu_perfgui_place_sidebars(&surface_rect, &surface_rect);
         return;
@@ -362,6 +400,7 @@ void fsemu_video_update_picture(bool session_stopped)
         fsapp_surface_set_streamed_picture(surface, &picture);
         fsemu_video_stream.picture = picture;
     }
+    fsemu_video_update_shown();
     fsemu_frame_number_rendered = fsemu_frame_number_rendering;
 }
 

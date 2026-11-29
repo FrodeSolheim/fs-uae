@@ -2,41 +2,17 @@
 
 #include <Python.h>
 #include <SDL3/SDL.h>
-#include <glib.h>
 
 #include "fsapp-surface.h"
+#include "fsemu-control.h"
 #include "fsemu-input.h"
+#include "fsemu-layout.h"
 #include "fsemu-mainloop.h"
 #include "fsemu-perfgui.h"
-
-// A global list of queued emu options to apply at the next "checkpoint"
-// (between frames typically).
-static GList *g_options = NULL;
-static SDL_Mutex *g_mutex;
-
-typedef struct {
-    char *name;
-    char *value;
-} fsemu_python_option;
+#include "fsemu-screenshot.h"
+#include "fsemu-video.h"
 
 // ----------------------
-
-void fsemu_python_apply_options(void (*callback)(const char *name, const char *value))
-{
-    SDL_LockMutex(g_mutex);
-    GList *options = g_options;
-    g_options = NULL;
-    SDL_UnlockMutex(g_mutex);
-
-    for (GList *item = options; item; item = item->next) {
-        fsemu_python_option *option = (fsemu_python_option *)item->data;
-        callback(option->name, option->value);
-        SDL_free(option->name);
-        SDL_free(option->value);
-        SDL_free(option);
-    }
-    g_list_free(options);
-}
 
 static PyObject *fsemu_python_post(PyObject *self, PyObject *args)
 {
@@ -53,25 +29,6 @@ static PyObject *fsemu_python_post(PyObject *self, PyObject *args)
     Py_RETURN_NONE;
 }
 
-static PyObject *fsemu_python_set_option(PyObject *self, PyObject *args)
-{
-    const char *name, *value;
-    if (!PyArg_ParseTuple(args, "ss", &name, &value)) {
-        return NULL;
-    }
-    SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "Set option %s = %s", name, value);
-
-    fsemu_python_option *option = (fsemu_python_option *)SDL_malloc(sizeof(fsemu_python_option));
-    option->name = SDL_strdup(name);
-    option->value = SDL_strdup(value);
-
-    SDL_LockMutex(g_mutex);
-    g_options = g_list_append(g_options, option);
-    SDL_UnlockMutex(g_mutex);
-
-    Py_RETURN_NONE;
-}
-
 // Sets the performance graph's mode from a performance_gui value (off, sidebars, detailed, or the
 // old values 1 and 2), as given in a config. Returns False for another value (which is logged).
 static PyObject *fsemu_python_set_performance_gui(PyObject *self, PyObject *args)
@@ -81,6 +38,58 @@ static PyObject *fsemu_python_set_performance_gui(PyObject *self, PyObject *args
         return NULL;
     }
     return PyBool_FromLong(fsemu_perfgui_set_mode_from_string(value));
+}
+
+static PyObject *fsemu_python_set_screenshots_output_dir(PyObject *self, PyObject *args)
+{
+    const char *dir;
+    if (!PyArg_ParseTuple(args, "s:set_screenshots_output_dir", &dir)) {
+        return NULL;
+    }
+    fsemu_screenshot_set_output_dir(dir);
+    Py_RETURN_NONE;
+}
+
+static PyObject *fsemu_python_get_screenshots_dir(PyObject *self, PyObject *args)
+{
+    if (!PyArg_ParseTuple(args, ":get_screenshots_dir")) {
+        return NULL;
+    }
+    char *dir = fsemu_screenshot_find_dir();
+    if (dir == NULL) {
+        return PyUnicode_FromString("");
+    }
+    PyObject *result = PyUnicode_DecodeFSDefault(dir);
+    SDL_free(dir);
+    return result;
+}
+
+static void set_paused_on_main_thread(void *userdata)
+{
+    fsemu_control_set_paused(userdata != NULL);
+}
+
+// Pauses or resumes the emulation: posted to the main thread, where fsemu's pause actions run. The
+// change comes back as the app event FSEMU_PAUSED (fsemu-control.h).
+static PyObject *fsemu_python_set_paused(PyObject *self, PyObject *args)
+{
+    int paused;
+    if (!PyArg_ParseTuple(args, "p:set_paused", &paused)) {
+        return NULL;
+    }
+    if (!SDL_RunOnMainThread(set_paused_on_main_thread, paused ? (void *)1 : NULL, false)) {
+        SDL_Log("Could not post the pause to the main thread: %s", SDL_GetError());
+    }
+    Py_RETURN_NONE;
+}
+
+// Whether the emulation is paused now.
+static PyObject *fsemu_python_is_paused(PyObject *self, PyObject *args)
+{
+    if (!PyArg_ParseTuple(args, ":is_paused")) {
+        return NULL;
+    }
+    return PyBool_FromLong(fsemu_control_is_paused());
 }
 
 // ----------------------
@@ -194,13 +203,62 @@ static PyObject *fsemu_python_emulation_surface(PyObject *self, PyObject *args)
     return capsule;
 }
 
+// The picture rectangle fsemu's layout gives for a source size in an emulation surface at a
+// rectangle (pixels), under the current picture policies:
+// fit_picture(area, source_size, pixel_aspect_ratio).
+static PyObject *fsemu_python_fit_picture(PyObject *self, PyObject *args)
+{
+    fsemu_rect_t area;
+    int source_width, source_height;
+    double pixel_aspect_ratio;
+    if (!PyArg_ParseTuple(args, "(iiii)(ii)d:fit_picture", &area.x, &area.y, &area.w, &area.h,
+                          &source_width, &source_height, &pixel_aspect_ratio)) {
+        return NULL;
+    }
+    fsemu_rect_t picture;
+    fsemu_layout_fit_picture(&area, source_width, source_height, pixel_aspect_ratio, &picture);
+    return Py_BuildValue("(iiii)", picture.x, picture.y, picture.w, picture.h);
+}
+
+// Whether the emulation surface is filled (black) while it has no picture:
+// set_filled_while_empty(filled). UI thread.
+static PyObject *fsemu_python_set_filled_while_empty(PyObject *self, PyObject *args)
+{
+    int filled;
+    if (!PyArg_ParseTuple(args, "p:set_filled_while_empty", &filled)) {
+        return NULL;
+    }
+    fsemu_mainloop_set_filled_while_empty(filled != 0);
+    Py_RETURN_NONE;
+}
+
+// The emulation surface's rectangle and its picture rectangle, or None with no picture:
+// get_picture_rectangle(). For tests.
+static PyObject *fsemu_python_get_picture_rectangle(PyObject *self, PyObject *args)
+{
+    SDL_Rect surface;
+    SDL_Rect picture;
+    if (!fsemu_video_get_picture_rectangle(&surface, &picture)) {
+        Py_RETURN_NONE;
+    }
+    return Py_BuildValue("((iiii)(iiii))", surface.x, surface.y, surface.w, surface.h, picture.x,
+                         picture.y, picture.w, picture.h);
+}
+
 // ----------------------
 
 static PyMethodDef fsemu_python_methods[] = {
     {"emulation_surface", fsemu_python_emulation_surface, METH_VARARGS, "..."},
+    {"fit_picture", fsemu_python_fit_picture, METH_VARARGS, "..."},
+    {"set_filled_while_empty", fsemu_python_set_filled_while_empty, METH_VARARGS, "..."},
+    {"get_picture_rectangle", fsemu_python_get_picture_rectangle, METH_NOARGS, "..."},
     {"post", fsemu_python_post, METH_VARARGS, "..."},
-    {"set_option", fsemu_python_set_option, METH_VARARGS, "..."},
+    {"set_paused", fsemu_python_set_paused, METH_VARARGS, "..."},
+    {"is_paused", fsemu_python_is_paused, METH_VARARGS, "..."},
     {"set_performance_gui", fsemu_python_set_performance_gui, METH_VARARGS, "..."},
+    {"set_screenshots_output_dir", fsemu_python_set_screenshots_output_dir, METH_VARARGS, "..."},
+    {"get_screenshots_dir", fsemu_python_get_screenshots_dir, METH_VARARGS,
+     "The directory screenshots go to, which may not exist yet, or \"\" when there is none."},
 #if 0
     {"inputport_new", fsemu_python_inputport_new, METH_VARARGS, "..."},
     {"inputport_set_name",
@@ -233,6 +291,4 @@ static PyObject *fsemu_python_init_module(void)
 void fsemu_python_init(void)
 {
     PyImport_AppendInittab("fsemu_c", &fsemu_python_init_module);
-
-    g_mutex = SDL_CreateMutex();
 }

@@ -91,9 +91,11 @@ int fsemu_frame_counter_mod(int modulus);
 // or asked to quit (fsemu_frame_wake_paused), and then starts a new frame.
 void fsemu_frame_start(double hz);
 
-// The emulation session has ended (its last frame has been posted): fsemu's pacer is told so.
-// Called on the emulation thread.
+// The emulation session has ended (its last frame has been posted, or it ended before its first):
+// fsemu's pacer is told so, and the UI thread gets the app event FSEMU_FRAME_SESSION_ENDED_EVENT
+// (fsapp-events.h; Python's fsemu.SESSION_ENDED_EVENT). Called on the emulation thread.
 void fsemu_frame_on_session_ended(void);
+#define FSEMU_FRAME_SESSION_ENDED_EVENT "FSEMU_SESSION_ENDED"
 
 // Wakes the emulation thread if it is paused, so it handles the commands posted since (resuming
 // it) or sees a quit request. Called by fsemu when a command is posted and when quit is requested.

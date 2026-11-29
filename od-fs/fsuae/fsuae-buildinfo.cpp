@@ -1,7 +1,7 @@
 /*
  * The build's identity: its version and origin, and the build header at the top of the log file.
  *
- * The build header tells from a user's FS-UAE.log.txt which build they ran: the version, who made
+ * The build header tells from a user's FS-UAE-5.log.txt which build they ran: the version, who made
  * the build (the origin), from which commit, when, for which triplet, with which compiler and
  * library versions, and in what environment. Everything but the versions FS-UAE runs with is known
  * at build time, from configure (fsuae-build.h, config.h) and the compiler, and is one C string in

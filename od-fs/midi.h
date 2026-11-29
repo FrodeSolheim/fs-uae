@@ -7,6 +7,9 @@ void midi_send_byte(uint8_t ch);
 int midi_has_byte(void);
 int midi_recv_byte(uint8_t *ch);
 
+// Calls callback with the name of each MIDI output device, from any thread.
+void midi_list_output_devices(void (*callback)(const char *name, void *data), void *data);
+
 // Aliases for compatibility with WinUAE
 
 typedef enum

@@ -70,11 +70,16 @@ static void handle_main_channel_messages(void)
             int result =
                 sscanf(data, "%d:%d:%d", &port_instance_id, &device_type, &device_instance_id);
             // printf("result: %d\n", result);
-            SDL_assert(result == 3);
+            SDL_assert(result == 1 || result == 3);
 
             fsemu_inputport_t *port = fsemu_input_find_port_by_instance_id(port_instance_id);
             if (port == NULL) {
                 SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Did not find input port");
+                break;
+            }
+            if (result == 1) {
+                // The port alone: no device.
+                fsemu_inputport_set_device(port, NULL);
                 break;
             }
 

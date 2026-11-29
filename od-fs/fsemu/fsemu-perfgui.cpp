@@ -549,7 +549,7 @@ void fsemu_perfgui_place_sidebars(const SDL_Rect *surface_rect, const SDL_Rect *
         // picture.
         // REVIEW: Placed on the drawing side (fsemu's drawing hook, and the commit in the wait),
         // but adornment rectangles are taken in with the next frame's snapshot: the strips follow
-        // a change of the picture (resizing, Alt+S, Alt+C, the emulated video's size) one frame
+        // a change of the picture (resizing, Alt+S, Alt+K, the emulated video's size) one frame
         // later, so for that frame a strip can be drawn where the picture has grown into its bar
         // (in front of it).
         int min_bar = FSEMU_GRAPHROWS_WIDTH;

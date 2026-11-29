@@ -7,6 +7,7 @@
 #include <stdlib.h>
 
 #include "fsemu-common.h"
+#include "fsemu-fit.h"
 #include "fsemu-option.h"
 
 static int fsemu_layout_log_level = SDL_LOG_PRIORITY_INFO;
@@ -28,18 +29,13 @@ static struct {
     int height;
     int video_width;
     int video_height;
-    // double video_aspect;
-    double pixel_aspect;
-    bool nonsquare_pixels;
+    // The source's pixel aspect ratio (a pixel's width divided by its height; 0: square).
+    double pixel_aspect_ratio;
     int stretch_mode;
-    int zoom_mode;
-    // Whether the emulated display is NTSC: set by the emulation thread with each frame, read by
-    // the drawing side's layout (the picture's aspect), so atomic. The other layout state here is
-    // the drawing side's (fsemu_video_fit_picture), but for what the options set on the main
-    // thread before the drawing side's first frame.
-    SDL_AtomicInt ntsc_mode;
+    // Atomic, as fsemu_layout_fit_picture reads it on any thread.
+    SDL_AtomicInt zoom_mode;
     // The picture policies (fsemu_layout_crop_policy_t, fsemu_layout_fit_policy_t,
-    // fsemu_layout_filter_t), set from any thread (fsemu's shortcuts: Mod+S, Mod+C) and read by
+    // fsemu_layout_filter_t), set from any thread (fsemu's shortcuts: Mod+S, Mod+K) and read by
     // the emulation thread (the crop) and the drawing side (the fit and the filter), so they are
     // atomic.
     SDL_AtomicInt crop_policy;
@@ -65,6 +61,10 @@ static void fsemu_layout_read_options(void)
     if (fsemu_option_read_int(FSEMU_OPTION_STRETCH_MODE, &stretch_mode)) {
         fsemu_layout_set_stretch_mode(stretch_mode);
     }
+    int zoom_mode;
+    if (fsemu_option_read_int(FSEMU_OPTION_ZOOM_MODE, &zoom_mode)) {
+        fsemu_layout_set_zoom_mode(zoom_mode);
+    }
 }
 
 void fsemu_layout_init(void)
@@ -72,7 +72,7 @@ void fsemu_layout_init(void)
     fsemu_return_if_already_initialized();
 
     // Default to zoom mode 1 for now
-    fsemu_layout.zoom_mode = 1;
+    SDL_SetAtomicInt(&fsemu_layout.zoom_mode, 1);
     fsemu_layout_read_options();
 }
 
@@ -135,16 +135,18 @@ void fsemu_layout_set_stretch_mode(int stretch_mode)
 
 int fsemu_layout_zoom_mode(void)
 {
-    return fsemu_layout.zoom_mode;
+    return SDL_GetAtomicInt(&fsemu_layout.zoom_mode);
 }
 
 int fsemu_layout_cycle_zoom_mode(void)
 {
-    if (++fsemu_layout.zoom_mode == FSEMU_ZOOM_MODE_MAX) {
-        fsemu_layout.zoom_mode = 0;
+    int zoom_mode = SDL_GetAtomicInt(&fsemu_layout.zoom_mode) + 1;
+    if (zoom_mode == FSEMU_ZOOM_MODE_MAX) {
+        zoom_mode = 0;
     }
-    SDL_Log("zoom_mode %d\n", fsemu_layout.zoom_mode);
-    return fsemu_layout.zoom_mode;
+    SDL_SetAtomicInt(&fsemu_layout.zoom_mode, zoom_mode);
+    SDL_Log("zoom_mode %d\n", zoom_mode);
+    return zoom_mode;
 }
 
 void fsemu_layout_set_zoom_mode(int zoom_mode)
@@ -153,7 +155,7 @@ void fsemu_layout_set_zoom_mode(int zoom_mode)
         fsemu_error("Invalid zoom mode in %s\n", __func__);
         return;
     }
-    fsemu_layout.zoom_mode = zoom_mode;
+    SDL_SetAtomicInt(&fsemu_layout.zoom_mode, zoom_mode);
 }
 
 #if 0
@@ -163,32 +165,9 @@ void fsemu_layout_set_video_aspect(double aspect)
 }
 #endif
 
-void fsemu_layout_set_pixel_aspect(double aspect)
+void fsemu_layout_set_pixel_aspect_ratio(double pixel_aspect_ratio)
 {
-    fsemu_layout.pixel_aspect = aspect;
-    if (fabs(fsemu_layout.pixel_aspect - 1.0) > 0.01) {
-        fsemu_layout.nonsquare_pixels = true;
-    } else {
-        fsemu_layout.nonsquare_pixels = false;
-    }
-}
-
-double fsemu_layout_pixel_aspect(void)
-{
-    if (fsemu_layout.pixel_aspect == 0) {
-        return 1.0;
-    }
-    return fsemu_layout.pixel_aspect;
-}
-
-bool fsemu_layout_ntsc_mode(void)
-{
-    return SDL_GetAtomicInt(&fsemu_layout.ntsc_mode) != 0;
-}
-
-void fsemu_layout_set_ntsc_mode(bool ntsc_mode)
-{
-    SDL_SetAtomicInt(&fsemu_layout.ntsc_mode, ntsc_mode ? 1 : 0);
+    fsemu_layout.pixel_aspect_ratio = pixel_aspect_ratio;
 }
 
 fsemu_layout_crop_policy_t fsemu_layout_get_crop_policy(void)
@@ -243,10 +222,11 @@ void fsemu_layout_client_offset_scale(double *ox, double *oy, double *sx, double
     *sy = (double)rect.h / fsemu_layout.height;
 }
 
-void fsemu_layout_video_area(fsemu_rect_t *rect)
+// The area the picture is fitted in: the client area, less the margins of zoom mode 0.
+static void video_area_from_client_area(const fsemu_rect_t *client_area, int zoom_mode,
+                                        fsemu_rect_t *rect)
 {
-    // fsemu_rect_t video_area;
-    fsemu_layout_client_area(rect);
+    *rect = *client_area;
 
     // fsemu_drect_t temp_drect;
     // temp_drect.x = client_area.x;
@@ -255,7 +235,7 @@ void fsemu_layout_video_area(fsemu_rect_t *rect)
     // temp_drect.h = client_area.h;
 
     int ttop, tright, tbottom, tleft;
-    if (fsemu_layout.zoom_mode == 0) {
+    if (zoom_mode == 0) {
         // The margins of the removed fsemu theme module, in 1080p coordinates: scaled by the area's
         // height in pixels.
         ttop = 60;
@@ -308,6 +288,11 @@ void fsemu_layout_video_area(fsemu_rect_t *rect)
     //        temp_drect.h);
 }
 
+void fsemu_layout_video_area(fsemu_rect_t *rect)
+{
+    video_area_from_client_area(&fsemu_layout.client_area, fsemu_layout_zoom_mode(), rect);
+}
+
 static void dst_rect_from_dst_crop(fsemu_rect_t *src_rect, fsemu_rect_t *src_crop,
                                    fsemu_rect_t *dst_crop, fsemu_rect_t *dst_rect)
 {
@@ -341,25 +326,22 @@ static void dst_rect_from_dst_crop(fsemu_rect_t *src_rect, fsemu_rect_t *src_cro
     //     dst_crop->h, dst_rect->h);
 }
 
-void fsemu_layout_video_rect(fsemu_rect_t *rect)
+void fsemu_layout_fit_picture(const fsemu_rect_t *area, int source_width, int source_height,
+                              double pixel_aspect_ratio, fsemu_rect_t *picture)
 {
+    // Read once, so that the whole layout follows one mode when another thread changes it.
+    int zoom_mode = fsemu_layout_zoom_mode();
     fsemu_rect_t video_area;
-    fsemu_layout_video_area(&video_area);
+    video_area_from_client_area(area, zoom_mode, &video_area);
 
-    int input_w = fsemu_layout.video_width;
-    int input_h = fsemu_layout.video_height;
-
-    if (input_w == 0 || input_h == 0) {
-        // FIXME:
-        // printf("WARNING: Layout video size not set\n");
-        input_w = 4;
-        input_h = 3;
+    if (source_width <= 0 || source_height <= 0) {
+        source_width = 4;
+        source_height = 3;
     }
-
-    // fsapp_assert(video_w > 0);
-    // fsapp_assert(video_h > 0);
-
-    // printf("--------------- %d %d\n", video_w, video_h);
+    // The square pixels stretch mode (FSEMU_STRETCH_MODE, set at startup) overrides the source's.
+    if (fsemu_layout.stretch_mode == FSEMU_STRETCH_MODE_SQUARE_PIXELS) {
+        pixel_aspect_ratio = 1.0;
+    }
 
     fsemu_rect_t src_crop;
     // C64
@@ -367,157 +349,47 @@ void fsemu_layout_video_rect(fsemu_rect_t *rect)
     src_crop.y = 70; // not (544 - 400) / 2;
     src_crop.w = 640;
     src_crop.h = 400;
-    if (fsemu_layout.zoom_mode == 2) {
+    if (zoom_mode == 2) {
         src_crop.x -= 16;
         src_crop.y -= 16;
         src_crop.w += 16 * 2;
         src_crop.h += 16 * 2;
     }
-    // FIXME: Check aspect
 
-    // Commodore 64 zoom
-    // fsemu_layout.zoom_mode = 2;
-    // video_w = 320;
-    // video_h = 200;
+    // Zoom modes 2 and 3 fit the crop above, then grow the picture so that the crop lands there.
+    int fit_width = zoom_mode >= 2 ? src_crop.w : source_width;
+    int fit_height = zoom_mode >= 2 ? src_crop.h : source_height;
 
-    double video_aspect;
-    // if (fsemu_likely(fsemu_layout.video_height)) {
-    // video_a =
-    //     (double) fsemu_layout.video_width / fsemu_layout.video_height;
-    video_aspect = (double)input_w / input_h;
-    // printf("video_a = %0.2f\n", video_a);
-    // } else {
-    //     video_a = 1.0;
-    // }
-
-    if (fsemu_layout.zoom_mode >= 2) {
-        video_aspect = (double)src_crop.w / src_crop.h;
+    fsemu_fit_policy_t policy;
+    switch (fsemu_layout_get_fit_policy()) {
+    case FSEMU_LAYOUT_FIT_POLICY_INTEGER:
+        policy = FSEMU_FIT_POLICY_INTEGER;
+        break;
+    case FSEMU_LAYOUT_FIT_POLICY_STRETCH:
+        policy = FSEMU_FIT_POLICY_STRETCH;
+        break;
+    default:
+        policy = FSEMU_FIT_POLICY_FIT;
+        break;
     }
+    fsemu_fit_rect_t fit_area = {video_area.x, video_area.y, video_area.w, video_area.h};
+    fsemu_fit_rect_t fitted;
+    fsemu_fit_picture(&fit_area, fit_width, fit_height, pixel_aspect_ratio, policy, &fitted);
+    picture->x = fitted.x;
+    picture->y = fitted.y;
+    picture->w = fitted.w;
+    picture->h = fitted.h;
 
-    double scale_x = 1.0;
-    double scale_y = 1.0;
-
-    // Read once, so that the whole layout follows one policy when another thread changes it.
-    fsemu_layout_fit_policy_t fit_policy = fsemu_layout_get_fit_policy();
-    int stretch_mode = fsemu_layout.stretch_mode;
-
-    if (fit_policy == FSEMU_LAYOUT_FIT_POLICY_STRETCH) {
-    } else {
-        // printf("-.-.--.-.-.\n");
-        double pixel_aspect;
-        if (stretch_mode == FSEMU_STRETCH_MODE_SQUARE_PIXELS) {
-            pixel_aspect = 1.0;
-        } else {
-            pixel_aspect = fsemu_layout_pixel_aspect();
-        }
-
-        // FIXME: Overriding
-        if (fsemu_layout_ntsc_mode()) {
-            pixel_aspect = 1.2;
-        } else {
-            pixel_aspect = 1.0;
-        }
-
-        double initial_aspect;
-        // if (fsemu_likely(video_area.h)) {
-        initial_aspect = (double)video_area.w / video_area.h;
-        // } else {
-        //     initial_aspect = 1.0;
-        // }
-        double aspect = video_aspect / pixel_aspect;
-        if (aspect < initial_aspect) {
-            scale_x = aspect / initial_aspect;
-        } else {
-            scale_y = initial_aspect / aspect;
-        }
-        // printf("W/H %d/%d\n", video_area.w, video_area.h);
-    }
-
-    // FIXME: We might want to ensure that margins and video area and video
-    // rect use multiples of 2. So w / 2 is is integer, etc. Also need to
-    // consider rounding errors
-
-    // Example:
-    // layoyt video area 30 70 900 480
-    // layoyt video area 30 70 900 480
-    // scale x 0,711111 y 1,000000
-    // layout video rect 160 70 639 480
-    // ---> 639 should be 640.
-
-    // printf("%d %f, %d %f\n", video_area.w, scale_x, video_area.h, scale_y);
-
-    int output_w = video_area.w * scale_x;
-    int output_h = video_area.h * scale_y;
-
-    bool ntsc_aspect_ratio = fsemu_layout_ntsc_mode();
-
-    // if (ntsc_aspect_ratio) {
-    //     scale_y = max_y_iscale < (int) max_x_iscale ? max_y_iscale : max_x_iscale;
-    //     scale_x = scale_y;
-    // } else {
-    //     scale_y = max_y_iscale < max_x_iscale ? max_y_iscale : max_x_iscale;
-    //     scale_x = scale_y;
-    // }
-
-    int area_w = video_area.w;
-    int area_h = video_area.h;
-
-    // ---------------------------------------------------------------------------------------------
-    // FIXME: For now overriding with simple integer scaling
-
-    if (fit_policy == FSEMU_LAYOUT_FIT_POLICY_INTEGER) {
-        // Assuming low-res / non-interlaced for calculation. This will effectively give integer
-        // scaling for low-res / non-interlaced, and half-integer scaling for high-res / interlaced
-        // graphics modes.
-
-        int max_x_iscale = area_w / (input_w / 2);
-        int max_y_iscale = area_h / (input_h / 2);
-
-        if (ntsc_aspect_ratio) {
-            // Account for ~ 6:5 pixel aspect ratio while having integer / half-integer scaling.
-            // This will effectively leave scale_x the same as scale_y when scale_y <= 3; scale_x
-            // will be one less then scale_y when scale_y <= 9, (etc).
-            scale_y = max_y_iscale;
-            scale_x = round(scale_y / 1.2);
-            // Looping here, while not the most efficient approach perhaps, might avoid some edge
-            // cases due to the relationship between scale_x and scale_y at different sizes.
-            while (scale_x > max_x_iscale) {
-                scale_y -= 1;
-                scale_x = round(scale_y / 1.2);
-            }
-        } else {
-            scale_y = max_y_iscale < max_x_iscale ? max_y_iscale : max_x_iscale;
-            scale_x = scale_y;
-        }
-
-        scale_x /= 2.0; // Correction for low-res in calculation while pixel doubling
-        scale_y /= 2.0;
-        output_w = input_w * scale_x;
-        output_h = input_h * scale_y;
-    }
-
-    // ---------------------------------------------------------------------------------------------
-
-    // printf("ntsc? %d, scale_x %0.1f scale_y %0.1f scaled_w %d scaled_h %d\n", ntsc_aspect_ratio,
-    //        scale_x * 2, scale_y * 2, output_w, output_h);
-
-    // In pixels, like the emulation surface's rectangle, so the integer fit's steps are whole
-    // pixels.
-    rect->w = output_w;
-    rect->h = output_h;
-    rect->x = video_area.x + (video_area.w - output_w) / 2;
-    rect->y = video_area.y + (video_area.h - output_h) / 2;
-
-    if (fsemu_layout.zoom_mode >= 2) {
+    if (zoom_mode >= 2) {
         fsemu_rect_t src_rect;
         src_rect.x = 0;
         src_rect.y = 0;
-        src_rect.w = input_w;
-        src_rect.h = input_h;
+        src_rect.w = source_width;
+        src_rect.h = source_height;
         fsemu_rect_t dst_rect;
-        dst_rect_from_dst_crop(&src_rect, &src_crop, rect, &dst_rect);
+        dst_rect_from_dst_crop(&src_rect, &src_crop, picture, &dst_rect);
 
-        *rect = dst_rect;
+        *picture = dst_rect;
 
         // FIXME: We probably want to output two different rects here:
         // - a video rect which is a sub-rectangle of video_area
@@ -528,9 +400,12 @@ void fsemu_layout_video_rect(fsemu_rect_t *rect)
         // can go outside the video_area, and also that we get bleed
         // effects from "border" pixels.
     }
+}
 
-    // printf("%d %d\n", x_border, y_border);
-    // printf("%d %d %d %d\n", rect->x, rect->y, rect->w, rect->h);
+void fsemu_layout_video_rect(fsemu_rect_t *rect)
+{
+    fsemu_layout_fit_picture(&fsemu_layout.client_area, fsemu_layout.video_width,
+                             fsemu_layout.video_height, fsemu_layout.pixel_aspect_ratio, rect);
 }
 
 int fsemu_scale_mode(void)

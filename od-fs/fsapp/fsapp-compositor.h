@@ -21,28 +21,31 @@
  *   every texture before the next frame's UI upload.
  * - Drawing below: the frame plan is worked out from the snapshot (the flat list, leaving out a
  *   surface whose buffer has never been uploaded; the adornments with content; the pacer), then
+ *   each surface is where it is drawn: its rectangle and picture mapped onto its drawn
+ *   rectangle, clipped, and rounded to the pixels whose centres they cover
+ *   (fsapp_frame_plan_place_part), its texture coordinates in proportion, so that no scissor is
+ *   needed and a quad over those pixels samples as one over the unrounded rectangle would; then
  *   - step 1, the opaque entries, front to back: blending off, the depth test on with GL_LESS,
  *     depth writes on; the opaque texture program (alpha 1, whatever the content's alpha) for
  *     surfaces and adornments, and the fill program for the emulation surface's fill (its whole
- *     rectangle in its fill colour, alpha 1; with streamed content that has content, only the bars
- *     around its picture, and the depth-only entry over the picture: its depth with colour writes
- *     off);
+ *     rectangle in its fill colour, alpha 1, only without content when it is filled while empty;
+ *     otherwise nothing of it, so that what is behind it is drawn, and shows in its bars);
  *   - step 2, the translucent entries behind the emulation surface (all of them when there is
  *     none), back to front: premultiplied blending with
  *     glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE), so the window's alpha
  *     stays 1; the depth test on with GL_LESS and depth writes off, so the opaque entries in front
- *     hide them and they hide nothing; the translucent texture program.
+ *     hide them and they hide nothing; the translucent texture program, at each surface's opacity
+ *     (surfaces below opacity 1 are translucent entries, an opaque one with its alpha taken as 1).
  *   Nothing is flushed between drawing below and the wait.
  * - The wait: the pacer's wait hook; the compositor draws nothing. The pacer may upload and commit
  *   streamed content in it (fsapp-streamed.h), which sets the GL state it needs itself.
  * - Drawing the paced surface: step 4, the emulation surface. With streamed content, its front
- *   texture (after a commit in the wait, the new content), drawn into the picture rectangle clipped
- *   to the surface with the streamed-content program at the surface's depth: the depth test on
- *   with GL_LEQUAL, depth writes, blending and alpha writes off; nothing without content. When
- *   step 1 left a picture unfilled (its depth-only entry) that is not the one drawn now (a commit
- *   in the wait changed the picture rectangle, or there is no content), the surface's whole
- *   rectangle is first filled again with the fill program, in the same state, so that no old
- *   picture is left in the new bars; only in such frames.
+ *   texture (after a commit in the wait, the new content), drawn into the picture rectangle placed
+ *   as the surface is with the streamed-content program at the surface's depth: the depth test on
+ *   with GL_LEQUAL, depth writes, blending and alpha writes off; only the picture, never bars, so
+ *   a picture changed by a commit in the wait needs nothing filled again. Without content, nothing,
+ *   unless it is filled while empty and step 1 did not fill it (its content was dropped in the
+ *   wait): then the pixels the surface covers are filled with the fill program, in the same state.
  * - Drawing above: step 5, the translucent entries in front of the emulation surface, back to
  *   front, drawn as in step 2.
  *

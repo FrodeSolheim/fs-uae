@@ -87,10 +87,13 @@ static const char *lookup_plugin(const char *name)
     std::string module_name = std::string(name) + LT_MODULE_EXT;
     SDL_Log("[PLUGINS] Looking up module \"%s\"\n", name);
 
-    result = lookup_plugin_in_dir(name, module_name,
-                                  take_string(FS_JoinPath(fsuae_init_get_data_dir(), "Plugins")));
-    if (result) {
-        return result;
+    // The user's plugins directory (Paths.ini's plugins_dir).
+    const char *user_plugins_dir = fsuae_init_get_known_dir(FSUAE_DIRECTORIES_PLUGINS_DIR);
+    if (user_plugins_dir != NULL) {
+        result = lookup_plugin_in_dir(name, module_name, user_plugins_dir);
+        if (result) {
+            return result;
+        }
     }
 
     // The plugins that come with FS-UAE: <root>/Plugins in the dist layout,

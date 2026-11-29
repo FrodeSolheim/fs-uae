@@ -28,6 +28,9 @@ void fsapp_channel_post_message(fsapp_channel_t *channel, int type, const char *
 
 bool fsapp_channel_get_next_message(fsapp_channel_t *channel, int *type, const char **data);
 
+// Whether a message of the type is waiting to be read (posted and not yet read), from any thread.
+bool fsapp_channel_has_message_of_type(fsapp_channel_t *channel, int type);
+
 void fsapp_channel_init(void);
 
 #ifdef __cplusplus

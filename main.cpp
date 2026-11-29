@@ -55,6 +55,16 @@
 #ifdef USE_SDL
 #include "SDL.h"
 #endif
+#ifdef FSUAE
+#include "uae/fs.h"
+
+// The launch of restart_config (uae_fs_restart_with_launch), 0 for none, until the session runs with
+// it and it becomes current_launch.
+static int restart_launch;
+static int current_launch;
+// The base directory of restart_config ("" for none), the session's base when it is parsed.
+static TCHAR restart_base[MAX_DPATH];
+#endif
 
 long int version = 256 * 65536L * UAEMAJOR + 65536L * UAEMINOR + UAESUBREV;
 
@@ -872,6 +882,14 @@ void uae_restart(struct uae_prefs *p, int opengui, const TCHAR *cfgfile)
 	uae_quit ();
 #ifdef FSUAE
 	}
+	// A restart with no configuration file (the core's own) while a launch's configuration waits
+	// to run leaves it waiting: the session runs the launch the UI started last.
+	if (!cfgfile && restart_launch) {
+		write_log(_T("Restart: launch %d's configuration waits to run, kept\n"), restart_launch);
+		return;
+	}
+	restart_launch = 0;
+	restart_base[0] = 0;
 #endif
 
 	restart_program = opengui == -2 ? 4 : (opengui > 0 ? 1 : (opengui == 0 ? 2 : 3));
@@ -1445,6 +1463,10 @@ static int real_main2 (int argc, TCHAR **argv)
 {
 #ifdef FSUAE
 	started = true;
+	// Before the configuration is parsed: parsing resolves its paths, and opens files.
+	if (restart_config[0]) {
+		uae_fs_set_session_base(restart_base);
+	}
 #endif
 
 #ifdef USE_SDL
@@ -1466,6 +1488,13 @@ static int real_main2 (int argc, TCHAR **argv)
 		parse_cmdline_and_init_file (argc, argv);
 	else
 		copy_prefs(&changed_prefs, &currprefs);
+#ifdef FSUAE
+	if (restart_launch) {
+		current_launch = restart_launch;
+		restart_launch = 0;
+	}
+	write_log(_T("Session: launch %d\n"), current_launch);
+#endif
 
 	if (!machdep_init ()) {
 		printf("machdep_init failed\n");
@@ -1646,4 +1675,20 @@ int main (int argc, TCHAR **argv)
 #ifdef SINGLEFILE
 uae_u8 singlefile_config[50000] = { "_CONFIG_STARTS_HERE" };
 uae_u8 singlefile_data[1500000] = { "_DATA_STARTS_HERE" };
+#endif
+
+#ifdef FSUAE
+
+void uae_fs_restart_with_launch(const char *cfgfile, int launch, const char *base)
+{
+	uae_restart(&currprefs, 0, cfgfile);
+	restart_launch = launch;
+	uae_tcslcpy(restart_base, base ? base : _T(""), MAX_DPATH);
+}
+
+int uae_fs_current_launch(void)
+{
+	return current_launch;
+}
+
 #endif

@@ -367,11 +367,9 @@ AC_CHECK_LIB([compat], [ftime])
 
 AC_CHECK_LIB([dl], [dlopen])
 
-# not using freetype right now
-# AC_DEFINE([USE_FREETYPE], [1], [Define to 1 to use FreeType])
-# PKG_CHECK_MODULES([FREETYPE], [freetype2])
-AC_SUBST([FREETYPE_CFLAGS])
-AC_SUBST([FREETYPE_LIBS])
+# fsapp draws text with FreeType and HarfBuzz.
+PKG_CHECK_MODULES([FREETYPE], [freetype2])
+PKG_CHECK_MODULES([HARFBUZZ], [harfbuzz])
 
 AC_DEFINE([USE_GLIB], [1], [Define to 1 to use GLib])
 PKG_CHECK_MODULES([GLIB], [glib-2.0 >= 2.32 gthread-2.0])
@@ -444,7 +442,6 @@ PKG_CHECK_MODULES([MPG123], [libmpg123])
 PKG_CHECK_MODULES([PNG], [libpng])
 PKG_CHECK_MODULES([PYTHON3], [python3-embed >= 3.12])
 PKG_CHECK_MODULES([SDL3_IMAGE], [sdl3-image])
-PKG_CHECK_MODULES([SDL3_TTF], [sdl3-ttf])
 PKG_CHECK_MODULES([SDL3], [sdl3])
 PKG_CHECK_MODULES([ZSTD], [libzstd])
 
@@ -531,6 +528,10 @@ AC_CHECK_LIB([winmm], [main])
 AC_CHECK_LIB([ws2_32], [main])
 AC_CHECK_LIB([gdi32], [main])
 AC_CHECK_LIB([iphlpapi], [main])
+# The known folders (SHGetKnownFolderPath, FOLDERID_*) in od-fs/fsuae/fsuae-directories.c.
+AC_CHECK_LIB([shell32], [main])
+AC_CHECK_LIB([ole32], [main])
+AC_CHECK_LIB([uuid], [main])
 
 # --------------------------------------------------------------------------------------------------
 ], [linux*], [

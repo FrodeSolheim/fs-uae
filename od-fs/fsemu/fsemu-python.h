@@ -7,8 +7,6 @@ extern "C" {
 
 void fsemu_python_init(void);
 
-void fsemu_python_apply_options(void (*callback)(const char *name, const char *value));
-
 #ifdef __cplusplus
 }
 #endif

@@ -104,7 +104,7 @@ void fsemu_action_process_command_in_main(fsemu_action_t action, fsemu_action_st
         fsemu_action_log_debug("FSEMU_ACTION_PAUSE_DISABLE\n");
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Pause toggle action not supported yet\n");
         // if (state) {
-        //     fsemu_control_set_paused_internal(!fsemu_control_paused());
+        //     fsemu_control_set_paused_internal(!fsemu_control_is_paused());
         // }
         break;
 
@@ -135,7 +135,7 @@ void fsemu_action_process_command_in_main(fsemu_action_t action, fsemu_action_st
         fsemu_action_log_debug("FSEMU_ACTION_WARP_DISABLE\n");
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Warp toggle action not supported yet\n");
         // if (state) {
-        //     fsemu_control_set_paused_internal(!fsemu_control_paused());
+        //     fsemu_control_set_paused_internal(!fsemu_control_is_paused());
         // }
         break;
 

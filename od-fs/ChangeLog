@@ -2,8 +2,18 @@ Version 5.0.8:
 
 * Merged the latest WinUAE code.
 * Built-in MT-32 / CM-32L emulation (mt32emu), see "MT-32 emulation" in od-fs/Docs.
-* Run a WHDLoad game archive directly (fs-uae Game.lha). FS-UAE prepares a run directory with
-  WHDLoad and a config for it, and removes stale run directories later.
+* New configuration window, shown when FS-UAE starts without a file. Opens .fs-uae and .uae files,
+  saves .fs-uae files.
+* F12 shows and hides the UI: a session window (Alt+B), a dock (Alt+D) and a Settings window.
+* New look: own title bars, the Inter font, light and dark themes.
+* Run a WHDLoad game archive directly (fs-uae Game.lha), or drop it on the window. FS-UAE prepares
+  a run directory with WHDLoad and a config for it, and removes stale run directories later.
+* MIDI output choice per configuration, with Auto MT-32 and Auto General MIDI, see "MIDI" in
+  od-fs/Docs.
+* One data directory shared with FS-UAE 3 and FS-UAE Launcher (Paths.ini), see "Directories" in
+  od-fs/Docs.
+* PAL and NTSC shown at 4:3. High-DPI support.
+* A click on the Amiga grabs the mouse, as in FS-UAE 3.
 * Also add joystick mappings for port 0 and mouse mappings for port 1.
 * Temporary fix for basic RTG output. RTG screens wider or taller than 1024 pixels are no longer
   cut off.
@@ -18,17 +28,18 @@ Version 5.0.8:
   while no emulation runs.
 * Performance graph (Alt+O, or performance_gui=sidebars/detailed): each frame's timing and the
   audio buffer level, see "Performance graphs" in od-fs/Docs.
-* Alt+P toggles pause. On macOS, the emulation shortcuts use Cmd instead of Alt.
+* Alt+P toggles pause, Alt+K toggles auto-crop. On macOS, the emulation shortcuts use Cmd
+  instead of Alt.
 * macOS: the app is in the games category (Game Mode), and FS-UAE asks for latency-critical timing.
 * Wayland: SDL's double buffering is on by default, so frames are shown a refresh earlier.
-* One log for everything (also Python's output and tracebacks), on stdout and in FS-UAE.log.txt,
+* One log for everything (also Python's output and tracebacks), on stdout and in FS-UAE-5.log.txt,
   each line with its time, thread and level, written without stalling the emulation. The last
   lines before a crash are kept.
 * A timing trace of each thread (FS_TRACE_FILE=<file>), for Perfetto.
 * JIT (x86): faults that the JIT does not handle are passed on to the handler installed before.
 * Validate Promizer 2.0 depacker sizes. Updated Italian translation.
 * The version, build origin (official, OBS or unofficial), commit and build environment are shown
-  at the top of FS-UAE.log.txt. Development builds have versions like
+  at the top of FS-UAE-5.log.txt. Development builds have versions like
   5.0.8-dev.20261120T2017+gHASH (the commit's date and time in UTC).
 * New build system for development builds and release dists on Linux, Windows and macOS, with
   pinned dependencies. Linux dists are built in an Ubuntu 24.04 container (x86_64 and aarch64),

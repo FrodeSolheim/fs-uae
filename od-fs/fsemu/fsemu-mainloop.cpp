@@ -42,7 +42,7 @@ static void fsemu_mainloop_toggle_integer_fit(void)
     }
 }
 
-// Mod+C: the auto crop policy on or off.
+// Mod+K: the auto crop policy on or off (not Mod+C, which macOS's Cmd+C, copy, needs).
 static void fsemu_mainloop_toggle_auto_crop(void)
 {
     if (fsemu_layout_get_crop_policy() == FSEMU_LAYOUT_CROP_POLICY_AUTO) {
@@ -57,7 +57,7 @@ void fsemu_mainloop_handle_event(SDL_Event *event)
     fsemu_sdlinput_handle_event(event);
 }
 
-// fsemu's shortcuts (Mod+P, Mod+S, Mod+C and Mod+O), called on the host window side.
+// fsemu's shortcuts (Mod+P, Mod+S, Mod+K and Mod+O), called on the host window side.
 
 static void fsemu_mainloop_toggle_paused_shortcut(void *data)
 {
@@ -85,7 +85,7 @@ static void fsemu_mainloop_register_shortcuts(void)
     SDL_Keymod mod = fsapp_main_get_shortcut_mod();
     fsapp_main_register_shortcut(SDLK_P, mod, fsemu_mainloop_toggle_paused_shortcut, NULL);
     fsapp_main_register_shortcut(SDLK_S, mod, fsemu_mainloop_toggle_integer_fit_shortcut, NULL);
-    fsapp_main_register_shortcut(SDLK_C, mod, fsemu_mainloop_toggle_auto_crop_shortcut, NULL);
+    fsapp_main_register_shortcut(SDLK_K, mod, fsemu_mainloop_toggle_auto_crop_shortcut, NULL);
     fsapp_main_register_shortcut(SDLK_O, mod, fsemu_mainloop_toggle_perfgui_mode_shortcut, NULL);
 }
 
@@ -804,11 +804,17 @@ static void fsemu_mainloop_event_hook(SDL_Event *event)
     fsemu_mainloop_handle_mouse_event(event);
 }
 
+void fsemu_mainloop_set_filled_while_empty(bool filled)
+{
+    fsapp_surface_set_filled_while_empty(fsemu_mainloop_surface, filled);
+}
+
 void fsemu_mainloop_init(void)
 {
     // Called on the main thread before the UI thread starts, so the surface list is not in use.
     // The emulated picture is the surface's streamed content (fsemu_video_work commits it), drawn
-    // by fsapp; with no content (before the first frame, after the session) its fill colour shows.
+    // by fsapp; with no content (before the first frame, after the session) nothing is drawn for
+    // it.
     fsemu_mainloop_surface = fsapp_surface_create(0, 0, true);
     fsapp_surface_attach_streamed_content(fsemu_mainloop_surface, FSAPP_SURFACE_STREAM_BGRA);
     // Its rectangle and picture rectangle are in device pixels.

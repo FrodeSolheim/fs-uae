@@ -57,7 +57,7 @@ void fsapp_events_push(const char *type, const char *strdata, const char *strdat
     event->intdata = intdata;
     event->intdata2 = intdata2;
     event->floatdata = floatdata;
-    event->floatdata2 = floatdata;
+    event->floatdata2 = floatdata2;
 
     SDL_assert(fsapp_events.mutex != NULL);
     SDL_LockMutex(fsapp_events.mutex);

@@ -68,6 +68,9 @@ int disk_debug_track = -1;
 #include "floppybridge/floppybridge_lib.h"
 #endif
 #include "uae/io.h"
+#ifdef FSUAE
+#include "uae/fs.h"
+#endif
 
 #undef CATWEASEL
 
@@ -793,6 +796,9 @@ static void drive_image_free (drive *drv)
 }
 
 static int drive_insert (drive * drv, struct uae_prefs *p, int dnum, const TCHAR *fname, bool fake, bool writeprotected);
+#ifdef FSUAE
+static void uae_fs_disk_insert (drive *drv, int num, const TCHAR *name, bool writeprotected);
+#endif
 
 static void reset_drive_gui (int num)
 {
@@ -899,9 +905,15 @@ static void reset_drive (int num)
 #endif
 #ifdef FSUAE
 	write_log("reset_drive calling drive_insert\n");
-#endif
+	// The reset ends the insertion that waited: the drive's path is inserted at once.
+	uae_fs_floppy_insertion_begun(num, currprefs.floppyslots[num].df);
+	// The disk keeps the drive's chosen write protection (the insertion writes it into both
+	// preference sets).
+	uae_fs_disk_insert(drv, num, currprefs.floppyslots[num].df, changed_prefs.floppyslots[num].forcedwriteprotect);
+#else
 	if (!drive_insert (drv, &currprefs, num, currprefs.floppyslots[num].df, false, false))
 		disk_eject (num);
+#endif
 }
 
 /* code for track display */
@@ -3321,12 +3333,18 @@ int disk_setwriteprotect (struct uae_prefs *p, int num, const TCHAR *fname_in, b
 
 void disk_eject (int num)
 {
+#ifdef FSUAE
+	uae_fs_floppy_insertion_begun(num, "");
+#endif
 	set_config_changed ();
 	gui_filename (num, _T(""));
 	drive_eject (floppy + num);
 	*currprefs.floppyslots[num].df = *changed_prefs.floppyslots[num].df = 0;
 	floppy[num].newname[0] = 0;
 	update_drive_gui (num, true);
+#ifdef FSUAE
+	uae_fs_floppy_insertion_ended(num, "", false);
+#endif
 }
 
 int DISK_history_add(const TCHAR *name, int idx, int type, int nopathfix)
@@ -3393,12 +3411,18 @@ static void disk_insert_2 (int num, const TCHAR *name, bool forced, bool forcedw
 	if (forced) {
 #ifdef FSUAE
 		write_log("disk_insert_2 calling drive_insert fake=false, forcedwriteprotect=%d\n", forcedwriteprotect);
-#endif
+		uae_fs_floppy_insertion_begun(num, name);
+		uae_fs_disk_insert(drv, num, name, forcedwriteprotect);
+#else
 		drive_insert (drv, &currprefs, num, name, false, forcedwriteprotect);
+#endif
 		return;
 	}
 	if (!_tcscmp (currprefs.floppyslots[num].df, name))
 		return;
+#ifdef FSUAE
+	uae_fs_floppy_insertion_begun(num, name);
+#endif
 	drv->dskeject = false;
 	_tcscpy(drv->newname, name);
 #ifdef FSUAE
@@ -3540,6 +3564,12 @@ void DISK_vsync(void)
 		if (drv->selected_delay > 0) {
 			drv->selected_delay--;
 		}
+#ifdef FSUAE
+		// A newer path while an insertion waits supersedes it: the waiting insertion is cancelled
+		// (the drive is empty meanwhile), and the newer one begins below.
+		if (drv->dskchange_time > 0 && _tcscmp (drv->newname, changed_prefs.floppyslots[i].df))
+			drv->dskchange_time = 0;
+#endif
 		if (drv->dskchange_time == 0 && _tcscmp (currprefs.floppyslots[i].df, changed_prefs.floppyslots[i].df)) {
 #ifdef FSUAE
 			write_log("DISK_vsync calling disk_insert\n");
@@ -4804,8 +4834,13 @@ void DISK_hsync (void)
 			if (drv->dskchange_time == 0) {
 #ifdef FSUAE
 				write_log("DISK_hsync calling drive_insert\n");
-#endif
+				// A newer path in changed_prefs supersedes the insertion; DISK_vsync begins it. An
+				// image that cannot be opened leaves the drive empty, and its paths too.
+				if (!_tcscmp (drv->newname, changed_prefs.floppyslots[dr].df))
+					uae_fs_disk_insert(drv, dr, drv->newname, drv->newnamewriteprotected);
+#else
 				drive_insert(drv, &currprefs, dr, drv->newname, false, drv->newnamewriteprotected);
+#endif
 				if (disk_debug_logging > 0)
 					write_log(_T("delayed insert, drive %d, image '%s'\n"), dr, drv->newname);
 				update_drive_gui(dr, false);
@@ -5554,9 +5589,18 @@ void DISK_init (void)
 		drive_settype_id (drv);
 #ifdef FSUAE
 		write_log("DISK_init calling drive_insert\n");
-#endif
+		// A new session: an insertion that waited in the last one is not carried over (drive_insert
+		// would otherwise go on with it, DISK_examine_image), and its request ends.
+		drv->dskchange_time = 0;
+		drv->dskeject = false;
+		drv->newname[0] = 0;
+		uae_fs_floppy_session_begun(dr);
+		uae_fs_floppy_insertion_begun(dr, currprefs.floppyslots[dr].df);
+		uae_fs_disk_insert(drv, dr, currprefs.floppyslots[dr].df, currprefs.floppyslots[dr].forcedwriteprotect);
+#else
 		if (!drive_insert (drv, &currprefs, dr, currprefs.floppyslots[dr].df, false, currprefs.floppyslots[dr].forcedwriteprotect))
 			disk_eject (dr);
+#endif
 	}
 #ifdef FLOPPYBRIDGE
 	floppybridge_init2(&currprefs);
@@ -6493,3 +6537,23 @@ void disk_reserved_reset_disk_change(int num)
 		drv->dskchange = false;
 	}
 }
+
+#ifdef FSUAE
+
+// Inserts the image at once and tells the floppy requests that its insertion (begun before, with
+// uae_fs_floppy_insertion_begun) has ended; an image that cannot be opened leaves the drive empty,
+// and its paths too.
+static void uae_fs_disk_insert (drive *drv, int num, const TCHAR *name, bool writeprotected)
+{
+	bool inserted = drive_insert(drv, &currprefs, num, name, false, writeprotected) != 0;
+	uae_fs_floppy_insertion_ended(num, name, inserted);
+	if (!inserted)
+		disk_eject (num);
+}
+
+bool uae_fs_disk_insertion_waiting(int drive)
+{
+	return floppy[drive].dskchange_time > 0 || floppy[drive].dskeject;
+}
+
+#endif

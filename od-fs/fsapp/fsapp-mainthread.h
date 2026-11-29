@@ -23,7 +23,7 @@
  *   take effect on the screen at the next frame.
  *
  * The two modes. The mode is chosen once, before the host window is created, with
- * FSAPP_RENDER_THREAD (1 on, 0 off; otherwise the default: off on every platform), and logged
+ * FSAPP_RENDER_THREAD (1 on, 0 off; otherwise the default: on on every platform), and logged
  * with whether the variable or the default chose it (fsapp_mainthread_has_render_thread):
  *
  * - One-thread mode: the main thread runs both sides. The drawing side runs right after the host

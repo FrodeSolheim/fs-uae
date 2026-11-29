@@ -13,10 +13,7 @@
  *   surface with streamed content, as long as it is in the list and has streamed content; otherwise
  *   there is none. It is opaque whatever its translucent flag. Other surfaces with streamed content
  *   are left out.
- * - Its picture rectangle is clipped to its rectangle (fsapp_frame_plan_clip_picture, which the
- *   compositor also uses for a picture that came with the commit after the wait). The bars are its
- *   rectangle minus the clipped picture: a band above, a band below, and the parts left and right
- *   of the picture between them.
+ * - It draws only its picture: what is behind it shows in its bars (the rest of its rectangle).
  * - Adornments are inserted into the list: one attached to a surface directly in front of that
  *   surface and behind every surface in front of it, one in front of everything in front of every
  *   surface. Several on the same place keep the order they were created in, later ones in front.
@@ -30,16 +27,15 @@
  * The steps (the order in which the main loop draws a frame, see fsapp-compositor.h; step 3 is the
  * wait for the emulated frame, which has no entries):
  *
- * 1. The opaque entries, front to back. At the emulation surface's place, all at its place: with
- *    content and a clipped picture that is not empty, fill entries over the bars (each left out
- *    when empty) and a depth-only entry over the clipped picture, so that nothing behind it is
- *    drawn where the picture will be; otherwise (no content, or an empty clipped picture) one fill
- *    entry over its whole rectangle. Drawn before the wait, with depth writes, so that the depth
- *    test skips what lies under them.
+ * 1. The opaque entries, front to back. At the emulation surface's place: with no content when it
+ *    is filled while empty, one fill entry over its whole rectangle; otherwise nothing, so that
+ * what is behind it is drawn (also under its picture, which step 4 draws over it). Drawn before the
+ *    wait, with depth writes, so that the depth test skips what lies under them.
  * 2. The translucent entries behind the emulation surface, back to front, blended. Drawn before
  *    the wait. With no emulation surface, every translucent entry is here.
  * 4. The emulation surface (its whole rectangle, at its place), after the wait; or none. Drawn from
- *    its streamed content into its clipped picture.
+ *    its streamed content into its picture, clipped to its rectangle
+ *    (fsapp_frame_plan_clip_picture).
  * 5. The translucent entries in front of the emulation surface, back to front, blended over the
  *    current emulated frame after the wait. Empty when there is no emulation surface, so a front
  *    end alone draws nothing after a wait.
@@ -87,15 +83,16 @@ typedef struct fsapp_frame_plan_surface {
     // Identifies the surface (never NULL); the plan never dereferences it.
     const void *id;
     fsapp_frame_plan_rectangle_t rectangle;
-    // Blended with its content's alpha (premultiplied), else opaque.
+    // Blended with its content's alpha (premultiplied), else opaque (the compositor makes a surface
+    // below opacity 1 translucent).
     bool translucent;
     // Has streamed content (the emulation surface's) rather than a buffer.
     bool streamed;
     // For a surface with streamed content: whether it has content (a commit since the content was
-    // attached or dropped), and the picture rectangle it is drawn into, in pixels. Only
-    // the emulation surface's are used.
+    // attached or dropped). Only the emulation surface's is used.
     bool has_content;
-    fsapp_frame_plan_rectangle_t picture;
+    // For the emulation surface: whether its rectangle is filled while it has no content.
+    bool filled_while_empty;
 } fsapp_frame_plan_surface_t;
 
 // An adornment.
@@ -127,11 +124,8 @@ typedef enum fsapp_frame_plan_entry_kind {
     FSAPP_FRAME_PLAN_SURFACE,
     // An adornment, from its content.
     FSAPP_FRAME_PLAN_ADORNMENT,
-    // The emulation surface's fill: its rectangle, or one of its bars, in its fill colour (step 1
-    // only).
+    // The emulation surface's fill: its rectangle in its fill colour (step 1 only).
     FSAPP_FRAME_PLAN_FILL,
-    // The emulation surface's depth over its clipped picture, with colour writes off (step 1 only).
-    FSAPP_FRAME_PLAN_DEPTH_ONLY,
 } fsapp_frame_plan_entry_kind_t;
 
 // Something to draw.
@@ -180,13 +174,43 @@ void fsapp_frame_plan_update(fsapp_frame_plan_t *plan, const fsapp_frame_plan_in
 // picture shows exactly the part of the source that the unclipped picture shows there. Writes the
 // clipped picture and, when source is not NULL, the clipped source. Returns false when the clipped
 // picture is empty (an empty picture or surface, or no overlap): nothing of it is drawn, and the
-// outputs are left as they are. The plan uses it for the bars before the wait, and the compositor
-// for a picture that came with the commit after it, so that both use the same arithmetic.
+// outputs are left as they are. The compositor uses it for the part of streamed content that was
+// uploaded.
 bool fsapp_frame_plan_clip_picture(const fsapp_frame_plan_rectangle_t *surface,
                                    const fsapp_frame_plan_rectangle_t *picture,
                                    const fsapp_frame_plan_source_t *source,
                                    fsapp_frame_plan_rectangle_t *clipped_picture,
                                    fsapp_frame_plan_source_t *clipped_source);
+
+// A rectangle in pixels with sub-pixel edges.
+typedef struct fsapp_frame_plan_area {
+    double x;
+    double y;
+    double width;
+    double height;
+} fsapp_frame_plan_area_t;
+
+// Where a surface is drawn: its rectangle mapped onto the drawn rectangle (the rectangle itself
+// when it has none), and cut to the clip rectangle when clipped.
+typedef struct fsapp_frame_plan_placement {
+    fsapp_frame_plan_rectangle_t rectangle;
+    fsapp_frame_plan_area_t drawn;
+    bool clipped;
+    fsapp_frame_plan_area_t clip;
+} fsapp_frame_plan_placement_t;
+
+// Places part of a surface as it is drawn: the part (in pixels where the surface would be at its
+// rectangle: the rectangle itself, or its picture) is cut to the surface's rectangle, mapped onto
+// the drawn rectangle, cut to the clip, and rounded to the pixels whose centres it covers, as GL
+// fills a rectangle. Writes the pixels and, when source is not NULL, the source shown in them in
+// proportion, so that a quad over the pixels samples the source as one over the part would. With
+// the drawn rectangle at the surface's rectangle and no clip, as fsapp_frame_plan_clip_picture.
+// Returns false when no pixel is covered; the outputs are then left as they are.
+bool fsapp_frame_plan_place_part(const fsapp_frame_plan_placement_t *placement,
+                                 const fsapp_frame_plan_rectangle_t *part,
+                                 const fsapp_frame_plan_source_t *source,
+                                 fsapp_frame_plan_rectangle_t *pixels,
+                                 fsapp_frame_plan_source_t *pixels_source);
 
 // A size in pixels or texels.
 typedef struct fsapp_frame_plan_size {

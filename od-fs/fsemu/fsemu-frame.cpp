@@ -3,6 +3,7 @@
 
 #include <stdio.h>
 
+#include "fsapp-events.h"
 #include "fsapp-time.h"
 #include "fs/trace.h"
 #include "fsapp-util.h"
@@ -177,7 +178,7 @@ bool fsemu_frame_paused(void)
 {
     fsemu_emuthread_assert_current();
 
-    // Like fsemu_control_paused: when quitting, leave the pause loop so the emulation thread can
+    // Like fsemu_control_is_paused: when quitting, leave the pause loop so the emulation thread can
     // see the quit request and end.
     if (fsemu_quit_check()) {
         return false;
@@ -1187,6 +1188,7 @@ void fsemu_frame_on_session_ended(void)
     if (fsemu_frame.session_started) {
         fsemu_mainloop_set_session(false);
     }
+    fsapp_events_push_int(FSEMU_FRAME_SESSION_ENDED_EVENT, 0);
 }
 
 // FIXME: Move hz to a separate function that can be called before start?

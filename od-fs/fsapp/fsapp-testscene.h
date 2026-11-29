@@ -24,7 +24,7 @@
  *       The host window's background colour (alpha 255 when left out; opaque black by default).
  *   fill <r> <g> <b>
  *       The emulation surface's fill colour (black by default).
- *   surface <x> <y> <w> <h> <r> <g> <b> <a> [translucent] [scale one|any] [<stacking>...]
+ * *   surface <x> <y> <w> <h> <r> <g> <b> <a> [translucent] [scale one|any] [<stacking>...]
  *       A surface filled with one straight RGBA colour (fsapp's filled rectangle), opaque unless
  *       translucent, with the scale support "1 only" (fsapp's default) unless scale any is given.
  *       Its position and size, and the rectangles of its move, draw and commit lines, are in its
@@ -38,11 +38,11 @@
  *         raise                          raised when created (in the order of the file)
  *       Without any, it is a top-level in the normal band, so the surfaces are stacked in the order
  *       of the file, later ones in front.
- *   emulation <x> <y> <w> <h> [<stacking>...] [linear|nearest] [rgb565]
+ *   emulation <x> <y> <w> <h> [<stacking>...] [linear|nearest] [rgb565] [filled-while-empty]
  *       The emulation surface, at its place in the stacking order: a surface with streamed
  *       content in BGRA (or RGB565 with rgb565), drawn with linear (the default) or nearest
- *       filtering, with no content until a frame line commits one, so until then its whole
- *       rectangle shows the fill colour. At most one.
+ *       filtering, with no content until a frame line commits one, so until then nothing is drawn
+ *       for it, or with filled-while-empty its whole rectangle shows the fill colour. At most one.
  *   adornment <surface index|all> <x> <y> <w> <h> <r> <g> <b> <a> [translucent]
  *       An adornment attached to the surface with that index (counted from 0 in the file's order,
  *       the emulation surface included; one earlier in the file) or in front of everything
@@ -77,6 +77,10 @@
  *       Raises the surface (fsapp_surface_raise).
  *   translucent <surface> on|off
  *       Makes the surface translucent or opaque.
+ *   opacity <surface> <opacity>
+ *       Sets the surface's opacity, 0 to 1 (fsapp_surface_set_opacity).
+ *   filled-while-empty <surface> on|off
+ *       Whether the emulation surface is filled while empty (fsapp_surface_set_filled_while_empty).
  *   draw <surface> <x> <y> <w> <h> <r> <g> <b> <a>
  *       Fills a rectangle of the surface's buffer (surface pixels) with a straight RGBA colour
  *       (fsapp's filled rectangle), without committing it: it shows only where a commit's damage
@@ -91,6 +95,11 @@
  *       buffer, the colour is not used) changes size with the UI frame's record.
  *   delete <surface>
  *       Destroys the surface. No later line may change it.
+ *   drawn <surface> <x> <y> <w> <h>|none
+ *   clip <surface> <x> <y> <w> <h>|none
+ *       Sets the surface's drawn rectangle or clip rectangle (fsapp_surface_set_drawn_rectangle,
+ *       fsapp_surface_set_clip_rectangle; buffer pixels, numbers with fractions allowed), or with
+ *       none clears it.
  *
  * Stream instructions, also in the groups of at lines, for the emulation surface's streamed content
  * (an emulation surface earlier in the file). A scene with any sets a stand-in pacer for the
@@ -116,7 +125,8 @@
  *       Sets the picture rectangle (in the emulation surface's coordinates) of the content shown,
  *       without a commit.
  *   drop
- *       Drops the content: the emulation surface shows its fill colour until the next commit.
+ *       Drops the content: until the next commit, the emulation surface is drawn as before its
+ *       first (filled while empty, or nothing).
  *   pause
  *   resume
  *       Clears the stand-in pacer (the content is drawn again without one), and sets it again,

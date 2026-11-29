@@ -10,6 +10,9 @@
   */
 
 #define TARGET_NAME _T("fs")
+// WinUAE's host options in a .uae file (win32.<option>), of which FS-UAE reads only those it has
+// (target_parse_compat_option in options_fs.cpp).
+#define TARGET_NAME_COMPAT _T("win32")
 
 #define NO_MAIN_IN_MAIN_C
 

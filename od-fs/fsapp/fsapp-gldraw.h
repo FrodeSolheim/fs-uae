@@ -25,7 +25,7 @@ typedef enum fsapp_gldraw_program {
     // Draws a texture into a rectangle and writes alpha 1, whatever the content's alpha.
     FSAPP_GLDRAW_PROGRAM_TEXTURE_OPAQUE,
     // Draws a texture into a rectangle with the content's alpha, for the blending that the step
-    // sets (premultiplied).
+    // sets (premultiplied), times an opacity (fsapp_gldraw_set_opacity).
     FSAPP_GLDRAW_PROGRAM_TEXTURE_TRANSLUCENT,
     // Fills a rectangle with one colour (fsapp_gldraw_fill_rectangle).
     FSAPP_GLDRAW_PROGRAM_FILL,
@@ -47,12 +47,19 @@ const char *fsapp_gldraw_init(void);
 // are the step's.
 void fsapp_gldraw_begin_program(fsapp_gldraw_program_t program, int pixel_width, int pixel_height);
 
-// Draw the texture into the rectangle (pixels, y down), with a texture program begun.
+// Draw the texture into the rectangle (pixels, y down), with a texture program begun: the whole
+// texture, or with part (in texture coordinates, as for fsapp_gldraw_draw_texture_part) that part.
 // The texture's first row is at the top of the rectangle. depth is the window depth (0 to 1), which
 // every fragment gets exactly: it sets the depth range to it (glDepthRange(depth, depth)), so a
 // depth that is exactly representable in the depth buffer is stored as it is. The texture's filter
 // and wrap modes are the caller's: this binds it to texture unit 0 and draws.
-void fsapp_gldraw_draw_texture(GLuint texture, const SDL_FRect *rect, double depth);
+void fsapp_gldraw_draw_texture(GLuint texture, const SDL_FRect *rect, double depth,
+                               const SDL_FRect *part);
+
+// Set the opacity of the following draws with the translucent texture program begun: every
+// component of the content (premultiplied) is multiplied by it, with the content's alpha taken as 1
+// when opaque_content is true. The program begins with opacity 1 and the content's alpha.
+void fsapp_gldraw_set_opacity(float opacity, bool opaque_content);
 
 // Draw part of the texture (in texture coordinates: s and t of its top left corner, then its width
 // and height; t grows downwards, from the texture's first row) into the rectangle, as

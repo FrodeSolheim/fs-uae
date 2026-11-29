@@ -8,10 +8,55 @@
 #include "uae/types.h"
 #include "uae/uae.h"
 
+// --------- cfgfile ---
+
+// The configuration report: the options the session runs with (currprefs), for the UI, or those of
+// other preferences in the same form.
+struct uae_prefs;
+uae_u8 *cfgfile_save_report(struct uae_prefs *p, size_t *len);
+
+// --------- main ---
+
+// Restarts the session with the configuration file as a launch of the UI's (launch > 0), with the
+// configuration's base directory (absolute; NULL or "" for none). The number and the base are kept
+// with the restart configuration, so a restart that replaces this one before it runs replaces them
+// too. The base becomes the session's before the configuration is parsed (parsing opens files),
+// the number the current launch after it.
+void uae_fs_restart_with_launch(const char *cfgfile, int launch, const char *base);
+// The launch whose configuration the session runs with (0 before the first).
+int uae_fs_current_launch(void);
+
+// --------- paths ---
+
+// The session's base directory (absolute; NULL or "" for none), set when a configuration is about
+// to be parsed. fullpath resolves relative paths against it: the files the configuration names,
+// its search paths (fs.floppy_path and the others), and paths sent during the session; with none,
+// they are relative to the working directory, which FS-UAE never changes.
+void uae_fs_set_session_base(const char *base);
+
+// --------- disk ---
+
+// The disk code tells the floppy requests (od-fs/fsuae/fsuae-floppy.h) where an insertion into a
+// drive begins and ends, so that a request's outcome is made when the drive has its image, or is
+// empty. An insertion of the path ("" for an eject) begins: it supersedes the request waiting in
+// the drive for another path, and the request queued for this path waits now.
+void uae_fs_floppy_insertion_begun(int drive, const char *path);
+// The insertion of the path ended: the drive has the image (inserted), or is empty. With no request
+// waiting for the path, a drive whose contents changed reports a change made in the session.
+void uae_fs_floppy_insertion_ended(int drive, const char *path, bool inserted);
+// A new session begins (DISK_init): what the drive has when its insertion ends is the session's
+// start, not a change made in the session.
+void uae_fs_floppy_session_begun(int drive);
+// The path was put into the drive's changed_prefs by the cause ("disk swapper"), which the change
+// made in the session names when the path's insertion ends ("session" otherwise).
+void uae_fs_floppy_change_made_by(int drive, const char *path, const char *cause);
+// Whether an insertion waits in the drive (the old disk to be ejected, or the delay before the new
+// one is inserted); disk.cpp.
+bool uae_fs_disk_insertion_waiting(int drive);
+
 // --------- bridge ---
 
 
-void uae_fs_apply_pending_config_changes(void);
 void uae_fs_begin_frame(float vblank_hz);
 void uae_fs_end_frame();
 // Called around WinUAE's framewait, for the timing trace and the performance graph.

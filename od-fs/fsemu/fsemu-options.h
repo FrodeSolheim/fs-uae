@@ -63,4 +63,6 @@
 #define FSEMU_OPTION_WINDOW_X "window_x"
 #define FSEMU_OPTION_WINDOW_Y "window_y"
 
+#define FSEMU_OPTION_ZOOM_MODE "zoom_mode"
+
 #endif /* FSEMU_OPTIONS_H */

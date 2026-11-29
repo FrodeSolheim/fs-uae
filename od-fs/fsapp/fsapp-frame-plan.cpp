@@ -7,6 +7,7 @@
 #include "fsapp-frame-plan.h"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 // An adornment attached to a surface.
@@ -126,50 +127,23 @@ static void find_attachments(fsapp_frame_plan_t *plan, const fsapp_frame_plan_in
               });
 }
 
-// Adds an entry of the emulation surface's in step 1 over a rectangle, unless it is empty.
-static void add_emulation_entry(fsapp_frame_plan_t *plan, fsapp_frame_plan_entry_t entry,
-                                fsapp_frame_plan_entry_kind_t kind,
-                                const fsapp_frame_plan_rectangle_t &rectangle)
-{
-    entry.kind = kind;
-    entry.rectangle = rectangle;
-    if (!is_empty(&entry.rectangle)) {
-        plan->opaque.push_back(entry);
-    }
-}
-
-// Adds the emulation surface's entries in step 1 at its place: with content and a clipped picture
-// that is not empty, fill entries over the bars (above, below, left and right of the picture) and
-// a depth-only entry over the picture; else one fill entry over the whole rectangle.
+// Adds the emulation surface's entry in step 1 at its place: one fill entry over its whole
+// rectangle when it has no content and is filled while empty, else nothing. It draws only its
+// picture, in step 4, so what is behind it is drawn in its bars, and under the picture, which
+// covers it.
 static void add_emulation_entries(fsapp_frame_plan_t *plan, const fsapp_frame_plan_input_t *input,
                                   const fsapp_frame_plan_entry_t &entry)
 {
     const fsapp_frame_plan_surface_t *surface = &input->surfaces[entry.index];
-    const fsapp_frame_plan_rectangle_t &rectangle = entry.rectangle;
-    fsapp_frame_plan_rectangle_t picture;
-    if (!surface->has_content ||
-        !fsapp_frame_plan_clip_picture(&rectangle, &surface->picture, nullptr, &picture, nullptr)) {
-        add_emulation_entry(plan, entry, FSAPP_FRAME_PLAN_FILL, rectangle);
+    // REVIEW: What is behind the picture is drawn too (no depth-only entry over it any more, which
+    // a picture changed in the wait would have left unfilled). In FS-UAE that is the opaque
+    // backdrop, which hides the rest; not measured on a Raspberry Pi.
+    if (surface->has_content || !surface->filled_while_empty) {
         return;
     }
-    int right = rectangle.x + rectangle.width;
-    int bottom = rectangle.y + rectangle.height;
-    int picture_right = picture.x + picture.width;
-    int picture_bottom = picture.y + picture.height;
-    // Above and below the picture, the whole width.
-    add_emulation_entry(plan, entry, FSAPP_FRAME_PLAN_FILL,
-                        {rectangle.x, rectangle.y, rectangle.width, picture.y - rectangle.y});
-    add_emulation_entry(plan, entry, FSAPP_FRAME_PLAN_FILL,
-                        {rectangle.x, picture_bottom, rectangle.width, bottom - picture_bottom});
-    // Left and right of the picture, between them.
-    add_emulation_entry(plan, entry, FSAPP_FRAME_PLAN_FILL,
-                        {rectangle.x, picture.y, picture.x - rectangle.x, picture.height});
-    add_emulation_entry(plan, entry, FSAPP_FRAME_PLAN_FILL,
-                        {picture_right, picture.y, right - picture_right, picture.height});
-    // REVIEW: The depth-only entry, so that nothing behind the emulation surface is drawn where its
-    // picture will be. Whether that saves more than the extra entry costs is open, to be measured
-    // on a Raspberry Pi once the performance graph can show it.
-    add_emulation_entry(plan, entry, FSAPP_FRAME_PLAN_DEPTH_ONLY, picture);
+    fsapp_frame_plan_entry_t fill = entry;
+    fill.kind = FSAPP_FRAME_PLAN_FILL;
+    plan->opaque.push_back(fill);
 }
 
 void fsapp_frame_plan_update(fsapp_frame_plan_t *plan, const fsapp_frame_plan_input_t *input,
@@ -285,6 +259,63 @@ bool fsapp_frame_plan_clip_picture(const fsapp_frame_plan_rectangle_t *surface,
         clipped_source->y = source->y + (top - picture->y) * scale_y;
         clipped_source->width = (right - left) * scale_x;
         clipped_source->height = (bottom - top) * scale_y;
+    }
+    return true;
+}
+
+// The first pixel whose centre is at or after an edge (GL's rule for a rectangle's edges).
+static int round_edge(double edge)
+{
+    return (int)std::ceil(edge - 0.5);
+}
+
+bool fsapp_frame_plan_place_part(const fsapp_frame_plan_placement_t *placement,
+                                 const fsapp_frame_plan_rectangle_t *part,
+                                 const fsapp_frame_plan_source_t *source,
+                                 fsapp_frame_plan_rectangle_t *pixels,
+                                 fsapp_frame_plan_source_t *pixels_source)
+{
+    const fsapp_frame_plan_rectangle_t *rectangle = &placement->rectangle;
+    fsapp_frame_plan_rectangle_t cut;
+    fsapp_frame_plan_source_t cut_source;
+    if (!fsapp_frame_plan_clip_picture(rectangle, part, source, &cut,
+                                       source != nullptr ? &cut_source : nullptr)) {
+        return false;
+    }
+    const fsapp_frame_plan_area_t *drawn = &placement->drawn;
+    double scale_x = drawn->width / rectangle->width;
+    double scale_y = drawn->height / rectangle->height;
+    double left = drawn->x + (cut.x - rectangle->x) * scale_x;
+    double top = drawn->y + (cut.y - rectangle->y) * scale_y;
+    double width = cut.width * scale_x;
+    double height = cut.height * scale_y;
+    double right = left + width;
+    double bottom = top + height;
+    // Where the cut source shows, before the clip and the rounding.
+    double mapped_left = left;
+    double mapped_top = top;
+    if (placement->clipped) {
+        const fsapp_frame_plan_area_t *clip = &placement->clip;
+        left = std::max(left, clip->x);
+        top = std::max(top, clip->y);
+        right = std::min(right, clip->x + clip->width);
+        bottom = std::min(bottom, clip->y + clip->height);
+    }
+    int pixel_left = round_edge(left);
+    int pixel_top = round_edge(top);
+    int pixel_right = round_edge(right);
+    int pixel_bottom = round_edge(bottom);
+    if (pixel_right <= pixel_left || pixel_bottom <= pixel_top) {
+        return false;
+    }
+    *pixels = {pixel_left, pixel_top, pixel_right - pixel_left, pixel_bottom - pixel_top};
+    if (source != nullptr) {
+        double source_x = cut_source.width / width;
+        double source_y = cut_source.height / height;
+        pixels_source->x = cut_source.x + (pixel_left - mapped_left) * source_x;
+        pixels_source->y = cut_source.y + (pixel_top - mapped_top) * source_y;
+        pixels_source->width = pixels->width * source_x;
+        pixels_source->height = pixels->height * source_y;
     }
     return true;
 }

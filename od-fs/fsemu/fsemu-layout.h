@@ -18,10 +18,8 @@ void fsemu_layout_set_size_2(int width, int height);
 void fsemu_layout_set_client_margins(int margins[4]);
 
 void fsemu_layout_set_video_size(int width, int height);
-// void fsemu_layout_set_video_aspect(double aspect);
-void fsemu_layout_set_pixel_aspect(double aspect);
-
-double fsemu_layout_pixel_aspect(void);
+// The video's pixel aspect ratio: a pixel's width divided by its height (0: square).
+void fsemu_layout_set_pixel_aspect_ratio(double pixel_aspect_ratio);
 
 // The emulation surface's rectangle in the host window (pixels), where the video is laid out. Set
 // on the drawing side when the picture rectangle is worked out (fsemu-video.cpp).
@@ -35,9 +33,15 @@ void fsemu_layout_client_offset_scale(double *ox, double *oy, double *sx, double
 
 void fsemu_layout_video_area(fsemu_rect_t *rect);
 void fsemu_layout_video_rect(fsemu_rect_t *rect);
+// The picture rectangle that the layout gives for a source of source_width x source_height pixels
+// at a pixel aspect ratio (a pixel's width divided by its height, 0: square) in an emulation
+// surface at area, under the picture policies, as fsemu_layout_video_rect gives it while drawing.
+// Any thread: it reads no state the drawing side writes.
+void fsemu_layout_fit_picture(const fsemu_rect_t *area, int source_width, int source_height,
+                              double pixel_aspect_ratio, fsemu_rect_t *picture);
 
-// The stretch mode option (FSEMU_STRETCH_MODE_*). FILL_SCREEN sets the fit policy to stretch; the
-// other modes only choose the pixel aspect when the picture keeps its aspect.
+// The stretch mode option (FSEMU_STRETCH_MODE_*). FILL_SCREEN sets the fit policy to stretch, and
+// SQUARE_PIXELS replaces the source's pixel aspect ratio with 1.
 int fsemu_layout_stretch_mode(void);
 void fsemu_layout_set_stretch_mode(int stretch_mode);
 
@@ -45,17 +49,11 @@ int fsemu_layout_zoom_mode(void);
 int fsemu_layout_cycle_zoom_mode(void);
 void fsemu_layout_set_zoom_mode(int zoom_mode);
 
-// Whether the emulated display is NTSC. The layout then uses a pixel aspect of 1.2 instead of 1.0
-// (also with integer scaling). The emulator sets it as it posts each frame.
-bool fsemu_layout_ntsc_mode(void);
-void fsemu_layout_set_ntsc_mode(bool ntsc_mode);
-
-// The picture policies: settings that the top (or fsemu's shortcuts: Mod+C, Mod+S) changes from
+// The picture policies: settings that the top (or fsemu's shortcuts: Mod+K, Mod+S) changes from
 // any thread, atomically, and that fsemu reads where it decides the crop, the fit and the filter.
 
 // Which part of the emulated frame is shown. The emulator reads it when it sets the limits of a
-// frame: a fixed area (FIXED, the default) or the area in use (AUTO). Alt+C toggles it (also on
-// macOS).
+// frame: a fixed area (FIXED, the default) or the area in use (AUTO). Mod+K toggles it.
 typedef enum {
     FSEMU_LAYOUT_CROP_POLICY_FIXED,
     FSEMU_LAYOUT_CROP_POLICY_AUTO,

@@ -159,6 +159,16 @@ static bool amiga_has_input(const fsapp_routing_t *routing, const fsapp_routing_
            routing->grab_applied;
 }
 
+// Whether the key target takes text: it asks for text input and the Amiga does not have the input.
+static bool takes_text(const fsapp_routing_t *routing, const fsapp_routing_input_t *input)
+{
+    if (routing->key_target == nullptr || amiga_has_input(routing, input)) {
+        return false;
+    }
+    const fsapp_routing_surface_t *surface = find_surface(input, routing->key_target);
+    return surface != nullptr && surface->text_input;
+}
+
 // Where keys, gamepad buttons and axes and the menu input go now.
 static void route_to_focus(const fsapp_routing_t *routing, const fsapp_routing_input_t *input,
                            fsapp_routing_result_t *result)
@@ -204,6 +214,24 @@ static void set_focus(fsapp_routing_t *routing, const fsapp_routing_input_t *inp
     const void *tree = find_focusable_tree(input, surface);
     if (tree != nullptr) {
         focus_on(routing, input, tree);
+    }
+}
+
+// The lowered top-level's tree, if it has focus, gives it to the topmost focusable top-level in the
+// lowered one's band, so that the window in front has the focus.
+static void focus_in_front_of_lowered(fsapp_routing_t *routing, const fsapp_routing_input_t *input,
+                                      const void *lowered)
+{
+    const fsapp_routing_surface_t *surface = find_surface(input, lowered);
+    if (surface == nullptr || routing->focus != lowered) {
+        return;
+    }
+    for (int i = input->surface_count - 1; i >= 0; i--) {
+        const fsapp_routing_surface_t *candidate = &input->surfaces[i];
+        if (candidate->band == surface->band && can_focus(input, candidate->id)) {
+            focus_on(routing, input, candidate->id);
+            return;
+        }
     }
 }
 
@@ -269,13 +297,17 @@ static void route_to_pointer_focus(const fsapp_routing_t *routing, fsapp_routing
     }
 }
 
-// A press on the pointer focus: raises its tree's top-level and focuses it when it can be focused;
-// a left or right press on the emulation surface is the click on the Amiga.
+// A press on the pointer focus: raises its tree's top-level when that raises on a press, and
+// focuses it when it can be focused; a left or right press on the emulation surface is the click on
+// the Amiga.
 static void press_on_surface(fsapp_routing_t *routing, const fsapp_routing_input_t *input,
                              const fsapp_routing_event_t *event, fsapp_routing_result_t *result)
 {
     const fsapp_routing_surface_t *surface = find_surface(input, routing->pointer_focus);
-    result->raise = get_top_level(surface);
+    const fsapp_routing_surface_t *top_level = find_surface(input, get_top_level(surface));
+    if (top_level == nullptr || top_level->raise_on_press) {
+        result->raise = get_top_level(surface);
+    }
     // REVIEW: Every button but the middle one raises and focuses, the side buttons too; on the
     // emulation surface they focus its tree without grabbing.
     bool click =
@@ -386,6 +418,9 @@ void fsapp_routing_handle_event(fsapp_routing_t *routing, const fsapp_routing_in
     case FSAPP_ROUTING_FOCUS_REQUEST:
         set_focus(routing, input, event->surface);
         break;
+    case FSAPP_ROUTING_LOWERED:
+        focus_in_front_of_lowered(routing, input, event->surface);
+        break;
     case FSAPP_ROUTING_GRAB_TOGGLE:
         toggle_grab(routing, input);
         break;
@@ -394,6 +429,9 @@ void fsapp_routing_handle_event(fsapp_routing_t *routing, const fsapp_routing_in
             result->destination = FSAPP_ROUTING_SHORTCUT;
         } else {
             route_to_focus(routing, input, result);
+            if (event->shortcut_modifier && result->destination == FSAPP_ROUTING_AMIGA) {
+                result->destination = FSAPP_ROUTING_NOWHERE;
+            }
             follow_press(routing, held_kind::key, 0, event->code, event->down, result);
         }
         break;
@@ -421,6 +459,12 @@ void fsapp_routing_handle_event(fsapp_routing_t *routing, const fsapp_routing_in
     case FSAPP_ROUTING_MOUSE_ENTER:
     case FSAPP_ROUTING_MOUSE_LEAVE:
         break;
+    case FSAPP_ROUTING_TEXT:
+        if (takes_text(routing, input)) {
+            result->destination = FSAPP_ROUTING_SURFACE;
+            result->surface = routing->key_target;
+        }
+        break;
     }
 
     apply_grab(routing, input);
@@ -433,6 +477,7 @@ void fsapp_routing_handle_event(fsapp_routing_t *routing, const fsapp_routing_in
         result->focus_in = routing->key_target;
     }
     result->grab_changed = routing->grab_applied != grab_applied_before;
+    result->text_input = takes_text(routing, input);
 }
 
 const void *fsapp_routing_get_focus(const fsapp_routing_t *routing)
@@ -443,6 +488,11 @@ const void *fsapp_routing_get_focus(const fsapp_routing_t *routing)
 const void *fsapp_routing_get_key_target(const fsapp_routing_t *routing)
 {
     return routing->key_target;
+}
+
+const void *fsapp_routing_get_pointer_focus(const fsapp_routing_t *routing)
+{
+    return routing->pointer_focus;
 }
 
 bool fsapp_routing_is_grab_wanted(const fsapp_routing_t *routing)
@@ -466,16 +516,49 @@ bool fsapp_routing_is_open_popup(const fsapp_routing_surface_t *surface)
     return surface->popup && surface->visible;
 }
 
+static bool takes_pointer(const fsapp_routing_surface_t *surface)
+{
+    return surface->visible && surface->takes_pointer && surface->rectangle.width > 0 &&
+           surface->rectangle.height > 0;
+}
+
 const void *fsapp_routing_hit_test(const fsapp_routing_surface_t *surfaces, int surface_count,
                                    double x, double y)
 {
     for (int i = surface_count - 1; i >= 0; i--) {
         const fsapp_routing_surface_t *surface = &surfaces[i];
         const fsapp_routing_rectangle_t &r = surface->rectangle;
-        if (surface->visible && surface->takes_pointer && r.width > 0 && r.height > 0 && x >= r.x &&
-            x < r.x + r.width && y >= r.y && y < r.y + r.height) {
+        if (takes_pointer(surface) && x >= r.x && x < r.x + r.width && y >= r.y &&
+            y < r.y + r.height) {
             return surface->id;
         }
     }
     return nullptr;
+}
+
+static bool overlap(const fsapp_routing_rectangle_t &a, const fsapp_routing_rectangle_t &b)
+{
+    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height &&
+           b.y < a.y + a.height;
+}
+
+bool fsapp_routing_is_covered(const fsapp_routing_surface_t *surfaces, int surface_count,
+                              const void *top_level)
+{
+    int index = 0;
+    while (index < surface_count && surfaces[index].id != top_level) {
+        index++;
+    }
+    if (index == surface_count) {
+        return false;
+    }
+    const fsapp_routing_surface_t &covered = surfaces[index];
+    for (int i = index + 1; i < surface_count; i++) {
+        const fsapp_routing_surface_t &surface = surfaces[i];
+        if (get_top_level(&surface) == surface.id && surface.band == covered.band &&
+            takes_pointer(&surface) && overlap(surface.rectangle, covered.rectangle)) {
+            return true;
+        }
+    }
+    return false;
 }

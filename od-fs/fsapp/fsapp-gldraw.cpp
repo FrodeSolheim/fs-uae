@@ -22,8 +22,8 @@ static const GLfloat g_unit_quad[] = {0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 
 // The rows of the content are from the top, so the texture coordinate t is at the top of the
 // rectangle at its smallest. u_texrect is the part of the texture drawn into the rectangle (s and t
 // of its top left corner, and its size): the whole texture (0, 0, 1, 1) unless the drawing says
-// otherwise (fsapp_gldraw_draw_texture_part). The quad is at z = 0: its depth is the depth range's
-// (see set_depth).
+// otherwise (a part given to fsapp_gldraw_draw_texture, or fsapp_gldraw_draw_texture_part). The
+// quad is at z = 0: its depth is the depth range's (see set_depth).
 static const char *g_vertex_shader = R"(#version 120
 attribute vec2 a_position;
 uniform vec4 u_rect;
@@ -45,12 +45,16 @@ void main()
 }
 )";
 
+// u_opaque is 1 to take the content's alpha as 1 (an opaque surface drawn at an opacity), else 0.
 static const char *g_texture_translucent_shader = R"(#version 120
 uniform sampler2D u_texture;
+uniform float u_opacity;
+uniform float u_opaque;
 varying vec2 v_texcoord;
 void main()
 {
-    gl_FragColor = texture2D(u_texture, v_texcoord);
+    vec4 color = texture2D(u_texture, v_texcoord);
+    gl_FragColor = vec4(color.rgb, max(color.a, u_opaque)) * u_opacity;
 }
 )";
 
@@ -106,6 +110,8 @@ typedef struct {
     GLint texture;
     GLint color;
     GLint clamp;
+    GLint opacity;
+    GLint opaque;
 } program_t;
 
 static struct {
@@ -196,6 +202,8 @@ static bool make_program(program_t *program, GLuint vertex_shader, const program
     program->texture = fsapp_gl.GetUniformLocation(handle, "u_texture");
     program->color = fsapp_gl.GetUniformLocation(handle, "u_color");
     program->clamp = fsapp_gl.GetUniformLocation(handle, "u_clamp");
+    program->opacity = fsapp_gl.GetUniformLocation(handle, "u_opacity");
+    program->opaque = fsapp_gl.GetUniformLocation(handle, "u_opaque");
     fsapp_gl.UseProgram(handle);
     if (program->texture >= 0) {
         // The texture is always on texture unit 0.
@@ -246,6 +254,17 @@ void fsapp_gldraw_begin_program(fsapp_gldraw_program_t program, int pixel_width,
     fsapp_gl.BindBuffer(GL_ARRAY_BUFFER, gldraw.vertex_buffer);
     fsapp_gl.VertexAttribPointer(POSITION_LOCATION, 2, GL_FLOAT, GL_FALSE, 0, NULL);
     fsapp_gl.EnableVertexAttribArray(POSITION_LOCATION);
+    if (gldraw.current->opacity >= 0) {
+        fsapp_gldraw_set_opacity(1.0f, false);
+    }
+}
+
+void fsapp_gldraw_set_opacity(float opacity, bool opaque_content)
+{
+    SDL_assert(gldraw.current != NULL && gldraw.current->opacity >= 0 &&
+               gldraw.current->opaque >= 0);
+    fsapp_gl.Uniform1f(gldraw.current->opacity, opacity);
+    fsapp_gl.Uniform1f(gldraw.current->opaque, opaque_content ? 1.0f : 0.0f);
 }
 
 // Sets the rectangle (pixels, y down) uniform. The rectangle goes to the shader in
@@ -268,10 +287,17 @@ static void set_depth(double depth)
     glDepthRange(depth, depth);
 }
 
-void fsapp_gldraw_draw_texture(GLuint texture, const SDL_FRect *rect, double depth)
+void fsapp_gldraw_draw_texture(GLuint texture, const SDL_FRect *rect, double depth,
+                               const SDL_FRect *part)
 {
-    SDL_assert(gldraw.current != NULL && gldraw.current->texture >= 0);
+    SDL_assert(gldraw.current != NULL && gldraw.current->texture >= 0 &&
+               gldraw.current->texrect >= 0);
+    static const SDL_FRect whole = {0.0f, 0.0f, 1.0f, 1.0f};
+    if (part == NULL) {
+        part = &whole;
+    }
     glBindTexture(GL_TEXTURE_2D, texture);
+    fsapp_gl.Uniform4f(gldraw.current->texrect, part->x, part->y, part->w, part->h);
     set_rect(rect);
     set_depth(depth);
     glDrawArrays(GL_TRIANGLE_FAN, 0, 4);

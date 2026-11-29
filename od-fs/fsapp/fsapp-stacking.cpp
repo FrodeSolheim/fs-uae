@@ -81,23 +81,22 @@ void write_tree(stacking &stack, int index, bool parent_shown)
 int fsapp_stacking_compute_order(const fsapp_stacking_surface_t *surfaces, int count,
                                  fsapp_stacking_entry_t *order)
 {
-    static const fsapp_stacking_band_t bands[] = {
-        FSAPP_STACKING_BAND_BACKGROUND,
-        FSAPP_STACKING_BAND_NORMAL,
-        FSAPP_STACKING_BAND_PANEL,
-    };
     stacking stack = {surfaces, count, order, 0};
-    for (fsapp_stacking_band_t band : bands) {
+    auto write_band = [&stack](fsapp_stacking_band_t band) {
         for (int top_level : find_siblings(stack, [band](const fsapp_stacking_surface_t &surface) {
                  return surface.role == FSAPP_STACKING_ROLE_TOP_LEVEL && surface.band == band;
              })) {
             write_tree(stack, top_level, true);
         }
-    }
+    };
+    write_band(FSAPP_STACKING_BAND_BACKGROUND);
+    write_band(FSAPP_STACKING_BAND_NORMAL);
+    write_band(FSAPP_STACKING_BAND_PANEL);
     for (int overlay : find_siblings(stack, [](const fsapp_stacking_surface_t &surface) {
              return surface.role == FSAPP_STACKING_ROLE_OVERLAY;
          })) {
         write_tree(stack, overlay, true);
     }
+    write_band(FSAPP_STACKING_BAND_CHROME);
     return stack.written;
 }

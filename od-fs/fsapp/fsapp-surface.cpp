@@ -16,6 +16,7 @@
 #include "fsapp-frame.h"
 #include "fsapp-input.h"
 #include "fsapp-navigation.h"
+#include "fsapp-path.h"
 #include "fsapp-refable.h"
 
 // FIXME: Maybe rename to fsapp-surface / _fsapp_surface
@@ -167,6 +168,8 @@ static fsapp_surface_t *fsapp_surface_new(int width, int height, int special)
     surface->special = special;
     surface->state.band = FSAPP_STACKING_BAND_NORMAL;
     surface->state.fill_color = {0, 0, 0, 255};
+    surface->state.opacity = 1.0f;
+    surface->state.raise_on_press = true;
     fsapp_surface_actually_create(surface, width, height);
 
     SDL_Log("Adding surface %dx%d", surface->state.width, surface->state.height);
@@ -346,6 +349,64 @@ void fsapp_surface_set_translucent(fsapp_surface_t *surface, bool translucent)
     client_changed(surface);
 }
 
+void fsapp_surface_set_opacity(fsapp_surface_t *surface, float opacity)
+{
+    // Also NaN becomes 0.
+    opacity = opacity >= 1.0f ? 1.0f : (opacity > 0.0f ? opacity : 0.0f);
+    if (surface->state.opacity == opacity) {
+        return;
+    }
+    surface->state.opacity = opacity;
+    client_changed(surface);
+}
+
+static bool same_rectangle(const SDL_FRect *a, const SDL_FRect *b)
+{
+    return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h;
+}
+
+// Sets an optional rectangle of the client state, or clears it with NULL; returns whether it
+// changed.
+static bool set_optional_rectangle(bool *has, SDL_FRect *value, const SDL_FRect *rectangle)
+{
+    bool has_rectangle = rectangle != NULL;
+    SDL_FRect new_value = has_rectangle ? *rectangle : SDL_FRect{0, 0, 0, 0};
+    if (*has == has_rectangle && same_rectangle(value, &new_value)) {
+        return false;
+    }
+    *has = has_rectangle;
+    *value = new_value;
+    return true;
+}
+
+void fsapp_surface_set_drawn_rectangle(fsapp_surface_t *surface, const SDL_FRect *rectangle)
+{
+    fsapp_surface_state_t *state = &surface->state;
+    if (set_optional_rectangle(&state->has_drawn_rectangle, &state->drawn_rectangle, rectangle)) {
+        client_changed(surface);
+    }
+}
+
+bool fsapp_surface_get_drawn_rectangle(const fsapp_surface_t *surface, SDL_FRect *rectangle)
+{
+    *rectangle = surface->state.drawn_rectangle;
+    return surface->state.has_drawn_rectangle;
+}
+
+void fsapp_surface_set_clip_rectangle(fsapp_surface_t *surface, const SDL_FRect *rectangle)
+{
+    fsapp_surface_state_t *state = &surface->state;
+    if (set_optional_rectangle(&state->has_clip_rectangle, &state->clip_rectangle, rectangle)) {
+        client_changed(surface);
+    }
+}
+
+bool fsapp_surface_get_clip_rectangle(const fsapp_surface_t *surface, SDL_FRect *rectangle)
+{
+    *rectangle = surface->state.clip_rectangle;
+    return surface->state.has_clip_rectangle;
+}
+
 static bool is_scale_support(int value)
 {
     return value == FSAPP_PIXELS_SCALE_ONE || value == FSAPP_PIXELS_SCALE_ANY;
@@ -380,6 +441,15 @@ void fsapp_surface_set_fill_color(fsapp_surface_t *surface, SDL_Color fill_color
     client_changed(surface);
 }
 
+void fsapp_surface_set_filled_while_empty(fsapp_surface_t *surface, bool filled)
+{
+    if (surface->state.filled_while_empty == filled) {
+        return;
+    }
+    surface->state.filled_while_empty = filled;
+    client_changed(surface);
+}
+
 void fsapp_surface_set_position(fsapp_surface_t *surface, int x, int y)
 {
     if (surface->state.x == x && surface->state.y == y) {
@@ -408,14 +478,111 @@ void fsapp_surface_set_focusable(fsapp_surface_t *surface, bool focusable)
     client_changed(surface);
 }
 
-static void request_raise_in_record(fsapp_surface_t *surface);
+void fsapp_surface_set_raise_on_press(fsapp_surface_t *surface, bool raise_on_press)
+{
+    if (surface->state.raise_on_press == raise_on_press) {
+        return;
+    }
+    surface->state.raise_on_press = raise_on_press;
+    client_changed(surface);
+}
+
+void fsapp_surface_set_text_input(fsapp_surface_t *surface, bool text_input)
+{
+    if (surface->state.text_input == text_input) {
+        return;
+    }
+    surface->state.text_input = text_input;
+    client_changed(surface);
+}
+
+void fsapp_surface_set_text_input_area(fsapp_surface_t *surface, const SDL_Rect *area, int cursor)
+{
+    fsapp_surface_state_t &state = surface->state;
+    if (area == NULL) {
+        if (!state.has_text_input_area) {
+            return;
+        }
+        state.has_text_input_area = false;
+        state.text_input_area = {};
+        state.text_input_cursor = 0;
+    } else {
+        if (state.has_text_input_area && SDL_RectsEqual(&state.text_input_area, area) &&
+            state.text_input_cursor == cursor) {
+            return;
+        }
+        state.has_text_input_area = true;
+        state.text_input_area = *area;
+        state.text_input_cursor = cursor;
+    }
+    client_changed(surface);
+}
+
+// The pointer shapes are SDL's first system cursors, in their order.
+static_assert((int)FSAPP_SURFACE_POINTER_DEFAULT == (int)SDL_SYSTEM_CURSOR_DEFAULT, "DEFAULT");
+static_assert((int)FSAPP_SURFACE_POINTER_TEXT == (int)SDL_SYSTEM_CURSOR_TEXT, "TEXT");
+static_assert((int)FSAPP_SURFACE_POINTER_WAIT == (int)SDL_SYSTEM_CURSOR_WAIT, "WAIT");
+static_assert((int)FSAPP_SURFACE_POINTER_CROSSHAIR == (int)SDL_SYSTEM_CURSOR_CROSSHAIR,
+              "CROSSHAIR");
+static_assert((int)FSAPP_SURFACE_POINTER_PROGRESS == (int)SDL_SYSTEM_CURSOR_PROGRESS, "PROGRESS");
+static_assert((int)FSAPP_SURFACE_POINTER_NWSE_RESIZE == (int)SDL_SYSTEM_CURSOR_NWSE_RESIZE,
+              "NWSE_RESIZE");
+static_assert((int)FSAPP_SURFACE_POINTER_NESW_RESIZE == (int)SDL_SYSTEM_CURSOR_NESW_RESIZE,
+              "NESW_RESIZE");
+static_assert((int)FSAPP_SURFACE_POINTER_EW_RESIZE == (int)SDL_SYSTEM_CURSOR_EW_RESIZE,
+              "EW_RESIZE");
+static_assert((int)FSAPP_SURFACE_POINTER_NS_RESIZE == (int)SDL_SYSTEM_CURSOR_NS_RESIZE,
+              "NS_RESIZE");
+static_assert((int)FSAPP_SURFACE_POINTER_MOVE == (int)SDL_SYSTEM_CURSOR_MOVE, "MOVE");
+static_assert((int)FSAPP_SURFACE_POINTER_NOT_ALLOWED == (int)SDL_SYSTEM_CURSOR_NOT_ALLOWED,
+              "NOT_ALLOWED");
+static_assert((int)FSAPP_SURFACE_POINTER_HAND == (int)SDL_SYSTEM_CURSOR_POINTER, "HAND");
+
+void fsapp_surface_set_pointer_shape(fsapp_surface_t *surface,
+                                     fsapp_surface_pointer_shape_t pointer_shape)
+{
+    if (pointer_shape < 0 || pointer_shape >= FSAPP_SURFACE_POINTER_COUNT) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Unknown pointer shape %d", (int)pointer_shape);
+        return;
+    }
+    if (surface->state.pointer_shape == pointer_shape) {
+        return;
+    }
+    surface->state.pointer_shape = pointer_shape;
+    client_changed(surface);
+}
+
+namespace
+{
+
+enum class raise_kind { raise, lower, raise_or_lower };
+
+} // namespace
+
+static void request_raise_in_record(fsapp_surface_t *surface, raise_kind kind);
 
 void fsapp_surface_raise(fsapp_surface_t *surface)
 {
     if (surface->destroyed) {
         return;
     }
-    request_raise_in_record(surface);
+    request_raise_in_record(surface, raise_kind::raise);
+}
+
+void fsapp_surface_lower(fsapp_surface_t *surface)
+{
+    if (surface->destroyed) {
+        return;
+    }
+    request_raise_in_record(surface, raise_kind::lower);
+}
+
+void fsapp_surface_raise_or_lower(fsapp_surface_t *surface)
+{
+    if (surface->destroyed) {
+        return;
+    }
+    request_raise_in_record(surface, raise_kind::raise_or_lower);
 }
 
 static void request_focus_in_record(fsapp_surface_t *surface);
@@ -637,7 +804,7 @@ static PyObject *fsapp_surface_python_set_band(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "O&i:set_band", convert_surface, &surface, &band)) {
         return NULL;
     }
-    if (band < FSAPP_STACKING_BAND_BACKGROUND || band > FSAPP_STACKING_BAND_PANEL) {
+    if (band < FSAPP_STACKING_BAND_BACKGROUND || band > FSAPP_STACKING_BAND_CHROME) {
         PyErr_Format(PyExc_ValueError, "Not a band: %d", band);
         return NULL;
     }
@@ -667,7 +834,105 @@ static PyObject *fsapp_surface_python_raise_surface(PyObject *self, PyObject *ar
     Py_RETURN_NONE;
 }
 
+static PyObject *fsapp_surface_python_raise_or_lower_surface(PyObject *self, PyObject *args)
+{
+    fsapp_surface_t *surface;
+    if (!PyArg_ParseTuple(args, "O&:raise_or_lower_surface", convert_surface, &surface)) {
+        return NULL;
+    }
+    fsapp_surface_raise_or_lower(surface);
+    Py_RETURN_NONE;
+}
+
+static PyObject *fsapp_surface_python_lower_surface(PyObject *self, PyObject *args)
+{
+    fsapp_surface_t *surface;
+    if (!PyArg_ParseTuple(args, "O&:lower_surface", convert_surface, &surface)) {
+        return NULL;
+    }
+    fsapp_surface_lower(surface);
+    Py_RETURN_NONE;
+}
+
 // -------------------------------------------------------------------------------------------------
+
+// Parses an (x, y, width, height) rectangle of numbers, or None (rectangle set to NULL).
+static bool parse_optional_rectangle(PyObject *object, const char *format, SDL_FRect *storage,
+                                     const SDL_FRect **rectangle)
+{
+    if (object == Py_None) {
+        *rectangle = NULL;
+        return true;
+    }
+    if (!PyArg_ParseTuple(object, format, &storage->x, &storage->y, &storage->w, &storage->h)) {
+        return false;
+    }
+    *rectangle = storage;
+    return true;
+}
+
+static PyObject *build_optional_rectangle(bool has_rectangle, const SDL_FRect *rectangle)
+{
+    if (!has_rectangle) {
+        Py_RETURN_NONE;
+    }
+    return Py_BuildValue("(dddd)", (double)rectangle->x, (double)rectangle->y, (double)rectangle->w,
+                         (double)rectangle->h);
+}
+
+static PyObject *fsapp_surface_python_set_drawn_rectangle(PyObject *self, PyObject *args)
+{
+    fsapp_surface_t *surface;
+    PyObject *rectangle_object;
+    SDL_FRect storage;
+    const SDL_FRect *rectangle;
+    if (!PyArg_ParseTuple(args, "O&O:set_drawn_rectangle", convert_surface, &surface,
+                          &rectangle_object) ||
+        !parse_optional_rectangle(rectangle_object, "ffff:set_drawn_rectangle", &storage,
+                                  &rectangle)) {
+        return NULL;
+    }
+    fsapp_surface_set_drawn_rectangle(surface, rectangle);
+    Py_RETURN_NONE;
+}
+
+static PyObject *fsapp_surface_python_get_drawn_rectangle(PyObject *self, PyObject *args)
+{
+    fsapp_surface_t *surface;
+    if (!PyArg_ParseTuple(args, "O&:get_drawn_rectangle", convert_surface, &surface)) {
+        return NULL;
+    }
+    SDL_FRect rectangle;
+    bool has_rectangle = fsapp_surface_get_drawn_rectangle(surface, &rectangle);
+    return build_optional_rectangle(has_rectangle, &rectangle);
+}
+
+static PyObject *fsapp_surface_python_set_clip_rectangle(PyObject *self, PyObject *args)
+{
+    fsapp_surface_t *surface;
+    PyObject *rectangle_object;
+    SDL_FRect storage;
+    const SDL_FRect *rectangle;
+    if (!PyArg_ParseTuple(args, "O&O:set_clip_rectangle", convert_surface, &surface,
+                          &rectangle_object) ||
+        !parse_optional_rectangle(rectangle_object, "ffff:set_clip_rectangle", &storage,
+                                  &rectangle)) {
+        return NULL;
+    }
+    fsapp_surface_set_clip_rectangle(surface, rectangle);
+    Py_RETURN_NONE;
+}
+
+static PyObject *fsapp_surface_python_get_clip_rectangle(PyObject *self, PyObject *args)
+{
+    fsapp_surface_t *surface;
+    if (!PyArg_ParseTuple(args, "O&:get_clip_rectangle", convert_surface, &surface)) {
+        return NULL;
+    }
+    SDL_FRect rectangle;
+    bool has_rectangle = fsapp_surface_get_clip_rectangle(surface, &rectangle);
+    return build_optional_rectangle(has_rectangle, &rectangle);
+}
 
 static PyObject *fsapp_surface_python_set_translucent(PyObject *self, PyObject *args)
 {
@@ -680,6 +945,17 @@ static PyObject *fsapp_surface_python_set_translucent(PyObject *self, PyObject *
         (fsapp_surface_t *)PyCapsule_GetPointer(surface_capsule, "fsapp_surface_t");
     SDL_assert(surface != NULL);
     fsapp_surface_set_translucent(surface, translucent != 0);
+    Py_RETURN_NONE;
+}
+
+static PyObject *fsapp_surface_python_set_opacity(PyObject *self, PyObject *args)
+{
+    fsapp_surface_t *surface;
+    float opacity;
+    if (!PyArg_ParseTuple(args, "O&f:set_opacity", convert_surface, &surface, &opacity)) {
+        return NULL;
+    }
+    fsapp_surface_set_opacity(surface, opacity);
     Py_RETURN_NONE;
 }
 
@@ -714,6 +990,109 @@ static PyObject *fsapp_surface_python_set_focusable(PyObject *self, PyObject *ar
         return NULL;
     }
     fsapp_surface_set_focusable(surface, focusable != 0);
+    Py_RETURN_NONE;
+}
+
+static PyObject *fsapp_surface_python_set_raise_on_press(PyObject *self, PyObject *args)
+{
+    PyObject *surface_capsule;
+    int raise_on_press;
+    if (!PyArg_ParseTuple(args, "Op:set_raise_on_press", &surface_capsule, &raise_on_press)) {
+        return NULL;
+    }
+    fsapp_surface_t *surface =
+        (fsapp_surface_t *)PyCapsule_GetPointer(surface_capsule, "fsapp_surface_t");
+    if (surface == NULL) {
+        return NULL;
+    }
+    fsapp_surface_set_raise_on_press(surface, raise_on_press != 0);
+    Py_RETURN_NONE;
+}
+
+static PyObject *fsapp_surface_python_set_text_input(PyObject *self, PyObject *args)
+{
+    PyObject *surface_capsule;
+    int text_input;
+    if (!PyArg_ParseTuple(args, "Op:set_text_input", &surface_capsule, &text_input)) {
+        return NULL;
+    }
+    fsapp_surface_t *surface =
+        (fsapp_surface_t *)PyCapsule_GetPointer(surface_capsule, "fsapp_surface_t");
+    if (surface == NULL) {
+        return NULL;
+    }
+    fsapp_surface_set_text_input(surface, text_input != 0);
+    Py_RETURN_NONE;
+}
+
+static PyObject *fsapp_surface_python_set_text_input_area(PyObject *self, PyObject *args)
+{
+    PyObject *surface_capsule;
+    PyObject *area_object;
+    int cursor = 0;
+    if (!PyArg_ParseTuple(args, "OO|i:set_text_input_area", &surface_capsule, &area_object,
+                          &cursor)) {
+        return NULL;
+    }
+    fsapp_surface_t *surface =
+        (fsapp_surface_t *)PyCapsule_GetPointer(surface_capsule, "fsapp_surface_t");
+    if (surface == NULL) {
+        return NULL;
+    }
+    if (area_object == Py_None) {
+        fsapp_surface_set_text_input_area(surface, NULL, 0);
+        Py_RETURN_NONE;
+    }
+    SDL_Rect area;
+    if (!PyArg_ParseTuple(area_object, "iiii", &area.x, &area.y, &area.w, &area.h)) {
+        return NULL;
+    }
+    fsapp_surface_set_text_input_area(surface, &area, cursor);
+    Py_RETURN_NONE;
+}
+
+static PyObject *fsapp_surface_python_set_pointer_shape(PyObject *self, PyObject *args)
+{
+    PyObject *surface_capsule;
+    int pointer_shape;
+    if (!PyArg_ParseTuple(args, "Oi:set_pointer_shape", &surface_capsule, &pointer_shape)) {
+        return NULL;
+    }
+    fsapp_surface_t *surface =
+        (fsapp_surface_t *)PyCapsule_GetPointer(surface_capsule, "fsapp_surface_t");
+    if (surface == NULL) {
+        return NULL;
+    }
+    if (pointer_shape < 0 || pointer_shape >= FSAPP_SURFACE_POINTER_COUNT) {
+        PyErr_Format(PyExc_ValueError, "unknown pointer shape %d", pointer_shape);
+        return NULL;
+    }
+    fsapp_surface_set_pointer_shape(surface, (fsapp_surface_pointer_shape_t)pointer_shape);
+    Py_RETURN_NONE;
+}
+
+static PyObject *fsapp_surface_python_set_clipboard_text(PyObject *self, PyObject *args)
+{
+    const char *text;
+    if (!PyArg_ParseTuple(args, "s:set_clipboard_text", &text)) {
+        return NULL;
+    }
+    fsapp_input_set_clipboard_text(text);
+    Py_RETURN_NONE;
+}
+
+static PyObject *fsapp_surface_python_request_clipboard_text(PyObject *self, PyObject *args)
+{
+    PyObject *surface_capsule;
+    if (!PyArg_ParseTuple(args, "O:request_clipboard_text", &surface_capsule)) {
+        return NULL;
+    }
+    fsapp_surface_t *surface =
+        (fsapp_surface_t *)PyCapsule_GetPointer(surface_capsule, "fsapp_surface_t");
+    if (surface == NULL) {
+        return NULL;
+    }
+    fsapp_input_request_clipboard_text(surface);
     Py_RETURN_NONE;
 }
 
@@ -1117,6 +1496,108 @@ static PyObject *fsapp_surface_python_draw_filled_circle(PyObject *self, PyObjec
 }
 
 // -------------------------------------------------------------------------------------------------
+// Antialiased paths (fsapp-path.h).
+
+// The path's commands from a sequence of tuples, each an operation (fsapp_path_op_t) and its
+// values. Sets a Python exception and returns false for a malformed command.
+static bool fsapp_surface_python_path_commands(PyObject *object,
+                                               std::vector<fsapp_path_command_t> *commands)
+{
+    // The number of values each operation takes, in fsapp_path_op_t's order.
+    static const int value_counts[] = {2, 2, 6, 0, 4, 3};
+    PyObject *sequence = PySequence_Fast(object, "path: a sequence of commands");
+    if (sequence == NULL) {
+        return false;
+    }
+    Py_ssize_t count = PySequence_Fast_GET_SIZE(sequence);
+    commands->reserve((size_t)count);
+    bool ok = true;
+    for (Py_ssize_t i = 0; i < count && ok; i++) {
+        PyObject *item = PySequence_Fast_GET_ITEM(sequence, i);
+        PyObject *command = PySequence_Fast(item, "path command: a tuple");
+        if (command == NULL) {
+            ok = false;
+            break;
+        }
+        Py_ssize_t size = PySequence_Fast_GET_SIZE(command);
+        fsapp_path_command_t parsed = {};
+        long op = size > 0 ? PyLong_AsLong(PySequence_Fast_GET_ITEM(command, 0)) : -1;
+        if (PyErr_Occurred()) {
+            ok = false;
+        } else if (op < 0 || op > FSAPP_PATH_CIRCLE || size != 1 + value_counts[op]) {
+            PyErr_Format(PyExc_ValueError, "path command %zd: unknown operation or wrong length",
+                         i);
+            ok = false;
+        } else {
+            parsed.op = (fsapp_path_op_t)op;
+            for (Py_ssize_t j = 1; j < size && ok; j++) {
+                parsed.values[j - 1] =
+                    (float)PyFloat_AsDouble(PySequence_Fast_GET_ITEM(command, j));
+                ok = !PyErr_Occurred();
+            }
+            commands->push_back(parsed);
+        }
+        Py_DECREF(command);
+    }
+    Py_DECREF(sequence);
+    return ok;
+}
+
+// _fsapp_surface.draw_path(surface, origin, path, colour, line_width, cap, clip=None): fills (line
+// width 0) or strokes the path, antialiased, with the origin (x, y floats) added to its positions.
+static PyObject *fsapp_surface_python_draw_path(PyObject *self, PyObject *args)
+{
+    PyObject *surface_capsule;
+    float origin_x, origin_y;
+    PyObject *path;
+    int r, g, b, a;
+    float line_width;
+    int cap;
+    fsapp_surface_clip_t clip = {};
+    if (!PyArg_ParseTuple(args, "O(ff)O(iiii)fi|O&:draw_path", &surface_capsule, &origin_x,
+                          &origin_y, &path, &r, &g, &b, &a, &line_width, &cap,
+                          fsapp_surface_convert_python_clip, &clip)) {
+        return NULL;
+    }
+    if (cap < FSAPP_PATH_CAP_BUTT || cap > FSAPP_PATH_CAP_SQUARE) {
+        PyErr_SetString(PyExc_ValueError, "draw_path: unknown cap");
+        return NULL;
+    }
+    std::vector<fsapp_path_command_t> commands;
+    if (!fsapp_surface_python_path_commands(path, &commands)) {
+        return NULL;
+    }
+
+    fsapp_surface_t *surface =
+        (fsapp_surface_t *)PyCapsule_GetPointer(surface_capsule, "fsapp_surface_t");
+    SDL_assert(surface != NULL);
+    if (surface->sdl == NULL) {
+        Py_RETURN_NONE;
+    }
+
+    SDL_Rect clip_rect = {};
+    fsapp_surface_begin_clip(surface, &clip);
+    SDL_GetSurfaceClipRect(surface->sdl, &clip_rect);
+    fsapp_surface_end_clip(surface);
+
+    fsapp_path_target_t target = {(uint32_t *)surface->data,
+                                  surface->state.width,
+                                  surface->state.height,
+                                  clip_rect.x,
+                                  clip_rect.y,
+                                  clip_rect.w,
+                                  clip_rect.h,
+                                  origin_x,
+                                  origin_y};
+    fsapp_path_paint_t paint = {(uint8_t)r, (uint8_t)g, (uint8_t)b,
+                                (uint8_t)a, line_width, (fsapp_path_cap_t)cap};
+    if (!fsapp_path_draw(&target, commands.data(), commands.size(), &paint)) {
+        return PyErr_NoMemory();
+    }
+    Py_RETURN_NONE;
+}
+
+// -------------------------------------------------------------------------------------------------
 // Raw access to a surface's buffer (_fsapp_surface.get_buffer).
 
 namespace
@@ -1243,9 +1724,22 @@ static PyMethodDef fsapp_surface_python_methods[] = {
     {"set_band", fsapp_surface_python_set_band, METH_VARARGS, "..."},
     {"set_key_target", fsapp_surface_python_set_key_target, METH_VARARGS, "..."},
     {"raise_surface", fsapp_surface_python_raise_surface, METH_VARARGS, "..."},
+    {"lower_surface", fsapp_surface_python_lower_surface, METH_VARARGS, "..."},
+    {"raise_or_lower_surface", fsapp_surface_python_raise_or_lower_surface, METH_VARARGS, "..."},
+    {"set_drawn_rectangle", fsapp_surface_python_set_drawn_rectangle, METH_VARARGS, "..."},
+    {"get_drawn_rectangle", fsapp_surface_python_get_drawn_rectangle, METH_VARARGS, "..."},
+    {"set_clip_rectangle", fsapp_surface_python_set_clip_rectangle, METH_VARARGS, "..."},
+    {"get_clip_rectangle", fsapp_surface_python_get_clip_rectangle, METH_VARARGS, "..."},
     {"set_translucent", fsapp_surface_python_set_translucent, METH_VARARGS, "..."},
+    {"set_opacity", fsapp_surface_python_set_opacity, METH_VARARGS, "..."},
     {"set_visible", fsapp_surface_python_set_visible, METH_VARARGS, "..."},
     {"set_focusable", fsapp_surface_python_set_focusable, METH_VARARGS, "..."},
+    {"set_raise_on_press", fsapp_surface_python_set_raise_on_press, METH_VARARGS, "..."},
+    {"set_text_input", fsapp_surface_python_set_text_input, METH_VARARGS, "..."},
+    {"set_text_input_area", fsapp_surface_python_set_text_input_area, METH_VARARGS, "..."},
+    {"set_pointer_shape", fsapp_surface_python_set_pointer_shape, METH_VARARGS, "..."},
+    {"set_clipboard_text", fsapp_surface_python_set_clipboard_text, METH_VARARGS, "..."},
+    {"request_clipboard_text", fsapp_surface_python_request_clipboard_text, METH_VARARGS, "..."},
     {"request_focus", fsapp_surface_python_request_focus, METH_VARARGS, "..."},
     {"set_handler", fsapp_surface_python_set_handler, METH_VARARGS, "..."},
     {"get_id", fsapp_surface_python_get_id, METH_VARARGS, "..."},
@@ -1258,6 +1752,7 @@ static PyMethodDef fsapp_surface_python_methods[] = {
     {"draw_line", fsapp_surface_python_draw_line, METH_VARARGS, "..."},
     {"draw_circle", fsapp_surface_python_draw_circle, METH_VARARGS, "..."},
     {"draw_filled_circle", fsapp_surface_python_draw_filled_circle, METH_VARARGS, "..."},
+    {"draw_path", fsapp_surface_python_draw_path, METH_VARARGS, "..."},
     {"get_buffer", fsapp_surface_python_get_buffer, METH_VARARGS, "..."},
     {"destroy", fsapp_surface_python_destroy, METH_VARARGS, "..."},
     {NULL, NULL, 0, NULL}};
@@ -1301,9 +1796,25 @@ static PyObject *fsapp_surface_python_initfunc(void)
         {"EVENT_POINTER_BUTTON", FSAPP_INPUT_EVENT_POINTER_BUTTON},
         {"EVENT_POINTER_WHEEL", FSAPP_INPUT_EVENT_POINTER_WHEEL},
         {"EVENT_OUTSIDE_CLICK", FSAPP_INPUT_EVENT_OUTSIDE_CLICK},
+        {"EVENT_TEXT_INPUT", FSAPP_INPUT_EVENT_TEXT_INPUT},
+        {"EVENT_TEXT_EDITING", FSAPP_INPUT_EVENT_TEXT_EDITING},
+        {"EVENT_CLIPBOARD_TEXT", FSAPP_INPUT_EVENT_CLIPBOARD_TEXT},
         // The kinds of input devices of navigation events.
         {"DEVICE_KEYBOARD", FSAPP_NAVIGATION_KEYBOARD},
         {"DEVICE_GAMEPAD", FSAPP_NAVIGATION_GAMEPAD},
+        // Pointer shapes (set_pointer_shape), whose values are SDL's (asserted below).
+        {"POINTER_SHAPE_DEFAULT", SDL_SYSTEM_CURSOR_DEFAULT},
+        {"POINTER_SHAPE_TEXT", SDL_SYSTEM_CURSOR_TEXT},
+        {"POINTER_SHAPE_WAIT", SDL_SYSTEM_CURSOR_WAIT},
+        {"POINTER_SHAPE_CROSSHAIR", SDL_SYSTEM_CURSOR_CROSSHAIR},
+        {"POINTER_SHAPE_PROGRESS", SDL_SYSTEM_CURSOR_PROGRESS},
+        {"POINTER_SHAPE_NWSE_RESIZE", SDL_SYSTEM_CURSOR_NWSE_RESIZE},
+        {"POINTER_SHAPE_NESW_RESIZE", SDL_SYSTEM_CURSOR_NESW_RESIZE},
+        {"POINTER_SHAPE_EW_RESIZE", SDL_SYSTEM_CURSOR_EW_RESIZE},
+        {"POINTER_SHAPE_NS_RESIZE", SDL_SYSTEM_CURSOR_NS_RESIZE},
+        {"POINTER_SHAPE_MOVE", SDL_SYSTEM_CURSOR_MOVE},
+        {"POINTER_SHAPE_NOT_ALLOWED", SDL_SYSTEM_CURSOR_NOT_ALLOWED},
+        {"POINTER_SHAPE_HAND", SDL_SYSTEM_CURSOR_POINTER},
         // Roles and bands (set_role, set_band).
         {"ROLE_TOP_LEVEL", FSAPP_STACKING_ROLE_TOP_LEVEL},
         {"ROLE_CHILD", FSAPP_STACKING_ROLE_CHILD},
@@ -1312,9 +1823,20 @@ static PyObject *fsapp_surface_python_initfunc(void)
         {"BAND_BACKGROUND", FSAPP_STACKING_BAND_BACKGROUND},
         {"BAND_NORMAL", FSAPP_STACKING_BAND_NORMAL},
         {"BAND_PANEL", FSAPP_STACKING_BAND_PANEL},
+        {"BAND_CHROME", FSAPP_STACKING_BAND_CHROME},
         // Scale supports (create).
         {"SCALE_ONE", FSAPP_PIXELS_SCALE_ONE},
         {"SCALE_ANY", FSAPP_PIXELS_SCALE_ANY},
+        // Path operations and line caps (draw_path).
+        {"PATH_MOVE_TO", FSAPP_PATH_MOVE_TO},
+        {"PATH_LINE_TO", FSAPP_PATH_LINE_TO},
+        {"PATH_CUBIC_TO", FSAPP_PATH_CUBIC_TO},
+        {"PATH_CLOSE", FSAPP_PATH_CLOSE},
+        {"PATH_RECTANGLE", FSAPP_PATH_RECTANGLE},
+        {"PATH_CIRCLE", FSAPP_PATH_CIRCLE},
+        {"CAP_BUTT", FSAPP_PATH_CAP_BUTT},
+        {"CAP_ROUND", FSAPP_PATH_CAP_ROUND},
+        {"CAP_SQUARE", FSAPP_PATH_CAP_SQUARE},
     };
     for (const auto &entry : kinds) {
         if (PyModule_AddIntConstant(module, entry.name, entry.kind) < 0) {
@@ -1348,11 +1870,27 @@ bool same_layout(const fsapp_surface_state_t *a, const fsapp_surface_state_t *b)
 {
     return a->visible == b->visible && a->x == b->x && a->y == b->y && a->role == b->role &&
            a->parent == b->parent && a->band == b->band && a->key_target == b->key_target &&
-           a->translucent == b->translucent && same_color(a->fill_color, b->fill_color) &&
-           a->focusable == b->focusable && a->scale_support == b->scale_support;
+           a->translucent == b->translucent && a->opacity == b->opacity &&
+           a->has_drawn_rectangle == b->has_drawn_rectangle &&
+           same_rectangle(&a->drawn_rectangle, &b->drawn_rectangle) &&
+           a->has_clip_rectangle == b->has_clip_rectangle &&
+           same_rectangle(&a->clip_rectangle, &b->clip_rectangle) &&
+           same_color(a->fill_color, b->fill_color) &&
+           a->filled_while_empty == b->filled_while_empty && a->focusable == b->focusable &&
+           a->raise_on_press == b->raise_on_press && a->text_input == b->text_input &&
+           a->has_text_input_area == b->has_text_input_area &&
+           SDL_RectsEqual(&a->text_input_area, &b->text_input_area) &&
+           a->text_input_cursor == b->text_input_cursor && a->pointer_shape == b->pointer_shape &&
+           a->scale_support == b->scale_support;
 }
 
 } // namespace
+
+// A raise or lower request (fsapp_surface_raise, fsapp_surface_lower), holding a reference.
+struct raise_request {
+    fsapp_surface_t *surface;
+    raise_kind kind;
+};
 
 // The UI thread's side of the record.
 static struct {
@@ -1361,8 +1899,9 @@ static struct {
     // holding a reference until the host window side has applied it.
     std::vector<record_entry> record;
     std::vector<fsapp_surface_t *> destroyed;
-    // The raise and focus requests of the current UI frame, in order, each holding a reference.
-    std::vector<fsapp_surface_t *> raise_requests;
+    // The raise (and lower) and focus requests of the current UI frame, in order, each holding a
+    // reference.
+    std::vector<raise_request> raise_requests;
     std::vector<fsapp_surface_t *> focus_requests;
     // Whether the first record has been handed over.
     bool handed_first;
@@ -1382,7 +1921,7 @@ static struct {
     // The pending record (when pending).
     std::vector<record_entry> record;
     std::vector<fsapp_surface_t *> destroyed;
-    std::vector<fsapp_surface_t *> raise_requests;
+    std::vector<raise_request> raise_requests;
     std::vector<fsapp_surface_t *> focus_requests;
     bool pending;
     // Whether a UI frame runs (from fsapp_surface_wait_for_next_ui_frame to
@@ -1407,13 +1946,16 @@ static struct {
     // The record being applied (its storage is kept from record to record).
     std::vector<record_entry> record;
     std::vector<fsapp_surface_t *> destroyed;
-    std::vector<fsapp_surface_t *> raise_requests;
+    std::vector<raise_request> raise_requests;
     std::vector<fsapp_surface_t *> focus_requests;
+    // The top-levels lowered by the record being applied, for keyboard focus.
+    std::vector<fsapp_surface_t *> lowered;
     // The applied surfaces, in the order they were created (in the records), each holding a
     // reference.
     std::vector<fsapp_surface_t *> surfaces;
-    // The last raise order given (fsapp_surface_raise).
-    uint64_t raise_count;
+    // The last raise orders given (fsapp_surface_raise counts up from 0, fsapp_surface_lower down).
+    int64_t raise_count;
+    int64_t lower_count;
     // Whether a record changed the layout since the flat list was built.
     bool layout_changed;
     bool taken_first;
@@ -1466,12 +2008,12 @@ static void destroy_in_record(fsapp_surface_t *surface)
     }
 }
 
-// Puts a raise request in the current UI frame's record. Outside a UI frame (before the UI thread
-// is started), it goes with the first record.
-static void request_raise_in_record(fsapp_surface_t *surface)
+// Puts a raise or lower request in the current UI frame's record. Outside a UI frame (before the UI
+// thread is started), it goes with the first record.
+static void request_raise_in_record(fsapp_surface_t *surface, raise_kind kind)
 {
     fsapp_surface_ref(surface);
-    g_ui.raise_requests.push_back(surface);
+    g_ui.raise_requests.push_back({surface, kind});
 }
 
 // Puts a focus request in the current UI frame's record. Outside a UI frame (before the UI thread
@@ -1524,7 +2066,7 @@ bool fsapp_surface_end_ui_frame(void)
 
     // The first record is handed over even when it is empty (no surfaces), so that a program
     // without surfaces is drawn at all (no frame is drawn before the first record).
-    std::vector<fsapp_surface_t *> &raise_requests = g_ui.raise_requests;
+    std::vector<raise_request> &raise_requests = g_ui.raise_requests;
     std::vector<fsapp_surface_t *> &focus_requests = g_ui.focus_requests;
     bool hand_over = !record.empty() || !destroyed.empty() || !raise_requests.empty() ||
                      !focus_requests.empty() || !g_ui.handed_first;
@@ -1696,6 +2238,21 @@ static fsapp_pixels_rectangle_t get_applied_device_rectangle(const fsapp_surface
     return device;
 }
 
+// A rectangle in buffer pixels in device pixels, at the ratio.
+static SDL_FRect scale_rectangle(const SDL_FRect *rectangle, double ratio);
+
+// A routing rectangle cut to a clip rectangle (device pixels, sub-pixel edges, which are rounded to
+// the pixels whose centres they cover): empty when they do not meet.
+static fsapp_routing_rectangle_t clip_routing_rectangle(fsapp_routing_rectangle_t rectangle,
+                                                        SDL_FRect clip)
+{
+    int left = SDL_max(rectangle.x, (int)SDL_lroundf(clip.x));
+    int top = SDL_max(rectangle.y, (int)SDL_lroundf(clip.y));
+    int right = SDL_min(rectangle.x + rectangle.width, (int)SDL_lroundf(clip.x + clip.w));
+    int bottom = SDL_min(rectangle.y + rectangle.height, (int)SDL_lroundf(clip.y + clip.h));
+    return {left, top, SDL_max(right - left, 0), SDL_max(bottom - top, 0)};
+}
+
 // Computes the stacking order of the applied state and builds routing's list in it (every surface
 // in the stacking order).
 static void build_routing_list(void)
@@ -1737,6 +2294,14 @@ static void build_routing_list(void)
         // A surface with a buffer and no content yet has an empty rectangle, and takes no click.
         fsapp_pixels_rectangle_t device = get_applied_device_rectangle(surface);
         routing.rectangle = {device.x, device.y, device.width, device.height};
+        if (applied.state.has_clip_rectangle) {
+            // A clipped surface takes the pointer only where it is shown: during the start zoom,
+            // the emulation surface (above the window's decorations) only in the picture, so that a
+            // press on the decorations' title bar is no click on the Amiga.
+            routing.rectangle = clip_routing_rectangle(
+                routing.rectangle,
+                scale_rectangle(&applied.state.clip_rectangle, get_applied_ratio(surface)));
+        }
         routing.visible = entry.shown;
         routing.focusable = applied.state.focusable;
         routing.takes_pointer = applied.state.role != FSAPP_STACKING_ROLE_OVERLAY;
@@ -1744,8 +2309,18 @@ static void build_routing_list(void)
         // Compared with the list's ids only: routing checks that it is in the tree.
         routing.key_target = applied.state.key_target;
         routing.popup = applied.state.role == FSAPP_STACKING_ROLE_POPUP;
+        routing.band = applied.state.band;
+        routing.raise_on_press = applied.state.raise_on_press;
+        routing.text_input = applied.state.text_input;
         g_host.routing.push_back(routing);
     }
+}
+
+// A rectangle in buffer pixels in device pixels, at the ratio.
+static SDL_FRect scale_rectangle(const SDL_FRect *rectangle, double ratio)
+{
+    return {(float)(rectangle->x * ratio), (float)(rectangle->y * ratio),
+            (float)(rectangle->w * ratio), (float)(rectangle->h * ratio)};
 }
 
 // Builds routing's list and the flat list from the applied state, in the stacking order: the flat
@@ -1766,19 +2341,35 @@ static void build_flat_list(void)
         if (!surface->streamed && (surface->special || !applied.has_content)) {
             continue;
         }
+        // At opacity 0 it shows nothing (streamed content is drawn opaque whatever its opacity).
+        if (!surface->streamed && applied.state.opacity <= 0.0f) {
+            continue;
+        }
         fsapp_snapshot_surface_t copy = {};
         copy.id = surface;
+        double ratio = get_applied_ratio(surface);
         fsapp_pixels_rectangle_t device = get_applied_device_rectangle(surface);
         copy.x = device.x;
         copy.y = device.y;
         copy.width = device.width;
         copy.height = device.height;
-        copy.nearest = fsapp_pixels_is_whole_ratio(get_applied_ratio(surface));
+        copy.drawn = {(float)device.x, (float)device.y, (float)device.width, (float)device.height};
+        if (applied.state.has_drawn_rectangle) {
+            copy.drawn = scale_rectangle(&applied.state.drawn_rectangle, ratio);
+        }
+        if (applied.state.has_clip_rectangle) {
+            copy.clipped = true;
+            copy.clip = scale_rectangle(&applied.state.clip_rectangle, ratio);
+        }
+        copy.nearest = fsapp_pixels_is_whole_ratio(ratio) && copy.drawn.w == device.width &&
+                       copy.drawn.h == device.height;
         copy.visible = entry.shown;
         copy.translucent = applied.state.translucent;
+        copy.opacity = applied.state.opacity;
         if (surface->streamed) {
             copy.streamed = true;
             copy.fill_color = applied.state.fill_color;
+            copy.filled_while_empty = applied.state.filled_while_empty;
         }
         g_host.flat.push_back(copy);
     }
@@ -1790,6 +2381,37 @@ static void raise_applied(fsapp_surface_t *surface)
     g_host.raise_count += 1;
     surface->applied.raise = g_host.raise_count;
     g_host.layout_changed = true;
+}
+
+// Gives the applied surface the next lower order, behind every other.
+static void lower_applied(fsapp_surface_t *surface)
+{
+    g_host.lower_count -= 1;
+    surface->applied.raise = g_host.lower_count;
+    g_host.layout_changed = true;
+}
+
+// Whether the request raises its surface (else it lowers it): a raise or lower request (the depth
+// gadget) lowers a top-level that is not covered (fsapp_routing_is_covered) and raises the rest.
+static bool should_raise(const raise_request *request)
+{
+    switch (request->kind) {
+    case raise_kind::raise:
+        return true;
+    case raise_kind::lower:
+        return false;
+    case raise_kind::raise_or_lower:
+        break;
+    }
+    if (request->surface->applied.state.role != FSAPP_STACKING_ROLE_TOP_LEVEL) {
+        return true;
+    }
+    // In the order of the record's changes and the raise requests before this one.
+    if (g_host.layout_changed) {
+        build_routing_list();
+    }
+    return fsapp_routing_is_covered(g_host.routing.data(), (int)g_host.routing.size(),
+                                    request->surface);
 }
 
 void fsapp_surface_raise_applied(const void *surface)
@@ -1832,6 +2454,41 @@ void fsapp_surface_get_relative_position(const void *surface, double x, double y
             return;
         }
     }
+}
+
+// The applied surface in routing's list, or NULL.
+static const fsapp_surface_t *find_routed_surface(const void *surface)
+{
+    for (const fsapp_routing_surface_t &routing : g_host.routing) {
+        if (routing.id == surface) {
+            return (const fsapp_surface_t *)surface;
+        }
+    }
+    return NULL;
+}
+
+fsapp_surface_pointer_shape_t fsapp_surface_get_pointer_shape(const void *surface)
+{
+    const fsapp_surface_t *routed = find_routed_surface(surface);
+    return routed != NULL ? routed->applied.state.pointer_shape : FSAPP_SURFACE_POINTER_DEFAULT;
+}
+
+bool fsapp_surface_get_text_input_area(const void *surface, SDL_Rect *area, int *cursor)
+{
+    const fsapp_surface_t *routed = find_routed_surface(surface);
+    if (routed == NULL || !routed->applied.state.has_text_input_area) {
+        return false;
+    }
+    const fsapp_surface_state_t &state = routed->applied.state;
+    double ratio = get_applied_ratio(routed);
+    fsapp_pixels_rectangle_t device = get_applied_device_rectangle(routed);
+    const SDL_Rect &buffer = state.text_input_area;
+    area->x = device.x + (int)SDL_floor(buffer.x * ratio);
+    area->y = device.y + (int)SDL_floor(buffer.y * ratio);
+    area->w = (int)SDL_ceil(buffer.w * ratio);
+    area->h = (int)SDL_ceil(buffer.h * ratio);
+    *cursor = (int)SDL_round(state.text_input_cursor * ratio);
+    return true;
 }
 
 void fsapp_surface_set_display_scale(float display_scale)
@@ -1891,9 +2548,21 @@ void fsapp_surface_write_snapshot(fsapp_snapshot_layout_t *layout,
             fsapp_surface_unref(entry.surface);
         }
         g_host.record.clear();
-        for (fsapp_surface_t *surface : g_host.raise_requests) {
+        for (const raise_request &request : g_host.raise_requests) {
+            fsapp_surface_t *surface = request.surface;
             if (surface->applied.live) {
-                raise_applied(surface);
+                if (should_raise(&request)) {
+                    raise_applied(surface);
+                } else {
+                    lower_applied(surface);
+                    // The depth gadget's lower keeps the focus where it is.
+                    if (request.kind == raise_kind::lower &&
+                        surface->applied.state.role == FSAPP_STACKING_ROLE_TOP_LEVEL) {
+                        // Released with the focus requests.
+                        fsapp_surface_ref(surface);
+                        g_host.lowered.push_back(surface);
+                    }
+                }
             }
             // The record's reference.
             fsapp_surface_unref(surface);
@@ -1906,9 +2575,15 @@ void fsapp_surface_write_snapshot(fsapp_snapshot_layout_t *layout,
         g_host.layout_changed = false;
     }
     if (taken) {
-        // Keyboard focus follows the record: its fallback, then the focus requests in order.
-        fsapp_input_on_record_applied(g_host.focus_requests.data(),
+        // Keyboard focus follows the record: its fallback, the lowered top-levels, then the focus
+        // requests in order.
+        fsapp_input_on_record_applied(g_host.lowered.data(), (int)g_host.lowered.size(),
+                                      g_host.focus_requests.data(),
                                       (int)g_host.focus_requests.size());
+        for (fsapp_surface_t *surface : g_host.lowered) {
+            fsapp_surface_unref(surface);
+        }
+        g_host.lowered.clear();
         for (fsapp_surface_t *surface : g_host.focus_requests) {
             // The record's reference.
             fsapp_surface_unref(surface);

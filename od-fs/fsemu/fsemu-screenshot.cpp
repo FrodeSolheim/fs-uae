@@ -3,6 +3,9 @@
 
 #include <time.h>
 
+#include <mutex>
+#include <string>
+
 #include "fsapp-bitmap.h"
 #include "fs/log.h"
 #include "fs/path.h"
@@ -12,6 +15,7 @@
 #include "fsemu-glib.h"
 #include "fsemu-module.h"
 #include "fsemu-option.h"
+#include "fsemu-screenshotdir.h"
 
 int fsemu_screenshot_log_level = SDL_LOG_PRIORITY_INFO;
 
@@ -20,11 +24,18 @@ static struct {
     bool capture;
     // int crop[4];
     char *prefix;
-    char *screenshots_dir;
     char *time_str;
     int last_counter;
     SDL_Mutex *mutex;
 } fsemu_screenshot;
+
+// screenshots_output_dir, set from the UI thread, and the directory screenshots go to, found when
+// the next screenshot is taken (empty until then).
+static struct {
+    std::mutex mutex;
+    std::string output_dir;
+    std::string dir;
+} fsemu_screenshot_dir;
 
 static void fsemu_screenshot_lock(void)
 {
@@ -87,21 +98,6 @@ void fsemu_screenshot_set_crop(int x, int y, int w, int h)
 }
 */
 
-/*
-static const char *fsemu_screenshots_dir(void)
-{
-    const char *screenshots_dir = NULL;
-    if (screenshots_dir != NULL) {
-        return screenshots_dir;
-    }
-    if (fsapp_util_get_env("FSEMU_SCREENSHOTS_DIR")[0]) {
-        screenshots_dir = fsapp_util_get_env("FSEMU_SCREENSHOTS_DIR");
-    } else {
-        screenshots_dir = "/tmp";
-    }
-    return screenshots_dir;
-}
-*/
 static const char *fsemu_screenshot_prefix(void)
 {
     fsapp_assert(fsemu_screenshot.initialized);
@@ -131,30 +127,62 @@ const char *fsemu_screenshot_path(void)
     return fsemu_screenshot_path_for_type("");
 }
 
-const char *fsemu_screenshot_dir(void)
+void fsemu_screenshot_set_output_dir(const char *dir)
 {
-    fsapp_assert(fsemu_screenshot.initialized);
-
-    if (fsemu_screenshot.screenshots_dir == NULL) {
-        if (fsapp_util_get_env("FSEMU_SCREENSHOTS_DIR")[0]) {
-            fsemu_screenshot.screenshots_dir = strdup(fsapp_util_get_env("FSEMU_SCREENSHOTS_DIR"));
-        } else {
-            const char *app_base_dir = fsemu_application_base_dir();
-            // const char *app_data_dir = fsemu_application_data_dir();
-            fsemu_screenshot.screenshots_dir = FS_JoinPath(app_base_dir, "Screenshots");
-        }
-        fsemu_screenshot_log("Using screenshots directory: %s\n", fsemu_screenshot.screenshots_dir);
-
-        if (!FS_IsDirectory(fsemu_screenshot.screenshots_dir)) {
-            int error = g_mkdir_with_parents(fsemu_screenshot.screenshots_dir, 0755);
-            if (error) {
-                fsemu_application_log_warning("Could not create screenshots directory %s\n",
-                                              fsemu_screenshot.screenshots_dir);
-            }
-        }
+    std::lock_guard<std::mutex> lock(fsemu_screenshot_dir.mutex);
+    std::string output_dir = dir != NULL ? dir : "";
+    if (output_dir != fsemu_screenshot_dir.output_dir) {
+        fsemu_screenshot_dir.output_dir = output_dir;
+        fsemu_screenshot_dir.dir.clear();
     }
+}
 
-    return fsemu_screenshot.screenshots_dir;
+// The directory screenshots go to, or empty when there is none. The caller holds the mutex.
+static std::string fsemu_screenshot_find_dir_locked(void)
+{
+    if (fsapp_util_get_env("FSEMU_SCREENSHOTS_DIR")[0]) {
+        return fsapp_util_get_env("FSEMU_SCREENSHOTS_DIR");
+    }
+    if (!fsemu_screenshot_dir.output_dir.empty()) {
+        return fsemu_screenshot_dir.output_dir;
+    }
+    char *default_dir = fsemu_screenshotdir_get_default(fsemu_application_name());
+    if (default_dir == NULL) {
+        fsemu_screenshot_log_error("No screenshots directory: %s\n", SDL_GetError());
+        return "";
+    }
+    std::string dir = default_dir;
+    SDL_free(default_dir);
+    return dir;
+}
+
+char *fsemu_screenshot_find_dir(void)
+{
+    std::lock_guard<std::mutex> lock(fsemu_screenshot_dir.mutex);
+    std::string dir = fsemu_screenshot_find_dir_locked();
+    return dir.empty() ? NULL : SDL_strdup(dir.c_str());
+}
+
+// The directory to save screenshots in, created when missing, or empty when there is none.
+static std::string fsemu_screenshot_get_dir(void)
+{
+    std::lock_guard<std::mutex> lock(fsemu_screenshot_dir.mutex);
+    if (!fsemu_screenshot_dir.dir.empty()) {
+        return fsemu_screenshot_dir.dir;
+    }
+    std::string dir = fsemu_screenshot_find_dir_locked();
+    if (dir.empty()) {
+        return "";
+    }
+    fsemu_screenshot_log("Using screenshots directory: %s\n", dir.c_str());
+    if (!FS_IsDirectory(dir.c_str()) && !SDL_CreateDirectory(dir.c_str())) {
+        // Not kept, so that the next screenshot tries again.
+        fsemu_screenshot_log_error("Could not create screenshots directory %s: %s\n", dir.c_str(),
+                                   SDL_GetError());
+        return "";
+    }
+    fsemu_screenshot_dir.dir = dir;
+    return dir;
 }
 
 // FIXME: Deprecated
@@ -163,7 +191,11 @@ const char *fsemu_screenshot_path_for_type(const char *type)
     int counter = 0;
     static char buffer[FSEMU_PATH_MAX];
     const char *base = fsemu_screenshot_prefix();
-    const char *dir = fsemu_screenshot_dir();
+    std::string dir_string = fsemu_screenshot_get_dir();
+    if (dir_string.empty()) {
+        return NULL;
+    }
+    const char *dir = dir_string.c_str();
     // time_t tm1;
     // time(&tm1);
     // struct tm *tm2 = localtime(&tm1);
@@ -244,7 +276,9 @@ void fsemu_screenshot_capture_video_frame(fsemu_video_frame_t *frame)
     SDL_BlitSurface(src, &rect, dst, &rect);
 
     const char *path = fsemu_screenshot_path_for_type("Full");
-    fsapp_bitmap_save_png_file_from_rgba_data(path, dst->pixels, frame->width, frame->height);
+    if (path != NULL) {
+        fsapp_bitmap_save_png_file_from_rgba_data(path, dst->pixels, frame->width, frame->height);
+    }
     SDL_DestroySurface(src);
     SDL_DestroySurface(dst);
     fsemu_screenshot.capture = false;
@@ -277,16 +311,4 @@ void fsemu_screenshot_init(void)
         // The program's name (fsemu_application_set_name), which it sets before the video starts.
         fsemu_screenshot.prefix = strdup(fsemu_application_name());
     }
-
-    // if (fsapp_util_get_env("FSEMU_SCREENSHOTS_DIR")[0]) {
-    //     fsemu_screenshot.screenshots_dir =
-    //         strdup(fsapp_util_get_env("FSEMU_SCREENSHOTS_DIR"));
-    // } else {
-    //     const char *app_base_dir = fsemu_application_base_dir();
-    //     // const char *app_data_dir = fsemu_application_data_dir();
-    //     fsemu_screenshot.screenshots_dir =
-    //         g_build_filename(app_base_dir, "Screenshots", NULL);
-    // }
-    // fsemu_screenshot_log("Using screenshots directory: %s\n",
-    //                      fsemu_screenshot.screenshots_dir);
 }

@@ -59,6 +59,7 @@ void target_default_options (struct uae_prefs *p, int type) {
     }
 
     p->host_rtgvblankrate = 0;
+    p->host_midirouter = false;
 
 #ifdef WORDS_BIGENDIAN
     p->picasso96_modeflags = 0x442;

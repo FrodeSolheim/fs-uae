@@ -12,9 +12,15 @@
 #ifdef WITH_MIDI
 
 #include "midi.h"
+#include "midi_parser.h"
 #include "options.h"
 #include "portmidi.h"
 #include "porttime.h"
+
+#include <mutex>
+#include <string>
+#include <vector>
+
 
 //#define MIDI_TRACING_ENABLED
 
@@ -32,6 +38,22 @@ static PmDeviceID in_dev_id = pmNoDevice;
 static PmDeviceID out_dev_id = pmNoDevice;
 static PortMidiStream *out;
 static PortMidiStream *in;
+
+// Held while PortMidi is initialised or terminated, so that midi_list_output_devices (on another
+// thread) does not do it at the same time. pm_in_use: midi_open has initialised PortMidi.
+static std::mutex pm_mutex;
+static bool pm_in_use;
+
+// Held while writing to the output stream, which the emulation thread (the serial port's data) and
+// the timer thread (the MIDI router) both do, and while it is closed.
+static std::mutex out_mutex;
+
+// The serial port's data, and with the MIDI router the input device's, as MIDI messages.
+static midi_parser output_parser;
+static midi_parser router_parser;
+static bool router_in_sysex;
+
+static void route_input_message(PmMessage msg);
 
 // parameter length of midi commands
 static const uae_u8 param_len[128] = {
@@ -87,7 +109,7 @@ static int buffer_add_msg(msg_buffer_t *buf, PmMessage msg)
 	int new_pos = (buf->wr_off + 1) % MY_IN_QUEUE_SIZE;
 	if(new_pos == buf->rd_off) {
 		overflow = 1;
-		buf->rd_off = (buf->rd_off + 1) & MY_IN_QUEUE_SIZE;
+		buf->rd_off = (buf->rd_off + 1) % MY_IN_QUEUE_SIZE;
 	}
 	buf->wr_off = new_pos;
 	uae_sem_post(&buf->sem);
@@ -131,6 +153,10 @@ static void timer_callback(PtTimestamp timestamp, void *userData)
 				if(overflow) {
 					write_log(_T("MIDI IN: buffer overflow!\n"));
 				}
+				// MIDI router: the input device's messages go to the output device too
+				if (currprefs.host_midirouter) {
+					route_input_message(ev.message);
+				}
 			} else {
 				write_log(_T("MIDI IN: read error: %d!\n"), err);
 			}
@@ -138,13 +164,92 @@ static void timer_callback(PtTimestamp timestamp, void *userData)
 	}
 }
 
+static std::string trim(const char *s)
+{
+	std::string t = s != NULL ? s : "";
+	size_t begin = t.find_first_not_of(" \t");
+	if (begin == std::string::npos)
+		return "";
+	return t.substr(begin, t.find_last_not_of(" \t") - begin + 1);
+}
+
+// The name FS-UAE shows and stores for each PortMidi device (by device index), with PortMidi
+// initialised: PortMidi's own name, trimmed (ALSA pads port names with spaces). On Linux that is
+// the ALSA sequencer port's name alone ("Standard" for Munt), as in FS-UAE 4.
+static std::vector<std::string> get_device_names(void)
+{
+	int num = Pm_CountDevices();
+	std::vector<std::string> names;
+	for (int i = 0; i < num; i++) {
+		const PmDeviceInfo *info = Pm_GetDeviceInfo(i);
+		names.push_back(trim(info != NULL ? info->name : ""));
+	}
+	return names;
+}
+
+// The device a configured name means (as get_device_names gives it), else -1.
+static int find_device(const char *requested, bool input, const std::vector<std::string> &names)
+{
+	std::string want = trim(requested);
+	if (want.empty())
+		return -1;
+	for (int i = 0; i < (int) names.size(); i++) {
+		const PmDeviceInfo *info = Pm_GetDeviceInfo(i);
+		if (info == NULL || (input ? !info->input : !info->output))
+			continue;
+		if (names[i] == want)
+			return i;
+	}
+	return -1;
+}
+
+static void log_devices(void)
+{
+	int num = Pm_CountDevices();
+	write_log(_T("MIDI: found devices: %d\n"), num);
+	for(int i=0;i<num;i++) {
+		const PmDeviceInfo *info = Pm_GetDeviceInfo(i);
+		write_log(_T("MIDI: %d: '%s', '%s'  %s %s %s %s\n"),
+			i, info->interf, info->name,
+			info->input ? "IN" : "  ",
+			(i==in_dev_id) ? "*" : " ",
+			info->output ? "OUT" : "  ",
+			(i==out_dev_id) ? "*" : " ");
+	}
+}
+
+/* The devices from midiout_device_name and midiin_device_name, as WinUAE: a device's name,
+ * "default" (PortMidi's default device), or "none" or empty (no device). A name that is not found
+ * opens no device. */
+static int select_device(const TCHAR *name, bool input, const std::vector<std::string> &names)
+{
+	if (!name[0] || !_tcsicmp(name, _T("none")))
+		return pmNoDevice;
+	if (!_tcsicmp(name, _T("default")))
+		return input ? Pm_GetDefaultInputDeviceID() : Pm_GetDefaultOutputDeviceID();
+	int id = find_device(name, input, names);
+	if (id < 0) {
+		write_log(_T("MIDI %s: '%s' not found\n"), input ? "IN" : "OUT", name);
+		return pmNoDevice;
+	}
+	return id;
+}
+
+static void select_devices(void)
+{
+	std::vector<std::string> names = get_device_names();
+	out_dev_id = select_device(currprefs.midioutdev, false, names);
+	in_dev_id = select_device(currprefs.midiindev, true, names);
+	log_devices();
+}
+
+/* Older configurations: the devices in the serial port, serial_port=midi:<out>[,<in>], with
+ * PortMidi's default devices for those not given or not found. */
 static void parse_config(const char *cfg)
 {
 	// set defaults
 	in_dev_id = Pm_GetDefaultInputDeviceID();
 	out_dev_id = Pm_GetDefaultOutputDeviceID();
-
-	int num = Pm_CountDevices();
 
 	// split cfg string into out and in separated by comma
 	char *out_str = NULL;
@@ -159,38 +264,24 @@ static void parse_config(const char *cfg)
 		out_str = cfg_str;
 
 		// search device
-		for(int i=0;i<num;i++) {
-			const PmDeviceInfo *info = Pm_GetDeviceInfo(i);
-			if(info->input) {
-				if(in_str != NULL) {
-					if(strcmp(in_str, info->name) == 0) {
-						in_dev_id = i;
-					}
-				}
-			}
-			if(info->output) {
-				if(out_str != NULL) {
-					if(strcmp(out_str, info->name) == 0) {
-						out_dev_id = i;
-					}
-				}
-			}
+		std::vector<std::string> names = get_device_names();
+		if (in_str != NULL) {
+			int id = find_device(in_str, true, names);
+			if (id >= 0)
+				in_dev_id = id;
+		}
+		if (out_str != NULL) {
+			int id = find_device(out_str, false, names);
+			if (id >= 0)
+				out_dev_id = id;
+			else
+				write_log(_T("MIDI OUT: '%s' not found, using the default device\n"), out_str);
 		}
 
 		free(out_str);
 	}
 
-	// show devices
-	write_log(_T("MIDI: found devices: %d\n"), num);
-	for(int i=0;i<num;i++) {
-		const PmDeviceInfo *info = Pm_GetDeviceInfo(i);
-		write_log(_T("MIDI: %d: '%s', '%s'  %s %s %s %s\n"),
-			i, info->interf, info->name,
-			info->input ? "IN" : "  ",
-			(i==in_dev_id) ? "*" : " ",
-			info->output ? "OUT" : "  ",
-			(i==out_dev_id) ? "*" : " ");
-	}
+	log_devices();
 }
 
 static PortMidiStream *open_out_stream(void)
@@ -199,7 +290,7 @@ static PortMidiStream *open_out_stream(void)
 	PmError err;
 
 	if(out_dev_id == pmNoDevice) {
-		write_log(_T("MIDI OUT: ERROR: no device found!\n"));
+		write_log(_T("MIDI OUT: no device\n"));
 	} else {
 		err = Pm_OpenOutput(&out, out_dev_id, NULL, OUT_QUEUE_SIZE,
 			NULL, NULL, 0);
@@ -220,7 +311,7 @@ static PortMidiStream *open_in_stream(void)
 	PmError err;
 
 	if(in_dev_id == pmNoDevice) {
-		write_log(_T("MIDI IN: ERROR: no device found!\n"));
+		write_log(_T("MIDI IN: no device\n"));
 	} else {
 		err = Pm_OpenInput(&in, in_dev_id, NULL, IN_QUEUE_SIZE,
 			NULL, NULL);
@@ -235,9 +326,15 @@ static PortMidiStream *open_in_stream(void)
 	return NULL;
 }
 
+/* cfg: the older serial_port=midi:<out>[,<in>] (after "midi:"), or NULL for midiout_device_name and
+ * midiin_device_name. */
 static int midi_open_with_config(const char *cfg)
 {
-	write_log(_T("midi_open(%s)\n"), cfg);
+	if (cfg != NULL) {
+		write_log(_T("midi_open(serial_port midi:%s)\n"), cfg);
+	} else {
+		write_log(_T("midi_open(out '%s', in '%s')\n"), currprefs.midioutdev, currprefs.midiindev);
+	}
 
 	// setup timer
 	PtError err = Pt_Start(1, timer_callback, NULL);
@@ -254,9 +351,21 @@ static int midi_open_with_config(const char *cfg)
 	}
 
 	// init port midi
-	Pm_Initialize();
+	{
+		std::lock_guard<std::mutex> lock(pm_mutex);
+		Pm_Initialize();
+		pm_in_use = true;
+	}
 
-	parse_config(cfg);
+	if (cfg != NULL) {
+		parse_config(cfg);
+	} else {
+		select_devices();
+	}
+
+	midi_parser_reset(&output_parser);
+	midi_parser_reset(&router_parser);
+	router_in_sysex = false;
 
 	// open streams
 	out = open_out_stream();
@@ -276,12 +385,12 @@ static int midi_open_with_config(const char *cfg)
 
 int midi_open(void)
 {
-	/* any config given? */
-	const char *midi_cfg = NULL;
-	if (_tcsnicmp(currprefs.sername, "midi:", 5) == 0) {
-		midi_cfg = currprefs.sername + 5;
+	const TCHAR *out_name = currprefs.midioutdev;
+	bool out_chosen = out_name[0] && _tcsicmp(out_name, _T("none")) != 0;
+	if (!out_chosen && _tcsnicmp(currprefs.sername, "midi:", 5) == 0) {
+		return midi_open_with_config(currprefs.sername + 5);
 	}
-	return midi_open_with_config(midi_cfg);
+	return midi_open_with_config(NULL);
 }
 
 void midi_close(void)
@@ -293,9 +402,12 @@ void midi_close(void)
 	Pt_Stop();
 
 	// close output
-	if(out != NULL) {
-		Pm_Close(out);
-		out = NULL;
+	{
+		std::lock_guard<std::mutex> lock(out_mutex);
+		if(out != NULL) {
+			Pm_Close(out);
+			out = NULL;
+		}
 	}
 	// close input
 	if(in != NULL) {
@@ -303,7 +415,11 @@ void midi_close(void)
 		in = NULL;
 	}
 
-	Pm_Terminate();
+	{
+		std::lock_guard<std::mutex> lock(pm_mutex);
+		Pm_Terminate();
+		pm_in_use = false;
+	}
 
 	// free input buffer
 	buffer_free(in_buf);
@@ -312,127 +428,120 @@ void midi_close(void)
 	write_log(_T("midi_close(): done\n"));
 }
 
+void midi_list_output_devices(void (*callback)(const char *name, void *data), void *data)
+{
+	std::lock_guard<std::mutex> lock(pm_mutex);
+	// While midi_open has PortMidi initialised, its device list is only read here.
+	bool initialise = !pm_in_use;
+	if (initialise) {
+		Pm_Initialize();
+	}
+	std::vector<std::string> names = get_device_names();
+	for (int i = 0; i < (int) names.size(); i++) {
+		const PmDeviceInfo *info = Pm_GetDeviceInfo(i);
+		if (info != NULL && info->output) {
+			callback(names[i].c_str(), data);
+		}
+	}
+	if (initialise) {
+		Pm_Terminate();
+	}
+}
+
 // ----- MIDI OUT -----
 
-static PmMessage out_msg;
-static int out_msg_bits;
-static int out_msg_bytes;
-
-static char out_msg_last_command;
-
-static PmMessage out_sysex_msg;
-static int out_sysex_mode;
-static int out_sysex_bits;
-
-static void write_msg(PmMessage msg)
+// A note's velocity (or a key's or channel's pressure) scaled down by the MIDI volume
+// (sound_volume_midi: 0 is full volume, 100 is silent), as WinUAE's Unix port does.
+static uint8_t scale_volume(uint8_t value)
 {
-	static int last_result;
-	// FIXME: Should we use timestamps here? Calculate when a midi events based
-	// on frame start time + active line (fraction of frame time)?
-	PmError err = Pm_WriteShort(out, 0, msg);
-	if(err != pmNoError) {
+	int volume = currprefs.sound_volume_midi;
+	if (volume <= 0) {
+		return value;
+	}
+	if (volume >= 100) {
+		return 0;
+	}
+	return (uint8_t) ((int) value * (100 - volume) / 100);
+}
+
+// One complete MIDI message from a parser (od-generic/midi_parser.cpp): a channel or system
+// message of one to three bytes, or a SysEx message from F0 to F7.
+static void output_message(const uae_u8 *data, int length)
+{
+	static PmError last_result;
+	std::lock_guard<std::mutex> lock(out_mutex);
+	if (out == NULL || length <= 0) {
+		return;
+	}
+	PmError err;
+	if (data[0] == 0xf0) {
+		// FIXME: Should we use timestamps here? Calculate when a midi events based on frame
+		// start time + active line (fraction of frame time)?
+		err = Pm_WriteSysEx(out, 0, (unsigned char *) data);
+		TRACE((_T("-> midi_out: sysex, %d bytes\n"), length));
+	} else {
+		uint8_t msg[3] = {data[0], 0, 0};
+		for (int i = 1; i < length && i < 3; i++) {
+			msg[i] = data[i];
+		}
+		switch (msg[0] & 0xf0) {
+		case 0x80:
+		case 0x90:
+		case 0xa0:
+			msg[2] = scale_volume(msg[2]);
+			break;
+		case 0xd0:
+			msg[1] = scale_volume(msg[1]);
+			break;
+		}
+		err = Pm_WriteShort(out, 0, Pm_Message(msg[0], msg[1], msg[2]));
+		TRACE((_T("-> midi_out: %02x %02x %02x\n"), msg[0], msg[1], msg[2]));
+	}
+	if (err != pmNoError) {
 		// Throttle the errors by not logging repeated identical errors.
 		if (err != last_result) {
 			write_log(_T("MIDI OUT: Write error: %d!\n"), err);
 		}
 	}
 	last_result = err;
-	TRACE((_T("-> midi_out: %04x\n"), msg));
-}
-
-static void out_add_sysex_byte(uint8_t data)
-{
-	out_sysex_msg |= data << out_sysex_bits;
-	out_sysex_bits += 8;
-	TRACE((_T("sysex: %02x -> %08x\n"), data, out_sysex_msg));
-	if(out_sysex_bits == 32) {
-		write_msg(out_sysex_msg);
-		out_sysex_bits = 0;
-		out_sysex_msg = 0;
-	}
-}
-
-static void out_flush_sysex(void)
-{
-	if(out_sysex_bits != 0) {
-		write_msg(out_sysex_msg);
-	}
 }
 
 void midi_send_byte(uint8_t ch)
 {
 	TRACE((_T("midi_send_byte(%02x)\n"), ch));
+	midi_parser_byte(&output_parser, ch, output_message);
+}
 
-	// is a status byte (begin of command?)
-	if((ch & 0x80) == 0x80) {
-		// SYSEX begin
-		if(ch == 0xf0) {
-			TRACE((_T("midi out sysex: begin\n")));
-			out_sysex_mode = 1;
-			out_sysex_msg = ch;
-			out_sysex_bits = 8;
-		}
-		// SYSEX end / EOX
-		else if(ch == 0xf7) {
-			TRACE((_T("midi out sysex: end\n")));
-			out_add_sysex_byte(0xf7);
-			out_flush_sysex();
-			out_sysex_mode = 0;
-		}
-		// other command
-		else {
-			// auto-terminate sysex if no sys realtime message
-			if((ch < 0xf8) && out_sysex_mode) {
-				TRACE((_T("midi out sysex: abort!\n")));
-				out_add_sysex_byte(0xf7);
-				out_flush_sysex();
-				out_sysex_mode = 0;
-			}
-			// get number of parameter bytes for this message
-			out_msg_bytes = param_len[ch & 0x7f];
-			// prepare msg
-			out_msg = ch;
-			out_msg_last_command = ch;
-			// setup bit shift for next byte
-			out_msg_bits = 8;
-			// send single byte msg
-			if(out_msg_bytes == 0) {
-				write_msg(out_msg);
-			}
-		}
+// The MIDI router (host_midirouter, as WinUAE's): an input message, as PortMidi reads it, to the
+// output device, through a parser of its own. PortMidi reads SysEx as messages of four bytes each,
+// from the one with F0 to the one with F7; real-time messages can come between them, and any other
+// status ends the SysEx. Only on the timer thread.
+static void route_input_message(PmMessage msg)
+{
+	uint8_t status = Pm_MessageStatus(msg);
+	if (status >= 0xf8) {
+		midi_parser_byte(&router_parser, status, output_message);
+		return;
 	}
-	// data byte
-	else {
-		// fill in command parameters (1 or 2)
-		if(out_msg_bytes > 0) {
-			// store next byte in msg
-			out_msg |= ch << out_msg_bits;
-			out_msg_bits += 8;
-			out_msg_bytes--;
-			// msg ready to be sent
-			if(out_msg_bytes == 0) {
-				write_msg(out_msg);
+	if (status == 0xf0 || (router_in_sysex && status < 0x80)) {
+		router_in_sysex = true;
+		for (int i = 0; i < 4; i++) {
+			uint8_t b = (uint8_t) (msg >> (8 * i));
+			midi_parser_byte(&router_parser, b, output_message);
+			if (b == 0xf7) {
+				router_in_sysex = false;
+				break;
 			}
-		} 
-		// store bytes in sysex transfer
-		else if(out_sysex_mode) {
-			out_add_sysex_byte(ch);
-		} 
-
-		// unexpected data bytes after complete message, so repeat last command
-		else {
-			// initialize message with last command
-			out_msg = out_msg_last_command &0xff;
-
-			// add current byte to message
-			out_msg |= ch << 8;
-
-			// set current number of bits
-			out_msg_bits = 16;
-
-			// set remaining number of bytes according to last command
-			out_msg_bytes = param_len[out_msg_last_command & 0x7f] - 1;
 		}
+		return;
+	}
+	router_in_sysex = false;
+	if (status < 0x80) {
+		return;
+	}
+	midi_parser_byte(&router_parser, status, output_message);
+	for (int i = 1; i <= param_len[status & 0x7f]; i++) {
+		midi_parser_byte(&router_parser, (uint8_t) (msg >> (8 * i)), output_message);
 	}
 }
 

@@ -12,8 +12,16 @@ extern "C" {
 
 void fsemu_control_quit(void);
 
-bool fsemu_control_paused(void);
+// Whether the emulation is paused; any thread. False while quitting, so that a pause loop asking it
+// ends.
+bool fsemu_control_is_paused(void);
+// Main thread only.
 void fsemu_control_set_paused(bool paused);
+
+// The app event (fsapp-events.h) pushed for the UI thread when the pause state changes, from any
+// source (the Mod+P shortcut, the test actions, the UI), with intdata 1 when paused and 0 when not
+// (Python's fsemu.pause).
+#define FSEMU_CONTROL_PAUSED_EVENT "FSEMU_PAUSED"
 void fsemu_control_toggle_paused(void);
 
 bool fsemu_control_warp(void);

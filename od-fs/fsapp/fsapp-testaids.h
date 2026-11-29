@@ -29,12 +29,39 @@ void fsapp_testaids_init(void);
 // Test input (FSAPP_TEST_INPUT=<ms>[,<SDL key name>]), a test aid for headless runs, where there is
 // no input: every given number of milliseconds from when the main loop starts, an SDL timer pushes
 // a key press (Left Shift, or the key named after the period) and then its release as SDL events,
-// which go the way of any input event (the event hooks, the timing trace's `input: key`). Since the
-// timer runs on a thread of its own, the events come whatever the main thread is doing, as a real
-// keyboard's do, so how long the main thread leaves them waiting (the trace's `handled_after_us`)
-// is measured as for real input. Turned on by fsapp_testaids_init; fsapp_testaids_quit stops it,
-// called when the main loop has ended.
+// which go the way of any input event (the shortcuts, routing, the event hooks, the timing trace's
+// `input: key`). Since the timer runs on a thread of its own, the events come whatever the main
+// thread is doing, as a real keyboard's do, so how long the main thread leaves them waiting (the
+// trace's `handled_after_us`) is measured as for real input.
+//
+// Or a timed sequence (FSAPP_TEST_INPUT=<ms>:<keys>[,<ms>:<keys>...], recognised by the colon):
+// at each time (milliseconds from when the main loop starts) the keys are pressed and released,
+// each event logged ("Test input: <key> down"). The keys are a chord, SDL's scancode names joined
+// by + (B, Return, Right, F12, Application for the Menu key; Mod for the shortcut modifier, Left
+// Alt or Left GUI on macOS), pressed in order and released in reverse order, such as Mod+B; or
+// "down <key>" or "up <key>", a press or a release alone, so that keys can be held across items.
+// Each event has the modifiers the sequence holds down, as a keyboard's has. An item can also be
+// "drop <path>" (FSAPP_TEST_INPUT=4000:drop /path/to/Game.lha): a file dropped on the host window,
+// an SDL_EVENT_DROP_FILE with the path and the host window's ID (fsapp_testaids_set_host_window_id;
+// 0 before the window exists), logged ("Test input: drop <path>"); the path cannot have a comma.
+// "drag <x> <y>" drags a file to a position in window coordinates (SDL_EVENT_DROP_POSITION, after
+// SDL_EVENT_DROP_BEGIN when the drag starts), "dragend" ends the drag without a drop
+// (SDL_EVENT_DROP_COMPLETE), and a drop during a drag is at its last position and ends it.
+// "click <x> <y>" moves the mouse to a position in window coordinates and clicks the left button
+// there (SDL_EVENT_MOUSE_MOTION, then SDL_EVENT_MOUSE_BUTTON_DOWN and _UP). "text <text>" types the
+// text (SDL_EVENT_TEXT_INPUT), and "edit <text>" is the input method's composition, with its
+// cursor at its end, "edit" alone its end (SDL_EVENT_TEXT_EDITING), as SDL sends them while text
+// input is on; neither text can have a comma. "theme light" and
+// "theme dark" stand for the system's theme changing: from then on it is that theme instead of
+// SDL's (fsapp_main_set_test_system_theme), and an SDL_EVENT_SYSTEM_THEME_CHANGED tells fsapp so,
+// logged ("Test input: theme <light|dark>").
+// Turned on by fsapp_testaids_init; fsapp_testaids_quit stops it, called when the main loop has
+// ended.
 void fsapp_testaids_quit(void);
+
+// Gives the test input the host window's ID (an SDL_WindowID), for its drop events. Called on the
+// main thread when the host window has been made, before or after fsapp_testaids_init.
+void fsapp_testaids_set_host_window_id(uint32_t window_id);
 
 // The simulated display (FSAPP_SIMULATED_DISPLAY_HZ, such as 50 or 59.94), a developer and test
 // aid for headless runs, where the swap returns at once (Mesa llvmpipe, SDL's offscreen driver): it

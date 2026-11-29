@@ -438,10 +438,19 @@ int openser (const TCHAR *sername)
 	if (_tcsnicmp(sername, _T("tcp:"), 4) == 0) {
 		return opentcp(sername);
 	}
+#ifdef WITH_MIDI
+	if (_tcsnicmp(sername, _T("midi:"), 5) == 0) {
+		/* Not a file: setbaud opens the MIDI devices (midi_open) at the MIDI rate. */
+		return 1;
+	}
+#endif
 
 #ifdef POSIX_SERIAL
-	ser_fd = open (currprefs.sername, O_RDWR|O_NONBLOCK|O_BINARY, 0);
-	write_log("serial: open '%s' -> fd=%d\n", sername, ser_fd);
+	// A device or file, relative to the session's base directory.
+	TCHAR path[MAX_DPATH];
+	cfgfile_resolve_path_out_load(currprefs.sername, path, MAX_DPATH, PATH_NONE);
+	ser_fd = open (path, O_RDWR|O_NONBLOCK|O_BINARY, 0);
+	write_log("serial: open '%s' -> fd=%d\n", path, ser_fd);
 	return (ser_fd >= 0);
 #else
 	return 0;
@@ -819,28 +828,51 @@ void setserstat (int mask, int onoff)
 #endif
 }
 
+/* Whether a MIDI output is chosen (midiout_device_name): a device's name, "default", or one of the
+ * built-in synthesizers ("Munt MT-32", "Munt CM-32L"). */
+static bool midi_out_chosen(void)
+{
+	return currprefs.midioutdev[0] && _tcsicmp(currprefs.midioutdev, _T("none")) != 0;
+}
+
+#ifdef WITH_MIDIEMU
+/* The built-in synthesizers' names, exactly: WinUAE checks for "Munt " only, but a host MIDI device
+ * can be named so too. */
+static bool midi_out_is_emulated(void)
+{
+	return !_tcscmp(currprefs.midioutdev, _T("Munt MT-32")) || !_tcscmp(currprefs.midioutdev, _T("Munt CM-32L"));
+}
+#endif
+
 int setbaud(int baud, int org_baud)
 {
-	printf("currprefs.midioutdev %s\n", currprefs.midioutdev);
-
-	if(org_baud == 31400 && currprefs.midioutdev[0]) {
-		/* MIDI baud-rate */
+	/* As in WinUAE: at the MIDI rate, with a MIDI output chosen, the serial port's data goes to
+	 * MIDI (a built-in synthesizer or a host MIDI device) instead of the serial device. */
+	if (org_baud == 31400 && midi_out_chosen()) {
 #ifdef WITH_MIDIEMU
-		if (currprefs.midioutdev[0]) {
-			TCHAR *name = currprefs.midioutdev;
-			if (!_tcsncmp(name, _T("Munt "), 5)) {
-				midi_emu_open(name);
-				return 1;
-			}
+		if (midi_out_is_emulated()) {
+			midi_emu_open(currprefs.midioutdev);
+			return 1;
 		}
 #endif
-	} else {
-#ifdef WITH_MIDIEMU
-		if (midi_emu) {
-			midi_emu_close();
+#ifdef WITH_MIDI
+		if (!midi_ready && midi_open()) {
+			midi_ready = 1;
 		}
 #endif
+		return 1;
 	}
+#ifdef WITH_MIDIEMU
+	if (midi_emu) {
+		midi_emu_close();
+	}
+#endif
+#ifdef WITH_MIDI
+	if (midi_ready) {
+		midi_close();
+		midi_ready = 0;
+	}
+#endif
 
 	// Note: Ignoring origbaud parameter for now
 	if (!currprefs.use_serial) {
@@ -848,20 +880,12 @@ int setbaud(int baud, int org_baud)
 	}
 
 #ifdef WITH_MIDI
-	if (baud == 31400) {
-		/* MIDI baud-rate */
-		if (!midi_ready) {
-			/* try to open midi devices */
-			if (midi_open()) {
-				midi_ready = 1;
-			}
+	/* Older configurations name the MIDI devices in the serial port: serial_port=midi:<out>[,<in>]. */
+	if (org_baud == 31400 && _tcsnicmp(currprefs.sername, _T("midi:"), 5) == 0) {
+		if (!midi_ready && midi_open()) {
+			midi_ready = 1;
 		}
 		return 1;
-	} else {
-		if (midi_ready) {
-			midi_close();
-			midi_ready = 0;
-		}
 	}
 #endif
 

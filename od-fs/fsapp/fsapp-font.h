@@ -22,7 +22,12 @@ void fsapp_font_ref(fsapp_font_t *font);
 
 void fsapp_font_unref(fsapp_font_t *font);
 
-fsapp_font_t *fsapp_font_load(const char *name, int size);
+// The font file at size pixels. For a variable font, weight (100 to 900, as in CSS) and
+// optical_size (the size the text is meant to be read at, in points) set those axes; 0 leaves an
+// axis at the font's default, and a static font ignores both. letter_spacing (in pixels, also
+// negative) is added between characters, with optional ligatures turned off unless it is 0.
+fsapp_font_t *fsapp_font_load(const char *name, int size, int weight, float optical_size,
+                              float letter_spacing);
 
 #ifdef __cplusplus
 }

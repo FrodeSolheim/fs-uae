@@ -45,14 +45,15 @@ static struct {
     // content).
     std::vector<const fsapp_snapshot_surface_t *> snapshot_surfaces;
     std::vector<GLuint> surface_textures;
+    // Parallel to surfaces: the part of its texture drawn (texture coordinates) for a surface with
+    // a buffer, the whole texture unless its drawn rectangle is clipped.
+    std::vector<SDL_FRect> surface_parts;
     // Parallel to adornments: the snapshot's adornment and its texture.
     std::vector<const fsapp_snapshot_adornment_t *> snapshot_adornments;
     std::vector<GLuint> adornment_textures;
     fsapp_frame_plan_steps_t steps;
-    // Whether step 1 left the emulation surface's picture unfilled (its depth-only entry), and
-    // where: the picture rectangle before the wait, clipped (pixels).
-    bool picture_unfilled;
-    fsapp_frame_plan_rectangle_t unfilled_picture;
+    // Whether step 1 filled the emulation surface (no content, filled while empty).
+    bool filled;
     bool dropped_logged;
 } g_frame;
 
@@ -231,11 +232,23 @@ static GLuint adornment_texture(const fsapp_snapshot_adornment_t *adornment)
     return texture->second.texture;
 }
 
+// Where the surface is drawn: its device rectangle mapped onto its drawn rectangle, clipped.
+static fsapp_frame_plan_placement_t get_placement(const fsapp_snapshot_surface_t *surface)
+{
+    fsapp_frame_plan_placement_t placement = {};
+    placement.rectangle = {surface->x, surface->y, surface->width, surface->height};
+    placement.drawn = {surface->drawn.x, surface->drawn.y, surface->drawn.w, surface->drawn.h};
+    placement.clipped = surface->clipped;
+    placement.clip = {surface->clip.x, surface->clip.y, surface->clip.w, surface->clip.h};
+    return placement;
+}
+
 // The picture rectangle of streamed content in pixels (the surface at its place), and
 // the source rectangle shown in it, both cut to the part of the source that was uploaded. When the
 // upload region was larger than the GPU's largest texture, only its top left part is in the
-// texture: the picture keeps the scale of the whole source and shows that part, and the bars cover
-// the rest of it. Returns false when nothing of the source was uploaded (or the picture is empty).
+// texture: the picture keeps the scale of the whole source and shows that part, and what is behind
+// the surface shows in the rest of it. Returns false when nothing of the source was uploaded (or
+// the picture is empty).
 static bool get_streamed_picture(const fsapp_snapshot_surface_t *surface,
                                  const fsapp_streamed_content_t *content,
                                  fsapp_frame_plan_rectangle_t *picture,
@@ -269,9 +282,9 @@ static bool get_streamed_picture(const fsapp_snapshot_surface_t *surface,
 
 // Works out the frame's plan from the snapshot, into g_frame. The input is what there is something
 // to draw for: the surfaces with a texture (a buffer uploaded at least once) and those with
-// streamed content (the emulation surface, which always has its fill), and the adornments with
-// content. Streamed content is taken as it is before the wait: whether it has content, and its
-// picture rectangle (cut to what was uploaded), for the bars.
+// streamed content (the emulation surface, which step 4 may draw after the wait), and the
+// adornments with content. Streamed content is taken as it is before the wait: whether it has
+// content, for the fill while empty.
 static void plan_frame(const fsapp_snapshot_t *snapshot)
 {
     if (g_frame.plan == NULL) {
@@ -280,6 +293,7 @@ static void plan_frame(const fsapp_snapshot_t *snapshot)
     g_frame.surfaces.clear();
     g_frame.snapshot_surfaces.clear();
     g_frame.surface_textures.clear();
+    g_frame.surface_parts.clear();
     const fsapp_snapshot_layout_t *layout = &snapshot->layout;
     for (int i = 0; i < layout->surface_count; i++) {
         const fsapp_snapshot_surface_t *surface = &layout->surfaces[i];
@@ -293,21 +307,31 @@ static void plan_frame(const fsapp_snapshot_t *snapshot)
             }
             texture = found->second;
         }
+        // The pixels it covers where it is drawn, and for a buffer, the part of its texture in
+        // them; nothing when it is clipped away.
+        fsapp_frame_plan_placement_t placement = get_placement(surface);
+        fsapp_frame_plan_source_t whole = {0.0, 0.0, 1.0, 1.0};
+        fsapp_frame_plan_source_t part;
         fsapp_frame_plan_surface_t input = {};
+        if (!fsapp_frame_plan_place_part(&placement, &placement.rectangle, &whole, &input.rectangle,
+                                         &part)) {
+            continue;
+        }
         input.id = surface->id;
-        input.rectangle = {surface->x, surface->y, surface->width, surface->height};
-        input.translucent = surface->translucent;
+        // Below opacity 1 it is blended, also when it is opaque (streamed content stays opaque).
+        input.translucent = surface->translucent || surface->opacity < 1.0f;
         if (surface->streamed) {
             fsapp_streamed_content_t content;
             fsapp_streamed_get_content(surface->id, &content);
-            fsapp_frame_plan_source_t source;
             input.streamed = true;
-            input.has_content = content.has_content &&
-                                get_streamed_picture(surface, &content, &input.picture, &source);
+            input.filled_while_empty = surface->filled_while_empty;
+            input.has_content = content.has_content;
         }
         g_frame.surfaces.push_back(input);
         g_frame.snapshot_surfaces.push_back(surface);
         g_frame.surface_textures.push_back(texture);
+        g_frame.surface_parts.push_back(
+            {(float)part.x, (float)part.y, (float)part.width, (float)part.height});
     }
 
     g_frame.adornments.clear();
@@ -339,12 +363,10 @@ static void plan_frame(const fsapp_snapshot_t *snapshot)
     input.pacer_set = snapshot->pacer.set;
     input.paced_surface = snapshot->pacer.set ? snapshot->pacer.pacer.surface : NULL;
     fsapp_frame_plan_update(g_frame.plan, &input, &g_frame.steps);
-    g_frame.picture_unfilled = false;
+    g_frame.filled = false;
     for (int i = 0; i < g_frame.steps.opaque_count; i++) {
-        const fsapp_frame_plan_entry_t *entry = &g_frame.steps.opaque[i];
-        if (entry->kind == FSAPP_FRAME_PLAN_DEPTH_ONLY) {
-            g_frame.picture_unfilled = true;
-            g_frame.unfilled_picture = entry->rectangle;
+        if (g_frame.steps.opaque[i].kind == FSAPP_FRAME_PLAN_FILL) {
+            g_frame.filled = true;
         }
     }
     if (g_frame.steps.dropped_count > 0 && !g_frame.dropped_logged) {
@@ -387,8 +409,7 @@ static void set_filter(bool nearest)
 }
 
 // Draws the entries in their order, each at the depth of its place, with the step's state set:
-// surfaces and adornments with texture_program, the fill with the fill program, and the
-// depth-only entry with the fill program and colour writes off.
+// surfaces and adornments with texture_program, the fill with the fill program.
 static void draw_entries(const fsapp_snapshot_t *snapshot, const fsapp_frame_plan_entry_t *entries,
                          int count, fsapp_gldraw_program_t texture_program)
 {
@@ -397,8 +418,7 @@ static void draw_entries(const fsapp_snapshot_t *snapshot, const fsapp_frame_pla
     fsapp_gldraw_program_t begun = texture_program;
     for (int i = 0; i < count; i++) {
         const fsapp_frame_plan_entry_t *entry = &entries[i];
-        bool fill =
-            entry->kind == FSAPP_FRAME_PLAN_FILL || entry->kind == FSAPP_FRAME_PLAN_DEPTH_ONLY;
+        bool fill = entry->kind == FSAPP_FRAME_PLAN_FILL;
         fsapp_gldraw_program_t program = fill ? FSAPP_GLDRAW_PROGRAM_FILL : texture_program;
         if (!program_begun || program != begun) {
             if (program_begun) {
@@ -414,31 +434,31 @@ static void draw_entries(const fsapp_snapshot_t *snapshot, const fsapp_frame_pla
         double depth = place_depth(entry->place);
         switch (entry->kind) {
         case FSAPP_FRAME_PLAN_SURFACE: {
-            // The whole texture into the surface's device rectangle, with its filter.
+            // Its texture (the part left by its clip) into the pixels it covers, with its filter.
             GLuint texture = g_frame.surface_textures[entry->index];
+            const fsapp_snapshot_surface_t *surface = g_frame.snapshot_surfaces[entry->index];
+            if (program == FSAPP_GLDRAW_PROGRAM_TEXTURE_TRANSLUCENT) {
+                fsapp_gldraw_set_opacity(surface->opacity, !surface->translucent);
+            }
             glBindTexture(GL_TEXTURE_2D, texture);
-            set_filter(g_frame.snapshot_surfaces[entry->index]->nearest);
-            fsapp_gldraw_draw_texture(texture, &rect, depth);
+            set_filter(surface->nearest);
+            fsapp_gldraw_draw_texture(texture, &rect, depth, &g_frame.surface_parts[entry->index]);
             break;
         }
         case FSAPP_FRAME_PLAN_ADORNMENT: {
             const fsapp_snapshot_adornment_t *adornment = g_frame.snapshot_adornments[entry->index];
             GLuint texture = g_frame.adornment_textures[entry->index];
+            if (program == FSAPP_GLDRAW_PROGRAM_TEXTURE_TRANSLUCENT) {
+                fsapp_gldraw_set_opacity(1.0f, false);
+            }
             // The adornment's own filter.
             glBindTexture(GL_TEXTURE_2D, texture);
             set_filter(adornment->filter == FSAPP_ADORNMENT_FILTER_NEAREST);
-            fsapp_gldraw_draw_texture(texture, &rect, depth);
+            fsapp_gldraw_draw_texture(texture, &rect, depth, NULL);
             break;
         }
         case FSAPP_FRAME_PLAN_FILL:
             fill_opaque(&rect, depth, g_frame.snapshot_surfaces[entry->index]->fill_color);
-            break;
-        case FSAPP_FRAME_PLAN_DEPTH_ONLY:
-            // The emulation surface's depth over its picture, which step 4 draws after the wait:
-            // nothing behind it is drawn there. Only depth is written (step 1 writes depth).
-            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-            fsapp_gldraw_fill_rectangle(&rect, depth, 0.0f, 0.0f, 0.0f, 1.0f);
-            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
             break;
         }
     }
@@ -502,56 +522,47 @@ void fsapp_compositor_draw_below(const fsapp_snapshot_t *snapshot)
     fsapp_gldraw_check_errors("drawing below");
 }
 
-static bool same_rectangle(const fsapp_frame_plan_rectangle_t *a,
-                           const fsapp_frame_plan_rectangle_t *b)
-{
-    return a->x == b->x && a->y == b->y && a->width == b->width && a->height == b->height;
-}
-
 // Step 4 for streamed content: the front texture's source rectangle drawn into the picture
 // rectangle as they are after the wait (with a commit made in it, the new content), both cut to
-// what was uploaded and clipped to the surface's rectangle with the frame plan's arithmetic, at the
-// surface's depth with the streamed-content program and the content's filter. When step 1 left a
-// picture unfilled that is not the one drawn now (a commit in the wait changed the picture
-// rectangle, or the content is gone), the bars it filled no longer fit: the surface's whole
-// rectangle is filled again first, at the same depth, with the fill colour. A first commit after no
-// content needs no second fill, since step 1 filled the whole rectangle. The depth test is on with
-// GL_LEQUAL (step 1 wrote the surface's depth over the whole rectangle), depth writes, blending and
-// alpha writes are off (the programs write alpha 1 anyway; the window stays opaque). With no
-// content and nothing to fill again, nothing.
+// what was uploaded and placed where the surface is drawn with the frame plan's arithmetic (its
+// rectangle, mapped onto its drawn rectangle and clipped), at the surface's depth with the
+// streamed-content program and the content's filter. Only the picture: what step 1 and 2 drew
+// behind it shows in the bars. With no content after the wait while it is filled while empty and
+// step 1 did not fill it (its content was dropped in the wait), the pixels it covers are filled
+// with its fill colour. The depth test is on with GL_LEQUAL (step 1 wrote the surface's depth where
+// it filled, and only what is behind it elsewhere), depth writes, blending and alpha writes are off
+// (the programs write alpha 1 anyway; the window stays opaque).
 static void draw_streamed_content(const fsapp_snapshot_t *snapshot,
-                                  const fsapp_snapshot_surface_t *surface, int place)
+                                  const fsapp_snapshot_surface_t *surface,
+                                  const fsapp_frame_plan_entry_t *entry)
 {
     fsapp_streamed_content_t content;
     fsapp_streamed_get_content(surface->id, &content);
-    fsapp_frame_plan_rectangle_t rectangle = {surface->x, surface->y, surface->width,
-                                              surface->height};
+    fsapp_frame_plan_placement_t placement = get_placement(surface);
     fsapp_frame_plan_rectangle_t picture = {};
     fsapp_frame_plan_source_t source = {};
     fsapp_frame_plan_rectangle_t clipped_picture = {};
     fsapp_frame_plan_source_t clipped_source = {};
     bool draws_picture = content.has_content &&
                          get_streamed_picture(surface, &content, &picture, &source) &&
-                         fsapp_frame_plan_clip_picture(&rectangle, &picture, &source,
-                                                       &clipped_picture, &clipped_source);
-    bool fills_again =
-        g_frame.picture_unfilled &&
-        (!draws_picture || !same_rectangle(&clipped_picture, &g_frame.unfilled_picture));
-    if (!draws_picture && !fills_again) {
+                         fsapp_frame_plan_place_part(&placement, &picture, &source,
+                                                     &clipped_picture, &clipped_source);
+    bool fills = !content.has_content && surface->filled_while_empty && !g_frame.filled;
+    if (!draws_picture && !fills) {
         return;
     }
-    double depth = place_depth(place);
+    double depth = place_depth(entry->place);
     set_viewport(snapshot);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_FALSE);
     glDisable(GL_BLEND);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
-    if (fills_again) {
+    if (fills) {
         fsapp_gldraw_begin_program(FSAPP_GLDRAW_PROGRAM_FILL, snapshot->window.pixel_width,
                                    snapshot->window.pixel_height);
-        SDL_FRect rect = {(float)rectangle.x, (float)rectangle.y, (float)rectangle.width,
-                          (float)rectangle.height};
+        const fsapp_frame_plan_rectangle_t &r = entry->rectangle;
+        SDL_FRect rect = {(float)r.x, (float)r.y, (float)r.width, (float)r.height};
         fill_opaque(&rect, depth, surface->fill_color);
         fsapp_gldraw_end_program();
     }
@@ -594,7 +605,7 @@ void fsapp_compositor_draw_paced_surface(const fsapp_snapshot_t *snapshot)
     }
     const fsapp_snapshot_surface_t *surface = g_frame.snapshot_surfaces[entry->index];
     SDL_assert(surface->streamed);
-    draw_streamed_content(snapshot, surface, entry->place);
+    draw_streamed_content(snapshot, surface, entry);
     fsapp_gldraw_check_errors("drawing the paced surface");
 }
 

@@ -82,6 +82,17 @@ bool fsapp_channel_get_next_message(fsapp_channel_t *channel, int *type, const c
     return false;
 }
 
+bool fsapp_channel_has_message_of_type(fsapp_channel_t *channel, int type)
+{
+    fsapp_channel_lock(channel);
+    bool found = false;
+    for (GList *item = channel->messages; item && !found; item = item->next) {
+        found = ((fsapp_channel_message_t *)item->data)->type == type;
+    }
+    fsapp_channel_unlock(channel);
+    return found;
+}
+
 static void fsapp_channel_python_destructor(PyObject *font_capsule)
 {
 #ifdef FSAPP_DEBUG_CLEANUP

@@ -9,9 +9,24 @@
  *
  * - Keys go to the emulation while the emulation surface is the key target or the input grab is
  *   applied (the emulation has the input), else to the key target as KeyDown and KeyUp, else
- *   nowhere; never in the raw copy. The navigation keys (fsapp-navigation.h) give the key target a
- *   Navigation event after their KeyDown, with the keyboard as the device and the host's
- *   key repeat. Text input events go nowhere.
+ *   nowhere; never in the raw copy. The shortcut modifier (Mod), and a key pressed while it is
+ *   held (the event's modifiers), never go to the emulation. The navigation keys
+ * (fsapp-navigation.h) give the key target a Navigation event after their KeyDown, with the
+ * keyboard as the device and the host's key repeat.
+ * - Text input: SDL's text input is on while the key target asks for it
+ *   (fsapp_surface_set_text_input) and the emulation does not have the input, and the text typed
+ *   then goes to the key target as TextInput, after the KeyDown that typed it; never in the raw
+ *   copy. The input method's composition (SDL_EVENT_TEXT_EDITING) goes the same way, as TextEditing
+ *   (the text being composed, and the selection in it), and the key target's text input area
+ *   (fsapp_surface_set_text_input_area), in window coordinates, is SDL's text input area, by which
+ *   the input method places its candidate window. fsapp tells SDL that the UI draws the composition
+ *   (SDL_HINT_IME_IMPLEMENTED_UI) and leaves the candidates to the system.
+ * - The pointer's shape is that of the surface with pointer focus
+ *   (fsapp_surface_set_pointer_shape), or the default over no surface; it is left alone while the
+ *   input grab is applied (which hides the pointer). It follows every event and every record.
+ * - The clipboard (fsapp_input_set_clipboard_text, fsapp_input_request_clipboard_text, called on
+ *   the UI thread) is SDL's, used on the main thread: the text asked for goes to the surface that
+ *   asked as ClipboardText.
  * - Gamepad buttons and axes go to the emulation in the same cases, else through the navigation
  *   mapper (fsapp-navigation.h) to the key target as Navigation events, each with its gamepad
  *   and whether it is a repeat, else nowhere; never in the raw copy. A held direction or page
@@ -33,8 +48,9 @@
  *   most one PointerMotion per surface waits for the UI thread, replaced by later motion and queued
  *   before any other event for that surface, and only the first wakes the UI thread. The middle
  *   button toggles the grab and goes nowhere.
- * - A press on a surface raises its tree's top-level (fsapp_surface_raise_applied) and, when that
- *   top-level is focusable, focuses the tree, before the press is queued.
+ * - A press on a surface raises its tree's top-level (fsapp_surface_raise_applied), unless that
+ *   top-level does not raise on a press (fsapp_surface_set_raise_on_press), and, when it is
+ *   focusable, focuses the tree, before the press is queued.
  * - The click on the Amiga: a left or right press without the grab applied, on the emulation
  *   surface, focuses its tree. While a session runs (fsapp_input_set_session) and the emulation
  *   surface is then the key target, it also turns the grab on, and the press and its release go
@@ -133,6 +149,11 @@ void fsapp_input_handle_repeats(int64_t now_ns);
 // when nothing repeats.
 bool fsapp_input_get_repeat_deadline_ns(int64_t *deadline_ns);
 
+// The surface a file dragged or dropped at a position (device pixels) is over: the topmost surface
+// taking pointer input there (as routing's hit test finds it), and the position in its buffer
+// pixels. Returns NULL, with the position unchanged, when there is none. The host window side.
+const void *fsapp_input_find_drop_target(float x, float y, float *relative_x, float *relative_y);
+
 // Toggles the input grab (Mod+G), as described at the top.
 void fsapp_input_toggle_grab(void);
 
@@ -144,9 +165,17 @@ bool fsapp_input_is_grab_wanted(void);
 // Whether the input grab is applied: the program sets relative mouse mode to it.
 bool fsapp_input_is_grab_applied(void);
 
-// Called by the surface module when it has applied a record, with the record's focus requests in
-// the order they were made (only compared, never dereferenced).
-void fsapp_input_on_record_applied(struct fsapp_surface *const *focus_requests, int count);
+// Called by the surface module when it has applied a record, with the top-levels it lowered and its
+// focus requests, each in the order they were made (only compared, never dereferenced).
+void fsapp_input_on_record_applied(struct fsapp_surface *const *lowered, int lowered_count,
+                                   struct fsapp_surface *const *focus_requests, int count);
+
+// Sets the clipboard's text (UTF-8), on the main thread, soon. UI thread.
+void fsapp_input_set_clipboard_text(const char *text);
+
+// Asks for the clipboard's text, which the surface gets as ClipboardText (the empty string when
+// the clipboard has no text), after the text set before it. UI thread.
+void fsapp_input_request_clipboard_text(struct fsapp_surface *surface);
 
 // _fsapp_surface.take_events(): the surface events queued since the last call, for fsapp's Python
 // side (fsapp/surfaceevent.py), as tuples (handler, surface id, kind, fields), with 0 as the host
@@ -154,8 +183,9 @@ void fsapp_input_on_record_applied(struct fsapp_surface *const *focus_requests, 
 // pressed, (scancode, keycode, modifiers) released, (value, device kind
 // (fsapp_navigation_device_kind_t), device id, repeat) for navigation, (x, y) for PointerEnter,
 // (x, y, modifiers) for PointerMotion, (x, y, button, down, clicks, modifiers) for PointerButton,
-// (x, y, wheel x, wheel y, modifiers) for PointerWheel, and () for the rest. Events for surfaces
-// without a handler, or destroyed, are left out. UI thread.
+// (x, y, wheel x, wheel y, modifiers) for PointerWheel, (text,) for TextInput and ClipboardText,
+// (text, start, length) for TextEditing, and () for the rest. Events for surfaces without a
+// handler, or destroyed, are left out. UI thread.
 PyObject *fsapp_input_python_take_events(PyObject *self, PyObject *args);
 
 // Sends the host window's configure to the UI, as described at the top (waking the UI thread),
@@ -207,6 +237,9 @@ typedef enum fsapp_input_event_kind {
     FSAPP_INPUT_EVENT_POINTER_BUTTON,
     FSAPP_INPUT_EVENT_POINTER_WHEEL,
     FSAPP_INPUT_EVENT_OUTSIDE_CLICK,
+    FSAPP_INPUT_EVENT_TEXT_INPUT,
+    FSAPP_INPUT_EVENT_TEXT_EDITING,
+    FSAPP_INPUT_EVENT_CLIPBOARD_TEXT,
 } fsapp_input_event_kind_t;
 
 #ifdef __cplusplus

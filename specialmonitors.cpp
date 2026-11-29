@@ -2441,6 +2441,10 @@ static bool load_genlock_image(void)
 	ok = true;
 end:
 	xfree(bfree);
+#ifdef FSUAE
+	if (currprefs.genlock_image_file[0] && currprefs.genlock_image == 3)
+		write_log(_T("Genlock image '%s' %s\n"), currprefs.genlock_image_file, ok ? _T("loaded") : _T("not loaded"));
+#endif
 
 	return ok;
 }

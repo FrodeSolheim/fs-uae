@@ -38,6 +38,15 @@ void fsapp_image_tint(fsapp_image_t *image, uint8_t r, uint8_t g, uint8_t b, uin
 fsapp_image_t *fsapp_image_create_tinted(fsapp_image_t *image, uint8_t r, uint8_t g, uint8_t b,
                                          uint8_t a);
 
+// A copy of the image with each pixel's alpha multiplied by opacity (0 to 1, clamped), with one
+// reference for the caller, or NULL on failure (SDL's error is set).
+fsapp_image_t *fsapp_image_create_faded(fsapp_image_t *image, float opacity);
+
+// An image of width by height pixels from premultiplied BGRA pixels (bytes B, G, R, A, rows of
+// width * 4 bytes from the top, as fsapp_image's get_pixels gives them), with one reference for
+// the caller, or NULL on failure (SDL's error is set).
+fsapp_image_t *fsapp_image_create_from_pixels(int width, int height, const uint8_t *pixels);
+
 #include <SDL3_image/SDL_image.h>
 
 struct fsapp_image {

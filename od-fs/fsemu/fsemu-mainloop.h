@@ -5,8 +5,8 @@
  * paces the main loop by the emulated frames: its wait hook takes in their slices and commits each
  * whole frame to fsapp (fsemu-video.h). fsemu's drawing hook refits the picture rectangle to the
  * surface's rectangle in every frame, also while paused, and drops the content when the session
- * has stopped. fsapp draws the content and fills the bars around it with the fill colour; fsemu
- * makes no GL calls.
+ * has stopped. fsapp draws the content, and what is behind the surface shows in the bars around
+ * it; fsemu makes no GL calls.
  *
  * Copyright (c) 2025-2026 Frode Solheim
  */
@@ -49,8 +49,13 @@ void fsemu_mainloop_init(void);
 // frames before. Thread safe.
 bool fsemu_mainloop_video_initialized(void);
 
-// No emulation session is coming (a launch failed): the emulation surface keeps its fill colour
-// (it gets no content, and fsemu never sets its pacer without a session), and the performance
+// Whether the emulation surface is filled with its fill colour (black) while it has no picture,
+// for the program's start zoom; else nothing is drawn for it then. Applied with the UI frame. UI
+// thread.
+void fsemu_mainloop_set_filled_while_empty(bool filled);
+
+// No emulation session is coming (a launch failed): the emulation surface stays empty (it gets no
+// content, and fsemu never sets its pacer without a session), and the performance
 // graph goes. Thread safe.
 void fsemu_mainloop_on_no_session_coming(void);
 

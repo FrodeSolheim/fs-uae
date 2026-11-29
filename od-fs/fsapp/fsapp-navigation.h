@@ -15,10 +15,11 @@
  * - A stick presses a direction beyond 0.66 of full scale and releases it inside 0.33.
  * - Keys (pressed, the keyboard as one device): the arrows move, Return and keypad Enter accept,
  *   Escape and Backspace go back, Page Up and Page Down page, Home and End go to the first and last
- *   item. Their repeats are the host's key repeats.
+ *   item, and the Menu key (the application key) is the menu input. Their repeats are the host's
+ *   key repeats.
  * - Directions and pages held on a gamepad repeat 300 ms after the press and then every 75 ms;
- *   accept and back never repeat, from gamepads or keys. A repeat that is late is given once, and
- *   the next is the next one due after it.
+ *   accept, back and menu never repeat, from gamepads or keys. A repeat that is late is given once,
+ * and the next is the next one due after it.
  *
  * The recogniser's rules, per gamepad: Guide is the menu input. Select pressed while Start is down,
  * or Start while Select is down, is the menu input too, and the button that completes the chord is
@@ -68,6 +69,7 @@ extern "C" {
 #define FSAPP_NAVIGATION_KEY_PAGEDOWN 0x4000004eu
 #define FSAPP_NAVIGATION_KEY_HOME 0x4000004au
 #define FSAPP_NAVIGATION_KEY_END 0x4000004du
+#define FSAPP_NAVIGATION_KEY_APPLICATION 0x40000065u
 
 // The navigation values, also Python's fsapp.surfaceapi.v1.Navigation (generated from this enum by
 // od-fs/tools/gen_surface_enums.py: keep one value per line).

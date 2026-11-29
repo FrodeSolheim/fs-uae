@@ -7,8 +7,8 @@
  * (fsapp-surface.h, "Streamed content"): a frame is begun with its upload region, each slice is
  * uploaded, and at frame ready the frame is committed with its source rectangle (the crop) and its
  * picture rectangle, which fsemu's layout code works out from the crop and fit policies
- * (fsemu-layout.h). fsapp draws it and fills the bars around the picture with the surface's fill
- * colour. fsemu makes no GL calls.
+ * (fsemu-layout.h). fsapp draws only the picture: what is behind the surface (the program's
+ * backdrop) shows in the bars around it. fsemu makes no GL calls.
  *
  * Copyright (c) 2019-2026 Frode Solheim
  */
@@ -45,6 +45,9 @@ typedef struct fsemu_video_frame_t {
     int partial; // how much of the height is valid
     double frequency;
     fsemu_rect_t limits;
+    // The pixel aspect ratio the picture is shown at: a pixel's width divided by its height (0:
+    // square), set by the client, which knows the video standard and the mode.
+    double pixel_aspect_ratio;
     int flags;
     // The emulated frame whose lines the picture has, set by the client before posting it
     // (fsemu_video_get_posting_frame_number).
@@ -127,6 +130,13 @@ double fsemu_video_get_host_refresh_interval_ns(void);
 // is committed with its source rectangle and picture rectangle. Returns true if it took one in.
 // Drawing side (fsemu's pacer's wait hook).
 bool fsemu_video_work(int32_t timeout_ms);
+// The app event (fsapp-events.h; Python's fsemu.FIRST_FRAME_EVENT) the UI thread gets when a
+// frame is committed to an emulation surface with no content (a session's first frame).
+#define FSEMU_VIDEO_FIRST_FRAME_EVENT "FSEMU_FIRST_FRAME"
+
+// The picture rectangle last given to fsapp and the emulation surface's rectangle it is in, in
+// pixels in the host window; false while the surface has no picture. Any thread (for tests).
+bool fsemu_video_get_picture_rectangle(SDL_Rect *surface, SDL_Rect *picture);
 
 // The picture in this frame, from fsemu's drawing hook (drawing side, before drawing below):
 // refits the content shown to the emulation surface's rectangle in this frame under the fit

@@ -1,13 +1,15 @@
 #define FSEMU_INTERNAL
 #include "fsemu-control.h"
 
+#include "fsapp-events.h"
 #include "fsemu-action.h"
 #include "fsemu-savestate.h"
 // FIXME: Merge quit into control module
 #include "fsemu-quit.h"
 
 static struct {
-    bool paused;
+    // Read on any thread (fsemu_control_is_paused); set on the main thread.
+    SDL_AtomicInt paused;
     bool warping;
     bool soft_reset_allowed;
     bool hard_reset_allowed;
@@ -18,14 +20,12 @@ void fsemu_control_quit(void)
     fsemu_quit_maybe();
 }
 
-bool fsemu_control_paused(void)
+bool fsemu_control_is_paused(void)
 {
-    // By checking for quit here, we do not need to consider quit event
-    // in pause loops.
     if (fsemu_quit_check()) {
         return false;
     }
-    return fsemu_control.paused;
+    return SDL_GetAtomicInt(&fsemu_control.paused) != 0;
 }
 
 void fsemu_control_set_paused(bool paused)
@@ -40,7 +40,7 @@ void fsemu_control_set_paused(bool paused)
 
 void fsemu_control_toggle_paused(void)
 {
-    fsemu_control_set_paused(!fsemu_control_paused());
+    fsemu_control_set_paused(!fsemu_control_is_paused());
 }
 
 bool fsemu_control_warp(void)
@@ -50,7 +50,7 @@ bool fsemu_control_warp(void)
 
 void fsemu_control_set_warp(bool warping)
 {
-    if (fsemu_control_paused()) {
+    if (fsemu_control_is_paused()) {
         // For now at least, disable pause when enabling warp
         fsemu_action_post_from_main(FSEMU_ACTION_PAUSE_DISABLE);
     }
@@ -75,7 +75,9 @@ void fsemu_control_save_state(int slot)
 void fsemu_control_set_paused_internal(bool paused)
 {
     fsemu_control_log("set_paused_internal paused=%d\n", paused);
-    fsemu_control.paused = paused;
+    if (SDL_SetAtomicInt(&fsemu_control.paused, paused ? 1 : 0) != (paused ? 1 : 0)) {
+        fsapp_events_push_int(FSEMU_CONTROL_PAUSED_EVENT, paused ? 1 : 0);
+    }
 }
 
 void fsemu_control_set_warp_internal(bool warping)

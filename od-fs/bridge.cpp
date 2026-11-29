@@ -8,7 +8,6 @@
 #include "fs/trace.h"
 #include "fsemu-audio.h"
 #include "fsemu-frame.h"
-#include "fsemu-python.h"
 #include "fsemu-quit.h"
 #include "fsemu-stripe.h"
 //#include <fs/emu/hacks.h>
@@ -17,48 +16,6 @@
 
 #include <algorithm>
 #include <vector>
-
-// -----------------
-
-static bool amiga_parse_option_changed_fixme(const char *option, const char *value, int type)
-{
-    // some strings are modified during parsing
-    char *value2 = strdup(value);
-    int result = cfgfile_parse_option(
-        &changed_prefs, (char *) option, (char *) value2, type);
-    config_changed = 1;
-    free(value2);
-    write_log(
-        "Set option %s = \"%s\"%s\n", option, value, result == 1 ? "" : " FAILED");
-    if (result == 1) {
-        return true;
-    } else {
-        gui_message("Option failed: %s = %s", option, value);
-        amiga_log_warning(
-            "Failed to set option \"%s\" to \"%s\" "
-            "(result: %d)\n",
-            option,
-            value,
-            result);
-        return false;
-    }
-}
-
-static void apply_option(const char *name, const char *value)
-{
-    uae_log("apply option %s = %s\n", name, value);
-    amiga_parse_option_changed_fixme(name, value, 0);
-
-    if (strcmp(name, "quickstart") == 0) {
-        uae_log("Resetting Amiga after running quickstart command\n");
-        uae_reset(1, 1);
-    }
-}
-
-void uae_fs_apply_pending_config_changes(void)
-{
-    fsemu_python_apply_options(apply_option);
-}
 
 // -----------------
 // The timing trace's spans on the emulation thread between fsemu's own (the frame start, its start
@@ -391,10 +348,56 @@ void uae_fs_begin_frame(float vblank_hz)
     uae_fs_trace.cpu_stopped_lines = 0;
 }
 
-#include "fsapp-events.h"
 #include "fsuae-main.h"
 #include "fsuae-messages.h"
-#include "savestate.h" // for save_configuration
+#include "fsuae-report.h"
+#include "savestate.h"
+
+// Writes a test report to <path><suffix>, then renames that file to <path> when replace is set.
+static void uae_fs_save_test_report(const char *path, const char *suffix, bool replace,
+                                    const char *report, size_t length)
+{
+    char *file = nullptr;
+    if (SDL_asprintf(&file, "%s%s", path, suffix) < 0) {
+        return;
+    }
+    if (!SDL_SaveFile(file, report, length) || (replace && !SDL_RenamePath(file, path))) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not write the test report file: %s",
+                    SDL_GetError());
+    }
+    SDL_free(file);
+}
+
+// FSUAE_TEST_REPORT_FILE=<path> (for od-fs/tests/configreport): each configuration report sent is
+// also written to the file, replacing it, so that a test can read the newest one, and to
+// <path>.<n>, n counting the reports sent from 1, and logged with n, its launch, its frame, what
+// sending it did and the events sent with it.
+static void uae_fs_write_test_report(int launch, const char *report, size_t length,
+                                     fsuae_report_sent_t sent, size_t events)
+{
+    static int count;
+    static bool checked;
+    static char *path;
+    if (!checked) {
+        checked = true;
+        const char *value = SDL_getenv("FSUAE_TEST_REPORT_FILE");
+        if (value && value[0]) {
+            path = SDL_strdup(value);
+            SDL_Log("Test report file: %s (FSUAE_TEST_REPORT_FILE)", path);
+        }
+    }
+    if (path == nullptr) {
+        return;
+    }
+    SDL_Log("Test report %d: launch %d, frame %d, %s, %d events (FSUAE_TEST_REPORT_FILE)",
+            ++count, launch, fsemu_frame_get_number(),
+            sent == FSUAE_REPORT_WOKE_UI_THREAD ? "woke the UI thread" : "replaced one not taken",
+            (int)events);
+    char number[16];
+    SDL_snprintf(number, sizeof(number), ".%d", count);
+    uae_fs_save_test_report(path, number, false, report, length);
+    uae_fs_save_test_report(path, ".tmp", true, report, length);
+}
 
 void uae_fs_end_frame()
 {
@@ -423,7 +426,8 @@ void uae_fs_end_frame()
 
     fsuae_main_log_test_lines();
 
-    // FIXME: Make into a callback instead (later)
+    // The commands to the session, in order, before the report, so that the report goes with their
+    // events. FIXME: Make into a callback instead (later)
     fsuae_messages_process();
 
     // The main thread asks the emulation to stop (window closed, quit shortcut) by setting the
@@ -436,25 +440,30 @@ void uae_fs_end_frame()
         uae_quit();
     }
 
-    // FIXME: THREADING / SYNC
-    // FIXME: Do we want to do this at another point in time, Or, even better,
-    // maybe have fsapp main lopp - after rendering a frame - wait until
-    // the fs emu frame is complete and any post frame handlers (?) are done.
-    // Checking/updating config copy might be one such task.
-
-    // FIXME: PERFORMANCE
-    // FIXME: Maybe replace this function with some possibly more efficient
-    size_t length;
-    //char *config = (char*) save_configuration(&length, false);
-    char *config = (char*) save_configuration(&length, true);
-
-    // FIXME: This will do (another) copy of the data, avoid this later by
-    // including a free function to free the strings?
-    fsapp_events_push_string("UAE_CONFIG", config);
-
-    free(config);
-
-    // FIXME: Additionally, Python will make another copy...!!
-    // Maybe use ctypes.c_char_p somehow, or copy/parse into dict before
-    // passing onto python? Buffer protocol?
+    // The report of the options the session runs with, sent to the UI thread when it has changed
+    // or the frame has events.
+    int64_t report_began_ns = FS_IsTraceEnabled() ? (int64_t)SDL_GetTicksNS() : 0;
+    size_t length = 0;
+    char *report = (char *)cfgfile_save_report(&currprefs, &length);
+    if (report) {
+        // Without the null byte at the end, which the length counts.
+        length -= 1;
+        int launch = uae_fs_current_launch();
+        size_t events = fsuae_report_get_pending_event_count();
+        fsuae_report_sent_t sent = fsuae_report_send(launch, report, length);
+        if (report_began_ns != 0) {
+            int64_t now_ns = (int64_t)SDL_GetTicksNS();
+            int frame = fsemu_frame_get_number();
+            FS_AddTraceSpan("configuration report", report_began_ns, now_ns, frame, "bytes",
+                            (int64_t)length);
+            if (sent != FSUAE_REPORT_UNCHANGED) {
+                FS_AddTraceInstant("configuration report sent", now_ns, frame, "woke",
+                                   sent == FSUAE_REPORT_WOKE_UI_THREAD);
+            }
+        }
+        if (sent != FSUAE_REPORT_UNCHANGED) {
+            uae_fs_write_test_report(launch, report, length, sent, events);
+        }
+        xfree(report);
+    }
 }

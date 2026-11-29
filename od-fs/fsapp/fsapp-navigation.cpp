@@ -123,6 +123,8 @@ static int map_key(uint32_t key)
     case FSAPP_NAVIGATION_KEY_ESCAPE:
     case FSAPP_NAVIGATION_KEY_BACKSPACE:
         return FSAPP_NAVIGATION_BACK;
+    case FSAPP_NAVIGATION_KEY_APPLICATION:
+        return FSAPP_NAVIGATION_MENU;
     default:
         return 0;
     }

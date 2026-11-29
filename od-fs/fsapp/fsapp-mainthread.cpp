@@ -15,6 +15,7 @@
 #include "fsapp-adornment.h"
 #include "fsapp-bitmap.h"
 #include "fsapp-compositor.h"
+#include "fsapp-drop.h"
 #include "fsapp-gl.h"
 #include "fsapp-gldraw.h"
 #include "fsapp-input.h"
@@ -334,11 +335,11 @@ void fsapp_mainthread_set_pacer_swap_interval(int swap_interval, bool follows_ho
 // ----------------------------------------------------------------------------
 // The mode.
 
-// Render thread mode is off by default on every platform until it has been tested more
-// (FSAPP_RENDER_THREAD=1 turns it on). It works on Linux and macOS, and was measured on Linux and
-// Windows to be no worse than one-thread mode (and input waits much less for the main thread when
-// it would block in the swap or draw slowly).
-#define RENDER_THREAD_DEFAULT false
+// Render thread mode is on by default on every platform (since 2026-11-28; FSAPP_RENDER_THREAD=0
+// turns it off): it works on Linux, Windows and macOS, was measured on Linux and Windows to be no
+// worse than one-thread mode, and input waits much less for the main thread when it would block in
+// the swap or draw slowly.
+#define RENDER_THREAD_DEFAULT true
 
 bool fsapp_mainthread_has_render_thread(void)
 {
@@ -522,13 +523,14 @@ static void handle_event(SDL_Event *event)
     // side's wait: the record switches to the host window side for them and back.
     bool drawing_side = fsapp_mainthread.drawing_side;
     fsapp_mainthread.drawing_side = false;
-    // Mouse positions become pixels before anything sees them (routing's hit test, the event hooks
-    // and the copy for the UI).
+    // Mouse and drop positions become pixels before anything sees them (routing's hit test, the
+    // event hooks and the copy for the UI).
     fsapp_main_convert_event_to_pixels(event);
-    // The shortcuts first: a key event of a shortcut goes nowhere else. Then routing, which decides
-    // whether the event goes to the event hooks (the emulation's input) and to the copy for the UI
-    // thread, then fsapp, which also makes that copy.
-    if (!fsapp_main_handle_shortcut_event(event)) {
+    // The shortcuts first: a key event of a shortcut goes nowhere else, nor does a drop event (the
+    // dropped file goes to the UI thread as an app event, fsapp-drop.h). Then routing, which
+    // decides whether the event goes to the event hooks (the emulation's input) and to the copy for
+    // the UI thread, then fsapp, which also makes that copy.
+    if (!fsapp_main_handle_shortcut_event(event) && !fsapp_drop_handle_event(event)) {
         int destination = fsapp_input_handle_event(event);
         if (destination & FSAPP_INPUT_TO_EVENT_HOOKS) {
             fsapp_mainthread_call_event_hooks(event);

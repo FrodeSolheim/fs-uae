@@ -201,18 +201,29 @@ void fsemu_inputport_set_device(fsemu_inputport_t *port, fsemu_inputdevice_t *de
     // SDL_assert(SDL_IsMainThread());
     fsapp_assert(port != NULL);
 
-    port->device_index = device->index;
-    // int device_index = -1;
-    // if (device) {
-    //     device_index = device->index;
-    // }
-
     fsemu_inputport_set_device_by_index(port, device ? device->index : -1);
+}
+
+// Releases the emulated inputs the port's device may hold (fire, directions, buttons), before the
+// device is disconnected: a release is looked up in the mapping the change rebuilds, so a held
+// input would otherwise never be released. Releasing an input that is not held changes nothing.
+static void fsemu_inputport_release_inputs(fsemu_inputport_t *port)
+{
+    fsemu_inputmode_t *mode = fsemu_inputport_mode(port);
+    if (mode == NULL) {
+        return;
+    }
+    fsemu_input_log("Input port %s: releasing its inputs\n", port->name);
+    for (int i = 0; i < FSEMU_INPUTDEVICE_MAX; i++) {
+        if (mode->mapping[i]) {
+            fsemu_input_process_action(mode->mapping[i], 0);
+        }
+    }
 }
 
 void fsemu_inputport_set_device_by_index(fsemu_inputport_t *port, int device_index)
 {
-    fsemu_input_log("fsemu_inputport_set_device_by_index port %p device %d\n", port, device_index);
+    fsemu_input_log("Input port %s: device %d (-1: none)\n", port->name, device_index);
     // FIXME: This functions basically operates on multiple ports and devices,
     // so it might make more sense to put this in `fsemu-input` instead.
 
@@ -222,6 +233,7 @@ void fsemu_inputport_set_device_by_index(fsemu_inputport_t *port, int device_ind
 
     // Disconnect existing device from port, if any.
     if (port->device_index != -1 && port->device_index != device_index) {
+        fsemu_inputport_release_inputs(port);
         // Remove old device from port
         fsemu_inputdevice_t *remove_device = fsemu_inputport_device(port);
         fsapp_assert(remove_device->port_index == port->index);
@@ -238,6 +250,7 @@ void fsemu_inputport_set_device_by_index(fsemu_inputport_t *port, int device_ind
                 continue;
             }
             if (remove_port->device_index == device_index) {
+                fsemu_inputport_release_inputs(remove_port);
                 // FIXME: Use function to remove device instead
                 fsemu_inputdevice_t *remove_device = fsemu_inputport_device(remove_port);
                 fsapp_assert(remove_device->port_index == remove_port->index);

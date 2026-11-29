@@ -6,16 +6,16 @@ set -e
 "$PACKAGE_DEPENDENCY" freetype-noharfbuzz
 "$PACKAGE_DEPENDENCY" glib
 
-PACKAGE=harfbuzz-11.0.0
+PACKAGE=harfbuzz-15.2.0
 PACKAGE_REVISION=0
-CHECKSUM=f16351bafe214725fe2c1d5b59f0d93e49905a4b247899fb90d70cff953a2b9b
+CHECKSUM=e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb
 
 # --------------------------------------------------------------------------------------------------
 . "$PACKAGE_PRE"
 # --------------------------------------------------------------------------------------------------
 
 "$BUILD_ENV_DIR/scripts/download.py" \
-https://github.com/harfbuzz/harfbuzz/releases/download/11.0.0/$PACKAGE.tar.xz \
+https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/$PACKAGE.tar.xz \
 sha256:$CHECKSUM
 
 tar xf "$PACKAGE_SOURCES/$PACKAGE.tar.xz"

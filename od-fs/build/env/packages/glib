@@ -8,10 +8,10 @@ set -e
 "$PACKAGE_DEPENDENCY" libiconv
 "$PACKAGE_DEPENDENCY" zlib
 
-PACKAGE=glib-2.84.3
-PACKAGE_REVISION=1
-PACKAGE_URL=https://download.gnome.org/sources/glib/2.84/$PACKAGE.tar.xz
-PACKAGE_CHECKSUM=aa4f87c3225bf57ca85f320888f7484901a17934ca37023c3bd8435a72db863e
+PACKAGE=glib-2.90.2
+PACKAGE_REVISION=0
+PACKAGE_URL=https://download.gnome.org/sources/glib/2.90/$PACKAGE.tar.xz
+PACKAGE_CHECKSUM=edf473b4f5ee70a31d2410622ee605dc4a2c8c46dbc0ec53c9abbaf3960232fd
 
 # --------------------------------------------------------------------------------------------------
 . "$PACKAGE_PRE"

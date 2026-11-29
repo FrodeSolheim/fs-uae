@@ -7,8 +7,8 @@ set -e
 "$PACKAGE_DEPENDENCY" libpng
 "$PACKAGE_DEPENDENCY" zlib
 
-PACKAGE=freetype-noharfbuzz-2.13.3
-CHECKSUM=0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289
+PACKAGE=freetype-noharfbuzz-2.15.0
+CHECKSUM=93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
 PACKAGE_REVISION=0
 
 # --------------------------------------------------------------------------------------------------
@@ -16,11 +16,11 @@ PACKAGE_REVISION=0
 # --------------------------------------------------------------------------------------------------
 
 "$BUILD_ENV_DIR/scripts/download.py" \
-https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz \
+https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz \
 sha256:$CHECKSUM
 
-tar xf "$PACKAGE_SOURCES/freetype-2.13.3.tar.xz"
-cd freetype-2.13.3
+tar xf "$PACKAGE_SOURCES/freetype-2.15.0.tar.xz"
+cd freetype-2.15.0
 
 ./configure --prefix=$PREFIX \
 --without-brotli \

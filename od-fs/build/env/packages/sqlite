@@ -5,20 +5,20 @@ set -e
 
 "$PACKAGE_DEPENDENCY" zlib
 
-PACKAGE=sqlite-3.50.4
+PACKAGE=sqlite-3.54.1
 PACKAGE_REVISION=0
-CHECKSUM=a3db587a1b92ee5ddac2f66b3edb41b26f9c867275782d46c3a088977d6a5b18
+CHECKSUM=926ef8d3eab93fbf6e06011901273eec076b25594a4e1cdadd50c987f4f6d64e
 
 # --------------------------------------------------------------------------------------------------
 . "$PACKAGE_PRE"
 # --------------------------------------------------------------------------------------------------
 
 "$BUILD_ENV_DIR/scripts/download.py" \
-https://www.sqlite.org/2025/sqlite-autoconf-3500400.tar.gz \
+https://www.sqlite.org/2026/sqlite-autoconf-3540100.tar.gz \
 sha256:$CHECKSUM
 
-tar xf "$PACKAGE_SOURCES/sqlite-autoconf-3500400.tar.gz"
-cd sqlite-autoconf-3500400
+tar xf "$PACKAGE_SOURCES/sqlite-autoconf-3540100.tar.gz"
+cd sqlite-autoconf-3540100
 
 ./configure --prefix=$PREFIX
 make

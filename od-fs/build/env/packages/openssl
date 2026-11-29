@@ -5,9 +5,9 @@ set -e
 
 "$PACKAGE_DEPENDENCY" zlib
 
-PACKAGE=openssl-3.5.1
-PACKAGE_REVISION=1
-CHECKSUM=529043b15cffa5f36077a4d0af83f3de399807181d607441d734196d889b641f
+PACKAGE=openssl-3.5.9
+PACKAGE_REVISION=0
+CHECKSUM=603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
 
 # --------------------------------------------------------------------------------------------------
 . "$PACKAGE_PRE"

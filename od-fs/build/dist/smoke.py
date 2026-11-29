@@ -17,15 +17,16 @@ see dmg.py), or copies the dist directory, into a new directory, sets it up as a
 without arguments (FS-UAE.app/Contents/MacOS/FS-UAE on macOS), headless where it can be: on Linux
 with SDL's offscreen video driver (EGL and OpenGL with Mesa llvmpipe), on macOS with its normal
 driver, since the offscreen driver has no OpenGL there (a window shows while it runs); with the
-dummy audio driver, and a home directory of its own, so that it finds no Kickstart ROM and uses
-the built-in AROS ROM. After the last GL grab (GL_GRAB_FRAMES; --timeout is the time limit for
-getting there, 120 s by default), it sends SIGTERM. The test passes when FS-UAE ran until then and
-exited with code 0 after SIGTERM; the log has no Python traceback or other error
-(ERROR_LOG_MARKERS), shows the portable directory's cache directory, the Python home in the dist
-(Libs/<triplet>, or the app's Contents/Resources/Python) and the standard library from there on
-sys.path, and no Kickstart ROM loaded; the log file in the dist (LOG_FILE) starts with the build
-header, with the dist's triplet and an origin (--origin, if given); and at least one GL grab is not
-blank. Otherwise it exits with 1 and a list of what is wrong.
+dummy audio driver, a home directory of its own and no FS_UAE_BASE_DIR, so that it runs portable,
+finds no Kickstart ROM and uses the built-in AROS ROM. After the last GL grab (GL_GRAB_FRAMES;
+--timeout is the time limit for getting there, 120 s by default), it sends SIGTERM. The test passes
+when FS-UAE ran until then and exited with code 0 after SIGTERM; the log has no Python traceback or
+other error (ERROR_LOG_MARKERS), shows that the directories were resolved in portable mode (from
+the dist's Paths.ini), the Python home in
+the dist (Libs/<triplet>, or the app's Contents/Resources/Python) and the standard library from
+there on sys.path, and no Kickstart ROM loaded; the log file in the dist (LOG_FILE) starts with the
+build header, with the dist's triplet and an origin (--origin, if given); and at least one GL grab
+is not blank. Otherwise it exits with 1 and a list of what is wrong.
 
 The unpacked dist, its home directory (home), the log (run.log) and the GL grabs go to the --out
 directory (what an earlier run left there is removed first). Without --out, they go to a new
@@ -77,7 +78,11 @@ BLANK_MAX_FRACTION = 0.001
 # FS-UAE's log file in a portable dist (open_log_file in fsuae-init.cpp), which has the log's
 # lines with their prefix (LOG_PREFIX) as on stdout, and starts with the build header
 # (fsuae-buildinfo.cpp): the version line, then indented "<name>: <value>" lines.
-LOG_FILE = "Cache/Log/FS-UAE.log.txt"
+LOG_FILE = "Logs/FS-UAE-5.log.txt"
+
+# The resolved directories' first log line (log_directories in fsuae-init.cpp): the lookup step,
+# what was done with Paths.ini, and its path.
+DIRECTORIES_LINE = re.compile(r"^Directories: lookup (\w+), Paths\.ini \w+: (.*)$")
 BUILD_HEADER_START = "FS-UAE version "
 
 # The XDG base directory variables, which are not passed on to FS-UAE (it gets its own HOME).
@@ -187,8 +192,8 @@ def run_fsuae(smoke: SmokeRun, timeout: float, exit_timeout: float) -> None:
     env = dict(os.environ)
     # Python must find its standard library in the dist by itself, and FS-UAE must not find
     # anything in the user's directories (it also looks for Kickstart ROMs there): it gets a home
-    # directory of its own.
-    for name in ["PYTHONHOME", "PYTHONPATH"] + XDG_DIRECTORIES:
+    # directory of its own, and no chosen base directory, which comes before the portable one.
+    for name in ["PYTHONHOME", "PYTHONPATH", "FS_UAE_BASE_DIR"] + XDG_DIRECTORIES:
         env.pop(name, None)
     home = smoke.out_dir / "home"
     home.mkdir()
@@ -279,14 +284,16 @@ def check_log(smoke: SmokeRun) -> None:
     # the indentation and trailing whitespace.
     raw_lines = smoke.log_path.read_text(errors="replace").splitlines()
     lines = [LOG_PREFIX.sub("", line).strip() for line in raw_lines]
-    # The cache directory (init_data_and_cache_directories in fsuae-init.cpp) is in the portable
-    # directory. Paths are compared resolved: macOS may log /var/... for /private/var/....
-    cache_dir = real_path(smoke.dist_dir / "Cache")
+    # The directories are resolved in portable mode, from Paths.ini in the dist. Paths are compared
+    # resolved: macOS may log /var/... for /private/var/....
+    paths_ini = real_path(smoke.dist_dir / "Paths.ini")
     if not any(
-        line.startswith("Cache dir: ") and real_path(line.removeprefix("Cache dir: ")) == cache_dir
+        (match := DIRECTORIES_LINE.match(line))
+        and match.group(1) == "portable"
+        and real_path(match.group(2)) == paths_ini
         for line in lines
     ):
-        smoke.fail("FS-UAE did not start in portable mode (its cache directory is not in the dist)")
+        smoke.fail("FS-UAE did not start in portable mode (its Paths.ini is not in the dist)")
     # The Python home (fsuae-path.cpp and init_python), and the standard library on sys.path (which
     # FS-UAE prints when Python is running).
     python_home = real_path(smoke.dist_dir / smoke.python_home)
@@ -332,7 +339,7 @@ def parse_sys_path(text: str) -> list[str]:
 
 
 def check_log_file(smoke: SmokeRun, origin: str | None) -> None:
-    """FS-UAE.log.txt starts with the build header, which has the dist's triplet and an origin
+    """FS-UAE-5.log.txt starts with the build header, which has the dist's triplet and an origin
     (origin, if given)."""
     path = smoke.dist_dir / LOG_FILE
     try:

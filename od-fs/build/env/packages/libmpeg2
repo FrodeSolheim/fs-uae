@@ -12,7 +12,7 @@ CHECKSUM=dee22e893cb5fc2b2b6ebd60b88478ab8556cb3b93f9a0d7ce8f3b61851871d4
 # --------------------------------------------------------------------------------------------------
 
 "$BUILD_ENV_DIR/scripts/download.py" \
-http://fs-uae.net/files/libmpeg2-0.5.1.tar.gz \
+https://fs-uae.net/files/libmpeg2-0.5.1.tar.gz \
 sha256:$CHECKSUM
 
 tar xf "$PACKAGE_SOURCES/$PACKAGE.tar.gz"

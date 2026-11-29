@@ -3,10 +3,10 @@
 set -e
 # --------------------------------------------------------------------------------------------------
 
-PACKAGE=libuuid-2.41.1
-PACKAGE_REVISION=2
-PACKAGE_URL=https://www.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.1.tar.xz
-PACKAGE_CHECKSUM=be9ad9a276f4305ab7dd2f5225c8be1ff54352f565ff4dede9628c1aaa7dec57
+PACKAGE=libuuid-2.42.4
+PACKAGE_REVISION=0
+PACKAGE_URL=https://www.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.xz
+PACKAGE_CHECKSUM=fbd62a100ab7bb8746ba0661255c3c48185b1e9021507c624da01fbc696330ec
 
 # --------------------------------------------------------------------------------------------------
 . "$PACKAGE_PRE"
@@ -19,8 +19,8 @@ PACKAGE_CHECKSUM=be9ad9a276f4305ab7dd2f5225c8be1ff54352f565ff4dede9628c1aaa7dec5
 
 if [ "$SYSTEM_OS" = "Linux" ]; then
 
-tar xf "$PACKAGE_SOURCES/util-linux-2.41.1.tar.xz"
-cd util-linux-2.41.1
+tar xf "$PACKAGE_SOURCES/util-linux-2.42.4.tar.xz"
+cd util-linux-2.42.4
 
 ./configure --prefix=$PREFIX --disable-all-programs --enable-libuuid
 make

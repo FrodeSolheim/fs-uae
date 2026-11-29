@@ -9,8 +9,12 @@ user directory. The portable directory is the directory with the Portable.ini fi
 FS-UAE looks for it in the directory with the FS-UAE program (on macOS, the one with FS-UAE.app),
 and in the directories above it.
 
-When starting FS-UAE in portable mode, you will get two additional directories inside the portable
-directory: `Data` and `Cache`.
+Any file named Portable.ini will do, whatever it holds, and FS-UAE 3 and FS-UAE Launcher take the
+same portable directory. The first start writes Paths.ini in the portable directory, with
+"base_dir = .", and creates the directories you add files to there: ROMs (for Kickstart ROMs),
+Configurations, Floppies, Hard drives, CD-ROMs and Plugins, and the Cache directory (with the log
+file in Cache/Logs). A portable directory with FS-UAE 3's or FS-UAE Launcher's folders keeps them:
+Paths.ini says where they are, and you can edit it to move a directory elsewhere.
 
 ### Linux and Windows
 
@@ -24,7 +28,8 @@ But the system is somewhat flexible, and you can also follow these steps:
 2. Move or copy the "Extras/Portable.ini" into the portable directory.
 3. Copy or move the FS-UAE executable as well as the Libs, Python and Resources directories into the
    portable directory - or a sub-directory. You can for example store the FS-UAE files inside a
-   `System`, `Program` or `FS-UAE` sub-directory.
+   `Program` or `FS-UAE` sub-directory (not `System`, which FS-UAE 3 and FS-UAE Launcher use for
+   plugins).
 
 ### macOS
 

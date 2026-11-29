@@ -6,7 +6,9 @@ Build-Depends:
     debhelper (>= 9),
     gettext,
     libflac-dev,
+    libfreetype-dev,
     libglib2.0-dev,
+    libharfbuzz-dev,
     libjpeg-dev,
     libslirp-dev,
     libmpeg2-4-dev,
@@ -16,7 +18,6 @@ Build-Depends:
     libpython3-dev,
     libsdl3-dev,
     libsdl3-image-dev,
-    libsdl3-ttf-dev,
     libzstd-dev,
     zip,
     zlib1g-dev

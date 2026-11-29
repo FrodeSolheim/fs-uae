@@ -140,15 +140,14 @@ VERSION_PATTERN = r"\d+\.\d+\.\d+(?:-dev\.\d{8}T\d{4}\+g[0-9a-f]{10,})?"
 # od-fs/fsuae/fsuae-buildinfo.cpp), as a C string.
 PROGRAM_VERSION_PATTERN = rb"FS-UAE version ([\x21-\x7e]+)\0"
 
-# The build header in the FS-UAE executable, which it logs first in FS-UAE.log.txt
+# The build header in the FS-UAE executable, which it logs first in FS-UAE-5.log.txt
 # (g_build_header in od-fs/fsuae/fsuae-buildinfo.cpp), as a C string: the version line, then
 # indented "<name>: <value>" lines.
 BUILD_HEADER_PATTERN = rb"(FS-UAE version [\x21-\x7e]+(?:\n  [\x20-\x7e]+)+)\0"
 
-# The Portable.ini that a user copies to make a portable directory (see README.txt), and how it must
-# start for FS-UAE to take it (check_portable_ini in od-fs/fsuae/fsuae-init.cpp).
+# The Portable.ini that a user copies to make a portable directory (see README.txt). FS-UAE takes
+# any Portable.ini, whatever it holds.
 PORTABLE_INI = "Extras/Portable.ini"
-PORTABLE_INI_START = b"# FS-UAE"
 
 
 def os_for_triplet(triplet: str) -> str | None:
@@ -537,16 +536,12 @@ def check_readme(dist: Dist) -> None:
 
 
 def check_portable_ini(dist: Dist) -> None:
-    """Extras/Portable.ini is one that FS-UAE takes when the user copies it to a portable
-    directory, and there is no other Portable.ini: FS-UAE looks for one from its own directory
-    up, so the dist (on macOS the read-only .dmg) would be its portable directory."""
+    """There is no Portable.ini but Extras/Portable.ini (its absence is check_layout's): FS-UAE
+    looks for one from its own directory up, so the dist (on macOS the read-only .dmg) would be its
+    portable directory."""
     for path in sorted(dist.files):
         if posixpath.basename(path) == "Portable.ini" and path != PORTABLE_INI:
             dist.fail(f"{path}: Portable.ini is not in Extras (the dist would be portable)")
-    if PORTABLE_INI not in dist.files:
-        return  # Reported by check_layout
-    if not dist.read(PORTABLE_INI).startswith(PORTABLE_INI_START):
-        dist.fail(f'{PORTABLE_INI} does not start with "{PORTABLE_INI_START.decode()}"')
 
 
 def check_python_version(dist: Dist) -> None:

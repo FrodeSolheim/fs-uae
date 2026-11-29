@@ -5,9 +5,9 @@ set -e
 
 "$PACKAGE_DEPENDENCY" zlib
 
-PACKAGE=libpng-1.6.48
+PACKAGE=libpng-1.6.59
 PACKAGE_REVISION=0
-CHECKSUM=46fd06ff37db1db64c0dc288d78a3f5efd23ad9ac41561193f983e20937ece03
+CHECKSUM=d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389
 
 # --------------------------------------------------------------------------------------------------
 . "$PACKAGE_PRE"
@@ -15,7 +15,7 @@ CHECKSUM=46fd06ff37db1db64c0dc288d78a3f5efd23ad9ac41561193f983e20937ece03
 
 "$BUILD_ENV_DIR/scripts/download.py" \
 https://downloads.sourceforge.net/project/libpng/libpng16/\
-1.6.48/$PACKAGE.tar.xz \
+1.6.59/$PACKAGE.tar.xz \
 sha256:$CHECKSUM
 
 tar xf "$PACKAGE_SOURCES/$PACKAGE.tar.xz"

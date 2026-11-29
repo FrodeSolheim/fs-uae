@@ -43,15 +43,15 @@ BuildRequires: libmpeg2-devel
 BuildRequires: libpng-devel
 BuildRequires: mpg123-devel
 BuildRequires: pkgconfig(flac)
+BuildRequires: pkgconfig(freetype2)
 BuildRequires: pkgconfig(gl)
 BuildRequires: pkgconfig(glib-2.0)
 BuildRequires: pkgconfig(glu)
 BuildRequires: pkgconfig(gthread-2.0)
+BuildRequires: pkgconfig(harfbuzz)
 BuildRequires: pkgconfig(libzstd)
 BuildRequires: pkgconfig(sdl3-image)
 BuildRequires: pkgconfig(slirp)
-# BuildRequires: pkgconfig(sdl3-ttf)
-BuildRequires: SDL3_ttf-devel
 BuildRequires: pkgconfig(sdl3)
 BuildRequires: pkgconfig(zlib)
 BuildRequires: portmidi-devel

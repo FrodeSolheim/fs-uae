@@ -7,8 +7,8 @@
 
 LIBMPEG2_URL=https://fs-uae.net/files/libmpeg2-0.5.1.tar.gz
 LIBMPEG2_SHA256=dee22e893cb5fc2b2b6ebd60b88478ab8556cb3b93f9a0d7ce8f3b61851871d4
-PORTMIDI_URL=https://github.com/PortMidi/portmidi/archive/refs/tags/v2.0.6.tar.gz
-PORTMIDI_SHA256=81d22b34051621cd56c8d5ef12908ef2a59764c9cdfba6dae47aabddb71ac914
+PORTMIDI_URL=https://github.com/PortMidi/portmidi/archive/refs/tags/v2.0.8.tar.gz
+PORTMIDI_SHA256=f21201d4cc233638d7bb6ee29ee6dece54f6c9c1aeb7989bc978001caaf2f666
 
 # Download URL ($1) to file ($2) and verify its SHA-256 checksum ($3).
 download() {
@@ -53,9 +53,9 @@ build_libmpeg2() {
 # Build and install PortMidi. Arguments are passed to cmake. Installs into $DESTDIR (if set) +
 # install prefix.
 build_portmidi() {
-    download "$PORTMIDI_URL" portmidi-2.0.6.tar.gz "$PORTMIDI_SHA256"
-    tar xf portmidi-2.0.6.tar.gz
-    cd portmidi-2.0.6
+    download "$PORTMIDI_URL" portmidi-2.0.8.tar.gz "$PORTMIDI_SHA256"
+    tar xf portmidi-2.0.8.tar.gz
+    cd portmidi-2.0.8
     CFLAGS="-Wno-incompatible-pointer-types" cmake -S . -B build "$@" -DCMAKE_BUILD_TYPE=Release
     cmake --build build
     cmake --install build

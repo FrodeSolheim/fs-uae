@@ -3,16 +3,16 @@
 set -e
 # --------------------------------------------------------------------------------------------------
 
-PACKAGE=libffi-3.5.2
+PACKAGE=libffi-3.8.2
 PACKAGE_REVISION=0
-CHECKSUM=f3a3082a23b37c293a4fcd1053147b371f2ff91fa7ea1b2a52e335676bac82dc
+CHECKSUM=a699fda2b090c4b46cb79cf60c4dacfce480eb05742c0de66acf3af174a47f92
 
 # --------------------------------------------------------------------------------------------------
 . "$PACKAGE_PRE"
 # --------------------------------------------------------------------------------------------------
 
 "$BUILD_ENV_DIR/scripts/download.py" \
-https://github.com/libffi/libffi/releases/download/v3.5.2/$PACKAGE.tar.gz \
+https://github.com/libffi/libffi/releases/download/v3.8.2/$PACKAGE.tar.gz \
 sha256:$CHECKSUM
 
 tar xf "$PACKAGE_SOURCES/$PACKAGE.tar.gz"

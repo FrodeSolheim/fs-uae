@@ -3,14 +3,11 @@
 set -e
 # --------------------------------------------------------------------------------------------------
 
-# FIXME: Update to v2.0.4 or later
-# https://github.com/PortMidi/portmidi/releases/
-
 PACKAGE_NAME=portmidi
-PACKAGE_VERSION=2.0.6
+PACKAGE_VERSION=2.0.8
 PACKAGE_REVISION=0
 PACKAGE_URL=https://github.com/PortMidi/portmidi/archive/refs/tags/v$PACKAGE_VERSION.tar.gz
-PACKAGE_CHECKSUM=81d22b34051621cd56c8d5ef12908ef2a59764c9cdfba6dae47aabddb71ac914
+PACKAGE_CHECKSUM=f21201d4cc233638d7bb6ee29ee6dece54f6c9c1aeb7989bc978001caaf2f666
 
 # --------------------------------------------------------------------------------------------------
 . "$PACKAGE_PRE"
@@ -18,7 +15,7 @@ PACKAGE_CHECKSUM=81d22b34051621cd56c8d5ef12908ef2a59764c9cdfba6dae47aabddb71ac91
 # -----------------------------------------------------------------------------
 
 tar zxfv "$PACKAGE_SOURCES/v$PACKAGE_VERSION.tar.gz"
-cd portmidi-2.0.6
+cd portmidi-$PACKAGE_VERSION
 
 
 if [ "`uname -o`" = "Msys" ]; then

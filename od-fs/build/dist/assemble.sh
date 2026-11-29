@@ -185,7 +185,7 @@ mkdir -p $FRAMEWORKS_DIR
 #cp $BUILD_ENV_PREFIX/lib/libmpeg2.0.dylib $FRAMEWORKS_DIR
 #cp $BUILD_ENV_PREFIX/lib/libmpeg2convert.0.dylib $FRAMEWORKS_DIR
 #cp $BUILD_ENV_PREFIX/lib/libpng16.16.dylib $FRAMEWORKS_DIR
-#cp $BUILD_ENV_PREFIX/lib/libportmidi.0.dylib $FRAMEWORKS_DIR
+#cp $BUILD_ENV_PREFIX/lib/libportmidi.2.dylib $FRAMEWORKS_DIR
 #cp $BUILD_ENV_PREFIX/lib/libpython3.$PYTHON_MINOR.dylib $FRAMEWORKS_DIR
 #cp $BUILD_ENV_PREFIX/lib/libSDL3_image.0.dylib $FRAMEWORKS_DIR
 #cp $BUILD_ENV_PREFIX/lib/libSDL3_ttf.0.dylib $FRAMEWORKS_DIR
@@ -297,7 +297,10 @@ zip -r $PYTHON_DIR/FS-UAE.zip .
 cd "$PROJECT_DIR"
 
 mkdir -p $FONTS_DIR
-cp "$PROJECT_DIR/od-fs/Resources/Fonts"/*.ttf $FONTS_DIR
+# The font families, each in a directory of its own with its licence.
+for family in Inter JetBrainsMono; do
+    cp -a "$PROJECT_DIR/od-fs/Resources/Fonts/$family" "$FONTS_DIR/$family"
+done
 
 mkdir -p $IMAGES_DIR
 cp -a "$PROJECT_DIR/od-fs/Resources/Images"/* $IMAGES_DIR

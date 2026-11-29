@@ -6,10 +6,9 @@ from fsemu.inputdevice import InputDevice
 from fsemu.inputdeviceservice import InputDeviceService
 from fsemu.inputport import InputPort
 from fsemu.inputportservice import InputPortService
+from fsgui.reactive import Connections, Var
 
-from fsuae.eventhandler import EventHandler
-from fsuae.reactive2 import Var
-from fsuae.uaeconfig2 import UAEConfig2
+from fsuae.portdevices import PortDevices
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +25,7 @@ logger = logging.getLogger(__name__)
 #         self.configured_device: InputDevice | None = None
 
 
-class DeviceRobotService(EventHandler):
+class DeviceRobotService:
     """
     This service handles actually changing active device when config value changes, as well as
     changing suitable devices automatically chosen device is blank/auto.
@@ -35,22 +34,20 @@ class DeviceRobotService(EventHandler):
     def __init__(
         self,
         ports: list[InputPort],
-        config: list[Var[str]],  # FIXME: State[str] using "interface" instead?
+        config: list[Var[str]],
         # FIXME: Config -> AmigaContext / UAEContext ..?
-        config2: UAEConfig2,
+        port_devices: PortDevices,
         input_port_service: InputPortService,
         input_device_service: InputDeviceService,
         timer_service: TimerService,
     ) -> None:
-        super().__init__()
-
         # The actual ports containing information about the actual devices currently inserted
         self.ports = ports
 
         # List of config vars with what devices the user has requested / configured for each port
         self.config = config
 
-        self._config = config2
+        self._config = port_devices
         self._input_port_service = input_port_service
         self._input_device_service = input_device_service
 
@@ -63,13 +60,14 @@ class DeviceRobotService(EventHandler):
         # These will fire if the user has actively changed device in port (or set to Auto), either
         # directly or indirectly via loading a config.
 
-        self.on(self._config.joystick_port_0, self.__joystick_port_0)
-        self.on(self._config.joystick_port_1, self.__joystick_port_1)
+        self._connections = Connections()
+        self._connections.on(self._config.joystick_port_0, self.__joystick_port_0, immediate=True)
+        self._connections.on(self._config.joystick_port_1, self.__joystick_port_1, immediate=True)
 
         # We will want to recalculate devices whenever devices are added or removed
 
-        self.on(self._input_device_service.device_added, self.__device_added)
-        self.on(self._input_device_service.device_removed, self.__device_removed)
+        self._connections.on(self._input_device_service.device_added, self.__device_added)
+        self._connections.on(self._input_device_service.device_removed, self.__device_removed)
 
         # self.auto_devices = [Var[InputDevice | None](None) for _port in self.ports]
 
@@ -279,6 +277,13 @@ class DeviceRobotService(EventHandler):
                     break
             else:
                 self.ports[p].set_device(None)
+        for p, port in enumerate(self.ports):
+            logger.info(
+                'Device assignment: %s has %s (chosen "%s")',
+                port.name,
+                port.device.name if port.device is not None else "no device",
+                self.config[p].value,
+            )
 
         # NOTE: After auto_fill, the "auto" value of each port will just be the next available
         # device of the given type... FIXME: Sort devices and put keyboards last!

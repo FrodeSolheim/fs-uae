@@ -40,15 +40,22 @@ class Layout(WidgetOrLayout):
         # print("Layout.add", item)
         self.items.append(item)
 
+    def remove(self, item: WidgetOrLayout) -> None:
+        if item in self.items:
+            self.items.remove(item)
+
+    def _shown_items(self) -> list[WidgetOrLayout]:
+        return [item for item in self.items if not item._hidden]
+
     def calculate_min_height(self, width: float) -> float:
         height = 0.0
-        for item in self.items:
+        for item in self._shown_items():
             height += item.calculate_min_height(width)
         return height
 
     def calculate_min_width(self) -> float:
         width = 0.0
-        for item in self.items:
+        for item in self._shown_items():
             width += item.calculate_min_width()
         return width
 
@@ -79,7 +86,7 @@ class LinearLayout(Layout):
 
     def calculate_min_height(self, width: float) -> float:
         height = 0.0
-        for i, item in enumerate(self.items):
+        for i, item in enumerate(self._shown_items()):
             if self.horizontal:
                 height = max(height, item.calculate_min_height(width))
             else:
@@ -90,7 +97,7 @@ class LinearLayout(Layout):
 
     def calculate_min_width(self) -> float:
         width = 0.0
-        for i, item in enumerate(self.items):
+        for i, item in enumerate(self._shown_items()):
             if self.horizontal:
                 if i > 0:
                     width += self.gap
@@ -118,15 +125,18 @@ class LinearLayout(Layout):
         #     available -= self.padding[1] + padding[3]
 
         expanding = 0.0
+        items = self._shown_items()
 
-        for i, item in enumerate(self.items):
-            # if not item.visible:
-            #     continue
-
+        for i, item in enumerate(items):
             item_min_width = item.calculate_min_width()
+            # An item filling a vertical layout's width is as high as it is at that width (a wrapped
+            # label's lines).
+            height_width = item_min_width
+            if not self.horizontal and item._fill:
+                height_width = max(item_min_width, self.width)
             item.layout_data.min_size = (
                 item_min_width,
-                item.calculate_min_height(item_min_width),
+                item.calculate_min_height(height_width),
             )
             item.layout_data.size = item.layout_data.min_size[vertical]
 
@@ -145,7 +155,7 @@ class LinearLayout(Layout):
         # )
         # In design units, not rounded: fsgui rounds the edges when it draws.
         if available > 0 and expanding > 0:
-            for item in self.items:
+            for item in items:
                 item.layout_data.size += available * (abs(item._expand) / expanding)
 
         # if horizontal
@@ -158,13 +168,12 @@ class LinearLayout(Layout):
         #     self.height - self.padding[0] - self.padding[1],
         # )
 
-        for item in self.items:
-            # if not item.visible:
-            #     continue
+        for item in items:
             size = [item.layout_data.min_size[0], item.layout_data.min_size[1]]
             size[vertical] = item.layout_data.size
 
-            if item._fill:
+            fills = item._fill or (self.horizontal and item.fills_row_height())
+            if fills:
                 size[horizontal] = layout_size[horizontal]
                 # print("fill", item, size)
 
@@ -188,7 +197,7 @@ class LinearLayout(Layout):
 
             position = [x, y]
 
-            if not item._fill:
+            if not fills:
                 # Maybe center item
                 # if vertical:
                 #     # position[0] += (self.size[0] - size[0]) // 2

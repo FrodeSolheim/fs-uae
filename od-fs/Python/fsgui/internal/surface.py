@@ -1,4 +1,4 @@
-from fsapp.surfaceapi.v1 import Canvas
+from fsapp.surfaceapi.v1 import Canvas, PointerShape
 from fsapp.surfaceapi.v1 import Surface as SurfaceHandle
 
 from ..types import Size
@@ -13,6 +13,9 @@ class Surface:
         self.handle = handle
         self._position = 0, 0
         self.id = get_next_id()
+        self._text_input_area: tuple[int, int, int, int] | None = None
+        self._text_input_cursor = 0
+        self._pointer_shape = PointerShape.DEFAULT
 
     def destroy(self) -> None:
         self.handle.destroy()
@@ -45,6 +48,32 @@ class Surface:
         """Whether the surface may take keyboard focus."""
         self.handle.set_focusable(focusable)
 
+    def set_raise_on_press(self, raise_on_press: bool) -> None:
+        """Whether a press raises the surface's tree, or only focuses it."""
+        self.handle.set_raise_on_press(raise_on_press)
+
+    def set_text_input(self, text_input: bool) -> None:
+        """Whether the surface asks for text input while it has the keys."""
+        self.handle.set_text_input(text_input)
+
+    def set_text_input_area(self, area: tuple[int, int, int, int] | None, cursor: int = 0) -> None:
+        """Where the text being edited is (pixels relative to the surface), and the caret's offset
+        in it, for the host's input method; None for nowhere."""
+        if area != self._text_input_area or cursor != self._text_input_cursor:
+            self._text_input_area = area
+            self._text_input_cursor = cursor
+            self.handle.set_text_input_area(area, cursor)
+
+    def set_pointer_shape(self, shape: PointerShape) -> None:
+        """The pointer's shape over the surface."""
+        if shape != self._pointer_shape:
+            self._pointer_shape = shape
+            self.handle.set_pointer_shape(shape)
+
+    def request_clipboard_text(self) -> None:
+        """Asks for the clipboard's text, which comes as ClipboardText."""
+        self.handle.request_clipboard_text()
+
     def request_focus(self) -> None:
         """Asks fsapp for keyboard focus: the window hears whether it got it from FocusIn."""
         self.handle.request_focus()
@@ -57,3 +86,12 @@ class Surface:
     def raise_surface(self) -> None:
         """Asks fsapp to raise the surface in front of the others in its band (or of its kind)."""
         self.handle.raise_()
+
+    def raise_or_lower_surface(self) -> None:
+        """Asks fsapp to lower the surface when nothing in front of it in its band overlaps it
+        (keeping keyboard focus), and otherwise to raise it."""
+        self.handle.raise_or_lower()
+
+    def lower_surface(self) -> None:
+        """Asks fsapp to lower the surface behind the others in its band (or of its kind)."""
+        self.handle.lower()

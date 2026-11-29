@@ -1,11 +1,18 @@
 import logging
 
-import fsemu_c  # type: ignore
+import fsemu_c
 from fsapp.surfaceapi._capsule import SurfaceCapsule
 from fsapp.surfaceapi._handover import adopt_child
 from fsapp.surfaceapi.v1 import ScaleSupport, Surface
 
 logger = logging.getLogger(__name__)
+
+# The app event (fsapp.eventservice) fsemu sends when the emulation session has ended
+# (fsemu-frame.h).
+SESSION_ENDED_EVENT = "FSEMU_SESSION_ENDED"
+# The app event fsemu sends when the emulation surface gets a frame while it has none: the session's
+# first (fsemu-video.h).
+FIRST_FRAME_EVENT = "FSEMU_FIRST_FRAME"
 
 
 def post(action: int) -> None:
@@ -13,15 +20,45 @@ def post(action: int) -> None:
     fsemu_c.post(action)
 
 
-def set(name: str, value: str) -> None:
-    logger.debug("fsemu.set %s %s", name, value)
-    fsemu_c.set_option(name, value)
-
-
 def set_performance_gui(value: str) -> bool:
     """Turns the performance graph off or on from a performance_gui value: off, sidebars or detailed
     (or the old values 1 and 2). Returns False (and logs it) for another value."""
-    return bool(fsemu_c.set_performance_gui(value))
+    return fsemu_c.set_performance_gui(value)
+
+
+def set_screenshots_output_dir(path: str) -> None:
+    """Sets where screenshots go, from the screenshots_output_dir setting ("" for the default
+    screenshots directory, FS-UAE in the user's Pictures folder). FSEMU_SCREENSHOTS_DIR comes
+    first. The directory is created when the next screenshot is taken."""
+    fsemu_c.set_screenshots_output_dir(path)
+
+
+def get_screenshots_dir() -> str:
+    """The directory screenshots go to, which may not exist yet, or "" when there is none."""
+    return fsemu_c.get_screenshots_dir()
+
+
+def fit_picture(
+    area: tuple[int, int, int, int], source_size: tuple[int, int], pixel_aspect_ratio: float
+) -> tuple[int, int, int, int]:
+    """The picture rectangle (x, y, width, height) that fsemu shows a source of source_size in, in
+    an emulation surface at area (pixels in the host window), under the current fit policy, with
+    each pixel pixel_aspect_ratio times as wide as it is high."""
+    return fsemu_c.fit_picture(area, source_size, pixel_aspect_ratio)
+
+
+def set_filled_while_empty(filled: bool) -> None:
+    """Whether the emulation surface is filled with its fill colour (black) while it has no picture
+    (before the session's first frame or after its end), instead of drawing nothing there.
+    Unstable: for the program's start zoom."""
+    fsemu_c.set_filled_while_empty(filled)
+
+
+def get_picture_rectangle() -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]] | None:
+    """The emulation surface's rectangle and the picture rectangle in it, as fsemu last drew them
+    (x, y, width, height in pixels in the host window), or None while it has no picture. For
+    tests."""
+    return fsemu_c.get_picture_rectangle()
 
 
 def adopt_emulation_surface(parent: Surface) -> Surface:

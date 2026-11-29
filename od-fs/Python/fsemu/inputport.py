@@ -1,8 +1,8 @@
 import _fsemu_input  # type: ignore
 import _fsemu_inputport  # type: ignore
 from fsapp.main import post_to_fsapp_main
+from fsgui.reactive import Var
 from fsgui.signal import Signal
-from fsgui.var import Var
 
 from fsemu.constants import FSEMU_MESSAGE_SET_PORT_DEVICE
 from fsemu.inputdeviceservice import InputDevice
@@ -44,14 +44,14 @@ class InputPort:
         _fsemu_inputport.set_device_by_index(self._port, index)
 
     def set_device(self, device: InputDevice | None) -> None:
+        """Connects the device to the port on the host's side, or none: the device's input no
+        longer reaches the port."""
         if device == self.device:
             return
         self.device = device
         self.device_changed.emit(device)
+        # The port alone: no device (fsemu-input.h).
+        data = f"{self.instance_id}"
         if device is not None:
-            post_to_fsapp_main(
-                FSEMU_MESSAGE_SET_PORT_DEVICE,
-                f"{self.instance_id}:{device.type}:{device.instance_id}",
-            )
-        else:
-            print("FIXME: SUPPORT SETTING NO DEVICE")
+            data += f":{device.type}:{device.instance_id}"
+        post_to_fsapp_main(FSEMU_MESSAGE_SET_PORT_DEVICE, data)

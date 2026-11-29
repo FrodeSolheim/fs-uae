@@ -32,6 +32,36 @@ class KeyUp:
 
 
 @dataclass(frozen=True)
+class TextInput:
+    """Text typed, for a surface that asks for text input (Surface.set_text_input) while it has the
+    keys, after the KeyDown of the key that typed it: one or more characters, as the keyboard layout
+    and the host's input method give them."""
+
+    text: str
+
+
+@dataclass(frozen=True)
+class TextEditing:
+    """The input method's composition, for a surface that asks for text input while it has the
+    keys: the text being composed (empty when the composition has ended or been cancelled), drawn
+    at the caret until TextInput commits it, and the selection in it (start and length, in
+    characters; -1 when the input method gives none). The surface's text input area
+    (Surface.set_text_input_area) places the input method's candidate window."""
+
+    text: str
+    start: int
+    length: int
+
+
+@dataclass(frozen=True)
+class ClipboardText:
+    """The clipboard's text, which the surface asked for (Surface.request_clipboard_text): the
+    empty string when the clipboard holds no text."""
+
+    text: str
+
+
+@dataclass(frozen=True)
 class FocusIn:
     """The surface has gained keyboard focus, or the host window has got focus back."""
 
@@ -143,7 +173,17 @@ class OutsideClick:
 PointerEvent = PointerEnter | PointerLeave | PointerMotion | PointerButton | PointerWheel
 
 SurfaceEvent = (
-    KeyDown | KeyUp | FocusIn | FocusOut | NavigationEvent | Configure | PointerEvent | OutsideClick
+    KeyDown
+    | KeyUp
+    | TextInput
+    | TextEditing
+    | ClipboardText
+    | FocusIn
+    | FocusOut
+    | NavigationEvent
+    | Configure
+    | PointerEvent
+    | OutsideClick
 )
 
 SurfaceEventHandler = Callable[[SurfaceEvent], object]

@@ -10,8 +10,8 @@ class AmigaContext:
         return cls._instance
 
     def __init__(self, services: ServiceContainer):
-        # Actual config
-        self.config = services.uae_config.config2
+        # The devices chosen for the ports
+        self.port_devices = services.uae_config.port_devices
 
         # Actual ports - and what devices are actually inserted into ports
         self.ports = services.input_ports.ports

@@ -68,11 +68,18 @@ def _fit_edges(first: int, last: int, factor: int, size: int) -> tuple[int, int]
 
 
 def nine_patch_parts(
-    image_size: tuple[int, int], nine_patch: NinePatch, destination: _Rectangle, factor: int
+    image_size: tuple[int, int],
+    nine_patch: NinePatch,
+    destination: _Rectangle,
+    factor: int,
+    *,
+    square: tuple[bool, bool] = (False, False),
 ) -> list[tuple[_Rectangle, _Rectangle, Filter]]:
     """The nine parts (source, destination and filter) that draw a 9-patch image into the
     destination rectangle: corners and edges at the whole factor with nearest sampling (sharp at
-    any scale), the centre stretched linearly. Empty parts are left out."""
+    any scale), the centre stretched linearly. Empty parts are left out. The corners of the sides
+    square names (left, right) are drawn from the top and bottom edges instead: square, but without
+    the side's outline, which the caller draws (where a segmented choice's segments meet)."""
     width, height = image_size
     x, y, w, h = destination
     factor = max(factor, 1)
@@ -85,10 +92,13 @@ def nine_patch_parts(
     parts = []
     for row in range(3):
         for column in range(3):
+            source_column = column
+            if row != 1 and square[column // 2] and column != 1:
+                source_column = 1
             source = (
-                source_x[column],
+                source_x[source_column],
                 source_y[row],
-                source_x[column + 1] - source_x[column],
+                source_x[source_column + 1] - source_x[source_column],
                 source_y[row + 1] - source_y[row],
             )
             part = (
@@ -136,6 +146,12 @@ class Image:
         """The SVG file at path, rendered at size in pixels (OSError if it cannot be loaded)."""
         return cls(get_api().load_svg(path, size))
 
+    @classmethod
+    def from_pixels(cls, size: tuple[int, int], pixels: bytes | bytearray | memoryview) -> "Image":
+        """An image of size in pixels from premultiplied BGRA pixels (bytes B, G, R, A, rows of
+        width * 4 bytes from the top), such as a picture decoded in Python."""
+        return cls(get_api().create_image(size, pixels))
+
     def __init__(self, image: LoadedImage) -> None:
         self._image = image
         # A 9-patch image's edges: it is drawn stretched in nine parts.
@@ -153,3 +169,12 @@ class Image:
         if self.image_2x is not None:
             tinted.image_2x = self.image_2x.tint(r, g, b, a)
         return tinted
+
+    def faded(self, opacity: float) -> "Image":
+        """A copy of the image with each pixel's alpha multiplied by the opacity (0 to 1); the image
+        itself is unchanged."""
+        faded = Image(self._image.faded(opacity))
+        faded.nine_patch = self.nine_patch
+        if self.image_2x is not None:
+            faded.image_2x = self.image_2x.faded(opacity)
+        return faded

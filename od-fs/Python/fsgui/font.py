@@ -4,12 +4,17 @@ from fsapp.surfaceapi.v1 import Font as LoadedFont
 
 from .scale import get_scale, scaled, units_from_pixel_size
 
+# The size of widgets' text, in design units.
+UI_FONT_SIZE = 13
+
 
 class FontWeight(Enum):
-    NORMAL = 1
-    MEDIUM = 2
-    SEMI_BOLD = 3
-    BOLD = 4
+    """A font's weight, its value as in CSS (a variable font's weight axis)."""
+
+    NORMAL = 400
+    MEDIUM = 500
+    SEMI_BOLD = 600
+    BOLD = 700
 
 
 class Font:
@@ -24,20 +29,35 @@ class Font:
     def __init__(
         self,
         name: str = "UI",
-        size: int = 14,
+        size: int = UI_FONT_SIZE,
         weight: FontWeight = FontWeight.NORMAL,
+        *,
+        letter_spacing: float = 0,
     ):
-        """size is in design units: the font is loaded at size times the scale, in pixels."""
+        """size is in design units: the font is loaded at size times the scale, in pixels. The
+        font is the variable font <name>Variable.ttf or <name>[<axes>].ttf in the fonts directories,
+        at the weight and with size as its optical size, or else the file <name>-<weight>.ttf; name
+        can start with a subdirectory ("Inter/Inter" for Inter/InterVariable.ttf); "UI" is the UI's
+        font. letter_spacing, in ems (as CSS's), is added between the characters of the font's
+        text."""
         self.name = name
         self.size = size
         self.weight = weight
+        self.letter_spacing = letter_spacing
 
     @property
     def font(self) -> LoadedFont:
         """The loaded font at the current scale."""
         from .fontmanager import FontManager
 
-        return FontManager.get().get_with_cache(self.name, scaled(self.size), self.weight)
+        size = scaled(self.size)
+        return FontManager.get().get_with_cache(
+            self.name,
+            size,
+            self.weight,
+            optical_size=self.size,
+            letter_spacing=self.letter_spacing * size,
+        )
 
     # FIXME: Remove alias?
     @property

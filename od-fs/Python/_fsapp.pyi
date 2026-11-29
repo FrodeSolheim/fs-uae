@@ -54,6 +54,14 @@ Returns:
     display's content scale times its pixel density), for the first window size.
 """
 
+def get_system_theme() -> int: ...
+
+"""Get the system's theme (light or dark), as fsapp last read it on the main thread.
+
+Returns:
+    An SDL_SystemTheme: 0 unknown, 1 light, 2 dark (fsapp/systemtheme.py).
+"""
+
 TITLE_BAR_HEIGHT: Final[int]
 
 """The height of the host window's title bar in design units, which the borderless host window's
@@ -75,6 +83,11 @@ Returns:
 def set_window_background_color(window: object, colour: tuple[int, int, int, int], /) -> None: ...
 
 """Set the colour the host window is cleared with (RGBA), where no surface covers it."""
+
+def open_url(url: str, /) -> None: ...
+
+"""Open a URL (a file:// URL opens a directory in the file manager) with the host's handler
+(SDL_OpenURL), on the main thread; returns at once."""
 
 def minimize_window() -> None: ...
 
@@ -187,6 +200,7 @@ __all__: Final = [
     "TITLE_BAR_HEIGHT",
     "create_window",
     "set_window_background_color",
+    "open_url",
     "minimize_window",
     "maximize_window",
     "restore_window",

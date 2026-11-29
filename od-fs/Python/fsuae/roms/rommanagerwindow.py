@@ -1,10 +1,11 @@
 from typing import Self
 
 from fsgui.layout import VerticalLayout
-from fsgui.window import Window
+
+from fsuae.gui.workspacewindow import WorkspaceWindow
 
 
-class ROMManagerWindow(Window):
+class ROMManagerWindow(WorkspaceWindow):
     @classmethod
     def instance(cls) -> Self:
         def on_destroy():
@@ -15,10 +16,9 @@ class ROMManagerWindow(Window):
         return cls._instance
 
     def __init__(self) -> None:
-        super().__init__("ROM Manager", padding=24, size=(600, 600))
+        super().__init__("ROM manager", padding=24, size=(600, 600))
         self.move((176, 100))
 
         VerticalLayout()
 
         # services = ServiceContainer().instance()
-        # uae_config = services.uae_config.uae_config

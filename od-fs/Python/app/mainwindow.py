@@ -30,16 +30,16 @@ class MainWindow:
         # print("MainWindow.set", instance)
         cls._instance = instance
 
-    def __init__(self, title: str, size: Size, *, fullscreen: bool = False, extra_title: str = ""):
+    def __init__(self, title: str, size: Size, *, fullscreen: bool = False, version: str = ""):
         """size is the client size (inside the title bar and the border): the host window is
-        created that size times the display scale, with its title bar and border."""
+        created that size times the display scale, with its title bar and border. The title bar
+        shows title and version apart; the host window's title has both."""
         # The scale the border and the client area are computed at: fsgui's, which follows its
         # surfaces' configures (until the first, the display scale predicted for the window).
         self._scale = scale.get_scale()
         client_pixels = scale.scaled_pair(size)
 
         self.show_extra_borders = True
-        self.extra_title = extra_title
 
         # FIXME: Possible some duplicate code with window here, maybe have a WindowDecoration
         # helper class
@@ -54,7 +54,7 @@ class MainWindow:
         self.border = MainWindowBorder()
 
         self.title_bar = MainWindowTitleBar(
-            title, size=(size[0], TITLE_BAR_HEIGHT), extra_title=extra_title
+            title, size=(size[0], TITLE_BAR_HEIGHT), version=version
         )
         self.title_bar.show()
         self.border.title_bar = self.title_bar
@@ -74,7 +74,8 @@ class MainWindow:
         self._background_colour = (0, 0, 0, 255)
 
         # The size is in pixels.
-        self._window = _fsapp.create_window(title, real_size, fullscreen)
+        host_title = f"{title}  {version}" if version else title
+        self._window = _fsapp.create_window(host_title, real_size, fullscreen)
 
         MainWindow.set(self)
 
@@ -205,6 +206,9 @@ class MainWindow:
             # called sufficiently early?
             # self.border._maximized = self._maximized
             self._update_border()
+            # The host window's new size can come before the state: the client area loses the
+            # border either way.
+            self._update_size((self._real_width, self._real_height))
 
     def update_fullscreen(self, fullscreen: bool) -> None:
         # The real size may not have changed, but the client certain will, if the title bar is

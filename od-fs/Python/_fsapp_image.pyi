@@ -38,6 +38,23 @@ def create_tinted(image: object, colour: tuple[int, int, int, int], /) -> object
         RuntimeError: If the image cannot be copied.
     """
 
+def create_faded(image: object, opacity: float, /) -> object:
+    """A copy of the image with each pixel's alpha multiplied by the opacity (0 to 1, clamped), a
+    new image; the image is unchanged.
+
+    Raises:
+        RuntimeError: If the image cannot be copied.
+    """
+
+def create(width: int, height: int, pixels: bytes | bytearray | memoryview, /) -> object:
+    """An image of width by height pixels from premultiplied pixels, bytes B, G, R, A, rows of
+    width * 4 bytes from the top (as get_pixels gives them).
+
+    Raises:
+        ValueError: If the size is not from 1 to 16384, or pixels is not width * height * 4 bytes.
+        RuntimeError: If the image cannot be created.
+    """
+
 def get_pixels(image: object, /) -> bytes:
     """A copy of the image's pixels, premultiplied, bytes B, G, R, A, rows of width * 4 bytes.
 

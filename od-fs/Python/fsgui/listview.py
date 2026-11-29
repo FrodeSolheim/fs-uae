@@ -4,7 +4,6 @@ from typing import Any
 from .item import Item
 from .types import Position, Size
 from .widget import Widget
-from .widgetpainter import WidgetPainter
 
 logger = logging.getLogger(__name__)
 
@@ -47,27 +46,14 @@ class ListView(Widget):
 
     @property
     def item_height(self) -> float:
-        return WidgetPainter.get_item_height()
+        return self.theme.item_height
 
     def on_erase(self):
         pass
 
     def on_paint(self):
-        # dc = DrawingContext(self)
         dc = self.create_dc()
-        painter = WidgetPainter(self, dc)
-
-        # # A bit lighter text color on white background # FIXME: From theme?
-        # if self.enabled:
-        #     dc.set_text_colour(Colour.GREY_22)
-
-        # for i, item in enumerate(self.items):
-
-        # _, th = dc.measure_text(self._text)
-        # # FIXME: 6 - variable from theme, same as TextField
-        # dc.draw_text(self._text, (6, (self.height - th) // 2))
-
-        painter.paint_items(self.items, self.size, self.padding, self.index)
+        self.theme.paint_items(dc, self.items, self.size, self.padding, self.index)
 
     def get_index_at_position(self, position: Position) -> int | None:
         x, y = position

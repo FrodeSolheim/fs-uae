@@ -1,6 +1,6 @@
 import logging
 import os
-import sys
+from collections.abc import Mapping
 from typing import Self
 
 from fsuae.services.amigaforeverservice import AmigaForeverService
@@ -9,6 +9,9 @@ logger = logging.getLogger()
 
 
 class PathService:
+    """The directories FS-UAE uses, as resolved at startup from Paths.ini (or by directory
+    detection) by the native code: the same values the native ROM lookup and plugin loader use."""
+
     _instance: Self
 
     @classmethod
@@ -24,84 +27,32 @@ class PathService:
         self._set_instance(self)
         return self
 
-    def __init__(self) -> None:
+    def __init__(self, directories: Mapping[str, str]) -> None:
+        """directories: _fsuae_main.get_directories(), keyed as Paths.ini (and data_dir)."""
         # FIXME: Inject instead
         self.amiga_forever_service = AmigaForeverService.instance()
-
-        # executable_dir = os.path.dirname(sys.executable)
-        # runtime_mode = get_runtime_mode()
-        # if runtime_mode == "portable_system":
-        #     self._base = os.path.normpath(os.path.join(executable_dir, ".."))
-        # else:  # development?
-        #     self._base = executable_dir
-        # print("Base directory:", self._base)
-
-        # FIXME: Do we want to run an early python init in the main thread before getting too far?
-        # Then we can calculate plugin dir(s) in Python and report that back to C/C++ code...
-
-        self._cache_dir = os.environ["FSAPP_CACHE_DIR"]
-        self._data_dir = os.environ["FSAPP_DATA_DIR"]
-
-        logger.info("Data: %r", self._data_dir)
-
-        # ROM / rom / ROMs / roms
-        self._rom_dirs = self._find_dirs([self._data_dir], ["ROM", "ROMs"])
-        logger.info("ROM: %r", self._rom_dirs)
-
-        # Kickstart ROMs go directly in the ROM directory (the scan includes subdirectories), not in
-        # a Kickstart subdirectory.
-        self._kickstart_dirs = list(self._rom_dirs)
-        self._kickstart_dirs.append(self.amiga_forever_service.get_shared_rom_dir())
-        logger.info("Kickstart: %r", self._kickstart_dirs)
-
-        # self._data = os.path.join(self._base, "Data")
-        # print("Data directory:", self._data)
-        self._roms = os.path.join(self._data_dir, "ROMs")
-        if not os.path.isdir(self._roms):
-            os.makedirs(self._roms)
-        print("ROMs directory:", self._roms)
-
-        # "Legacy" ROM directory
-        self._rom = os.path.join(self._data_dir, "ROM")
-        print("ROM directory:", self._rom)
-        # sys.exit(1)
-
-        # Create the Plugins dir so users can see where they should put plugins
-
-        self._plugins_dirs = [os.path.join(self._data_dir, "Plugins")]
-        if not os.path.exists(self._plugins_dirs[0]):
-            os.makedirs(self._plugins_dirs[0])
-
-    def _find_dirs(
-        self, parent_dirs: list[str], names: list[str], include_lowercase: bool = True
-    ) -> list[str]:
-        result: list[str] = []
-
-        for parent_dir in parent_dirs:
-            for name in names:
-                path = os.path.join(parent_dir, name)
-                result.append(path)
-
-                if is_case_sensitive() and include_lowercase:
-                    name_lower = name.lower()
-                    if name_lower != name:
-                        path = os.path.join(parent_dir, name_lower)
-                        result.append(path)
-
-        return result
-
-    # @property
-    # def base(self) -> str:
-    #     return self._base
+        self._directories = dict(directories)
+        logger.info("Data directory: %r", self.data_dir)
 
     @property
-    def data(self) -> str:
-        return self._data_dir
+    def directories(self) -> dict[str, str]:
+        """Every directory and file resolved at startup, keyed as get_directories() keys them."""
+        return dict(self._directories)
+
+    @property
+    def data_dir(self) -> str:
+        """The data directory: the folder Paths.ini is in."""
+        return self._directories["data_dir"]
 
     @property
     def cache_dir(self) -> str:
         """The cache directory: files FS-UAE can delete and recreate without loss of data."""
-        return self._cache_dir
+        return self._directories["cache_dir"]
+
+    @property
+    def settings_file(self) -> str:
+        """The global settings (Settings.ini)."""
+        return self._directories["settings_file"]
 
     @property
     def resources_dir(self) -> str:
@@ -109,23 +60,15 @@ class PathService:
         return os.environ["FSAPP_RESOURCES_DIR"]
 
     @property
-    def rom_dir(self) -> str:
-        return self._roms
-
-    def get_roms_dirs(self) -> list[str]:
-        return [self._roms, self._rom]
+    def roms_dir(self) -> str:
+        return self._directories["roms_dir"]
 
     def get_kickstart_dirs(self) -> list[str]:
-        return self._kickstart_dirs
+        """The directories the Kickstart scan looks in (with their subdirectories): the ROMs
+        directory and Amiga Forever's ROM folder."""
+        return [self.roms_dir, self.amiga_forever_service.get_shared_rom_dir()]
 
     @property
     def kickstart_dir(self) -> str:
         """The directory users are told to put Kickstart ROMs in."""
-        return self._rom
-
-
-def is_case_sensitive() -> bool:
-    if sys.platform == "win32" or sys.platform == "darwin":
-        return False
-    else:
-        return True
+        return self.roms_dir

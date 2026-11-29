@@ -5,8 +5,11 @@ The surface with keyboard focus gets the keys that do not go to a shortcut or th
 KeyDown and KeyUp, and navigation as NavigationEvent: from gamepads (the d-pad and the left stick,
 the shoulders, south and east, and the menu input), and from the navigation keys after their
 KeyDown (the arrows, Return and keypad Enter, Escape and Backspace, Page Up and Down, Home and End).
-A surface gets FocusIn when it gains keyboard focus and FocusOut when it loses it (also when the
-host window loses focus and gets it back). A surface asks for focus with
+A surface that asks for text input (_fsapp_surface.set_text_input) gets the text typed while it has
+keyboard focus as TextInput, after the KeyDown of the key that typed it, and the input method's
+composition as TextEditing. A surface gets FocusIn when
+it gains keyboard focus and FocusOut when it loses it (also when the host window loses focus and
+gets it back). A surface asks for focus with
 _fsapp_surface.request_focus, and may take it only when focusable (_fsapp_surface.set_focusable).
 
 The surface with pointer focus, the topmost one taking pointer input under the pointer (not an
@@ -14,10 +17,10 @@ overlay, hidden or empty), gets PointerMotion, PointerButton and PointerWheel, w
 its buffer pixels relative to it, and PointerEnter and PointerLeave as the pointer focus comes and
 goes (also when the pointer leaves the host window). A press keeps the pointer focus on its surface,
 even outside it, until the last button is released (a drag). A press raises the surface's tree's
-top-level and, when it is focusable, focuses it, before the press is delivered. While the input
-grab is applied, and for the click on the Amiga and the middle button (the grab's toggle), pointer
-events go to no surface. Motion is coalesced: a surface gets at most one PointerMotion between its
-other events.
+top-level (unless it does not raise on a press, set_raise_on_press) and, when it is focusable,
+focuses it, before the press is delivered. While the input grab is applied, and for the click on
+the Amiga and the middle button (the grab's toggle), pointer events go to no surface. Motion is
+coalesced: a surface gets at most one PointerMotion between its other events.
 
 A visible popup (role POPUP) is open: it is its tree's key target, and while any popup is open, a
 press outside every open popup (anywhere else in the host window) goes to no surface, nor does its
@@ -44,6 +47,7 @@ import _fsapp_surface
 from fsapp.surfaceapi._capsule import SurfaceCapsule
 from fsapp.surfaceapi._enums_v1 import Keycode, Keymod, MouseButton, Navigation, Scancode
 from fsapp.surfaceapi._events_v1 import (
+    ClipboardText,
     Configure,
     DeviceKind,
     FocusIn,
@@ -60,6 +64,8 @@ from fsapp.surfaceapi._events_v1 import (
     PointerWheel,
     SurfaceEvent,
     SurfaceEventHandler,
+    TextEditing,
+    TextInput,
 )
 
 logger = logging.getLogger(__name__)
@@ -161,6 +167,15 @@ def _make_event(kind: int, fields: tuple) -> SurfaceEvent | None:
         return PointerWheel(x, y, dx, dy, Keymod(modifiers))
     if kind == _fsapp_surface.EVENT_OUTSIDE_CLICK:
         return OutsideClick()
+    if kind == _fsapp_surface.EVENT_TEXT_INPUT:
+        (text,) = fields
+        return TextInput(text)
+    if kind == _fsapp_surface.EVENT_TEXT_EDITING:
+        text, start, length = fields
+        return TextEditing(text, start, length)
+    if kind == _fsapp_surface.EVENT_CLIPBOARD_TEXT:
+        (text,) = fields
+        return ClipboardText(text)
     return None
 
 

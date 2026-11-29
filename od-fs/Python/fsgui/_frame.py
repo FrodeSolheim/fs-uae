@@ -1,5 +1,6 @@
 import logging
 
+from . import _stale
 from .scale import get_scale, to_pixels
 from .windowmanager import WindowManager, get_client_origin
 
@@ -10,11 +11,15 @@ window_manager = WindowManager.get()
 
 
 def frame() -> None:
-    """fsgui's UI frame, its API object's UI frame callback: updates the windows (layout, and paint
-    and commit when dirty) and places their surfaces relative to the client origin."""
+    """fsgui's UI frame, its API object's UI frame callback: refreshes the stale widgets, updates
+    the windows (layout, and paint and commit when dirty) and places their surfaces relative to the
+    client origin."""
     # Could in theory update the surfaces first, and then continue running Python code without
     # allowing surface updates. It is possible this could improve concurrency w.r.t. the main
     # thread, but as it is now, no big point (probably).
+
+    # Before the windows' update, so that what a refresh changes is laid out and painted now.
+    _stale.refresh()
 
     scale = get_scale()
     client_origin = get_client_origin()

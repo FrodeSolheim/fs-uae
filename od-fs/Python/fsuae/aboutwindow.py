@@ -5,14 +5,14 @@ from fsgui.font import Font
 from fsgui.imagelabel import Image, ImageLabel
 from fsgui.label import Label
 from fsgui.layout import HorizontalLayout, VerticalLayout
-from fsgui.window import Window
 
 import fsuae
+from fsuae.gui.workspacewindow import WorkspaceWindow
 
 logger = logging.getLogger(__name__)
 
 
-class AboutWindow(Window):
+class AboutWindow(WorkspaceWindow):
     _instance = None
 
     @classmethod

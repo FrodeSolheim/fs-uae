@@ -9,6 +9,11 @@ from fsgui.label import Label
 from fsgui.layout import HorizontalLayout, VerticalLayout
 from fsgui.scale import scaled
 from fsgui.widget import Widget
+from fsuae.gui.theme import (
+    notification_background,
+    notification_secondary_text,
+    notification_text,
+)
 from fsuae.svgicon import SvgIcon
 
 logger = logging.getLogger()
@@ -104,7 +109,7 @@ class Notification:
         id: str,
         text: str,
         description: str,
-        icon: SvgIcon,
+        icon: SvgIcon | None,
         duration: int = 5,
         width: int | None = None,
     ) -> None:
@@ -125,7 +130,8 @@ class Notification:
 
 class NotificationWindow(BorderlessWindow):
     def __init__(self, notification: "Notification") -> None:
-        # Above every band, taking no pointer input: a click on it reaches what is below.
+        # Above every band but the chrome's, taking no pointer input: a click on it reaches what
+        # is below.
         super().__init__(size=(320, 80), role=Role.OVERLAY)
         # A notification never takes the keys.
         self.set_focusable(False)
@@ -135,11 +141,9 @@ class NotificationWindow(BorderlessWindow):
         self._hide_timer: Timer | None = None
 
         # Style the window
-        # self.style.background_color = (0x20, 0x20, 0x20, 0xE0)  # Semi-transparent dark
-        self.style.background_color = (0x50, 0x50, 0x50, 0xFF)
+        self.style.background_color = notification_background
         self.padding = (24, 24, 24, 24)
 
-        # Position window in top-right corner
         self._position_window()
 
         # Create layout
@@ -174,7 +178,7 @@ class NotificationWindow(BorderlessWindow):
                 Label(
                     notification.text,
                     font=self._get_title_font(),
-                    text_color=(0xFF, 0xFF, 0xFF, 0xFF),
+                    text_color=notification_text,
                 )
                 if notification.description:
                     description_font = self._get_description_font()
@@ -190,29 +194,16 @@ class NotificationWindow(BorderlessWindow):
                         Label(
                             line,
                             font=description_font,
-                            text_color=(0xCC, 0xCC, 0xCC, 0xFF),
+                            text_color=notification_secondary_text,
                         )
 
         self.resize_to_fit_content(notification.width or 320)
 
     def _position_window(self) -> None:
-        """Position the notification window in the top-right corner."""
-        try:
-            from app.mainwindow import MainWindow
-
-            main_window = MainWindow.get()
-            if main_window:
-                # Position 24px from left edge and top (upper left corner)
-                x = 24
-                y = 24
-
-                self.move((x, y))
-            else:
-                # Fallback positioning
-                self.move((100, 100))
-        except Exception:
-            # Fallback positioning if MainWindow is not available
-            self.move((100, 100))
+        """Places the notification 24 from the client area's top left corner (fsgui places windows
+        relative to the client area, inside the host window chrome, so the chrome never covers
+        it)."""
+        self.move((24, 24))
 
     def _get_title_font(self):
         """Get font for notification title."""

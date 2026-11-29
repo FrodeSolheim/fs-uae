@@ -44,15 +44,8 @@ class EventService:
         self._listeners.get(name, []).remove(listener)
 
     def broadcast(self, event: Event) -> None:
-        type = event["type"]
-
-        if type == "UAE_CONFIG":
-            # Not debug print event (too many of them, and too large)
-            pass
-        else:
-            logger.debug("EVENT: %r", event)
-
-        self._call_listeners(type, event)
+        logger.debug("EVENT: %r", event)
+        self._call_listeners(event["type"], event)
 
     def broadcast_sdl_event(self, name: str, event: SDL_Event) -> None:
         self._call_listeners(name, event)

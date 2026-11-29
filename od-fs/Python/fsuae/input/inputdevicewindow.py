@@ -5,10 +5,11 @@ from fsemu.inputdeviceservice import InputDeviceService
 from fsgui.item import Item
 from fsgui.layout import VerticalLayout
 from fsgui.listview import ListView
-from fsgui.window import Window
+
+from fsuae.gui.workspacewindow import WorkspaceWindow
 
 
-class InputDeviceWindow(Window):
+class InputDeviceWindow(WorkspaceWindow):
     _instance: Self
 
     @classmethod

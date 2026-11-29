@@ -1,4 +1,4 @@
-import fsemu_c  # type: ignore
+import fsemu_c
 
 
 class InputPortMode:
@@ -6,10 +6,10 @@ class InputPortMode:
         self.name = name
 
         # self._port = port
-        self._mode = fsemu_c.inputmode_new()  # type: ignore
+        self._mode = fsemu_c.inputmode_new()
 
-        fsemu_c.inputmode_set_name(self._mode, name)  # type: ignore
+        fsemu_c.inputmode_set_name(self._mode, name)
         # _fsemu_inputport.add_mode(self._port._port, self._mode)
 
     def map(self, trigger: int, action: int) -> None:
-        fsemu_c.inputmode_map(self._mode, trigger, action)  # type: ignore
+        fsemu_c.inputmode_map(self._mode, trigger, action)

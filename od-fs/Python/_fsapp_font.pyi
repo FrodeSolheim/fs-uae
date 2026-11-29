@@ -2,18 +2,32 @@
 """Typing stubs for the `_fsapp_font` C extension (fsapp/fsapp-font.h): TrueType fonts, measured
 and drawn in a surface's buffer (pixels). Call them on the UI thread."""
 
-def load(path: str, size_px: int, /) -> object:
+def load(
+    path: str,
+    size_px: int,
+    weight: int = 0,
+    optical_size: float = 0,
+    letter_spacing: float = 0,
+    /,
+) -> object:
     """Loads the font file at the path at the size (pixels). The font is freed with the capsule.
+    For a variable font, weight (100 to 900, as in CSS) and optical_size (points) set those axes;
+    0 leaves an axis at the font's default, and a static font ignores both. letter_spacing (pixels)
+    is added between characters, with optional ligatures turned off unless it is 0.
 
     Raises:
         RuntimeError: If the font cannot be loaded.
     """
 
 def measure_text(font: object, text: str, /) -> tuple[int, int]:
-    """The text's width and height in pixels, on one line."""
+    """The width of the text on one line and the font's line height, in pixels."""
 
 def measure_text_wrapped(font: object, text: str, wrap_width: int, /) -> tuple[int, int]:
     """The text's width and height in pixels, wrapped at wrap_width pixels."""
+
+def vertical_metrics(font: object, /) -> tuple[int, int]:
+    """The capitals' height as drawn and the distance from the top of drawn text (draw_text's
+    position) to the baseline, in pixels."""
 
 def draw_text(
     font: object,

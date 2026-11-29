@@ -1,8 +1,9 @@
 """Version 1 of the surface API: what a client of fsapp's surfaces may rely on.
 
 Get it with fsapp.surfaceapi.surface_api(1), the API object (SurfaceAPI), which creates surfaces
-(Surface) and loads fonts (Font) and images (Image), and gives timers (Timer), UI frames and the
-display scale. A surface draws with a canvas (Canvas) and gets the events defined here.
+(Surface) and loads fonts (Font) and images (Image), and gives timers (Timer), UI frames, the
+display scale and the clipboard. A surface draws with a canvas (Canvas) and gets the events
+defined here.
 """
 
 import errno
@@ -25,6 +26,7 @@ from . import _uiframe
 from ._capsule import SurfaceCapsule as _SurfaceCapsule
 from ._enums_v1 import Keycode, Keymod, MouseButton, Navigation, Scancode
 from ._events_v1 import (
+    ClipboardText,
     Configure,
     DeviceKind,
     FocusIn,
@@ -42,11 +44,14 @@ from ._events_v1 import (
     PointerWheel,
     SurfaceEvent,
     SurfaceEventHandler,
+    TextEditing,
+    TextInput,
 )
 
 __all__ = [
     "Band",
     "Canvas",
+    "ClipboardText",
     "Configure",
     "DeviceKind",
     "Filter",
@@ -59,16 +64,19 @@ __all__ = [
     "KeyUp",
     "Keycode",
     "Keymod",
+    "LineCap",
     "MouseButton",
     "Navigation",
     "NavigationEvent",
     "OutsideClick",
+    "Path",
     "PointerButton",
     "PointerEnter",
     # REVIEW: the type aliases PointerEvent, SurfaceEvent and SurfaceEventHandler are public.
     "PointerEvent",
     "PointerLeave",
     "PointerMotion",
+    "PointerShape",
     "PointerWheel",
     "Role",
     "ScaleSupport",
@@ -77,6 +85,8 @@ __all__ = [
     "SurfaceAPI",
     "SurfaceEvent",
     "SurfaceEventHandler",
+    "TextEditing",
+    "TextInput",
     "Timer",
 ]
 
@@ -107,6 +117,29 @@ class ScaleSupport(IntEnum):
     ANY = _fsapp_surface.SCALE_ANY
 
 
+class PointerShape(IntEnum):
+    """The pointer's shape over a surface (Surface.set_pointer_shape): the system's pointers."""
+
+    DEFAULT = _fsapp_surface.POINTER_SHAPE_DEFAULT
+    # An I-beam, over text that can be selected or edited.
+    TEXT = _fsapp_surface.POINTER_SHAPE_TEXT
+    # Busy: nothing can be done.
+    WAIT = _fsapp_surface.POINTER_SHAPE_WAIT
+    CROSSHAIR = _fsapp_surface.POINTER_SHAPE_CROSSHAIR
+    # Busy in the background: the arrow with a busy sign.
+    PROGRESS = _fsapp_surface.POINTER_SHAPE_PROGRESS
+    # Resizing from a corner or an edge (the top left and bottom right corners, the other corners,
+    # the left and right edges, the top and bottom edges).
+    NWSE_RESIZE = _fsapp_surface.POINTER_SHAPE_NWSE_RESIZE
+    NESW_RESIZE = _fsapp_surface.POINTER_SHAPE_NESW_RESIZE
+    EW_RESIZE = _fsapp_surface.POINTER_SHAPE_EW_RESIZE
+    NS_RESIZE = _fsapp_surface.POINTER_SHAPE_NS_RESIZE
+    MOVE = _fsapp_surface.POINTER_SHAPE_MOVE
+    NOT_ALLOWED = _fsapp_surface.POINTER_SHAPE_NOT_ALLOWED
+    # A pointing hand, over a link.
+    HAND = _fsapp_surface.POINTER_SHAPE_HAND
+
+
 class Filter(IntEnum):
     """How an image is sampled when it is drawn at another size (Canvas.draw_image)."""
 
@@ -114,8 +147,56 @@ class Filter(IntEnum):
     LINEAR = _fsapp_image.FILTER_LINEAR
 
 
+class LineCap(IntEnum):
+    """The ends of a stroked path's open subpaths (Canvas.stroke_path)."""
+
+    BUTT = _fsapp_surface.CAP_BUTT
+    ROUND = _fsapp_surface.CAP_ROUND
+    SQUARE = _fsapp_surface.CAP_SQUARE
+
+
+class Path:
+    """A shape for Canvas.fill_path and Canvas.stroke_path: subpaths of lines and curves, and closed
+    rectangles and circles, at float positions in the canvas's pixels. Each method returns the path,
+    so that calls can be chained."""
+
+    def __init__(self) -> None:
+        self._commands: list[tuple[float, ...]] = []
+
+    def move_to(self, x: float, y: float) -> "Path":
+        """Starts a new subpath at x, y."""
+        self._commands.append((_fsapp_surface.PATH_MOVE_TO, x, y))
+        return self
+
+    def line_to(self, x: float, y: float) -> "Path":
+        self._commands.append((_fsapp_surface.PATH_LINE_TO, x, y))
+        return self
+
+    def cubic_to(self, x1: float, y1: float, x2: float, y2: float, x: float, y: float) -> "Path":
+        """A cubic Bézier curve with the control points x1, y1 and x2, y2, to x, y."""
+        self._commands.append((_fsapp_surface.PATH_CUBIC_TO, x1, y1, x2, y2, x, y))
+        return self
+
+    def close(self) -> "Path":
+        """A line back to the subpath's start, closing it."""
+        self._commands.append((_fsapp_surface.PATH_CLOSE,))
+        return self
+
+    def rectangle(self, x: float, y: float, width: float, height: float) -> "Path":
+        """A closed rectangle, as a subpath of its own."""
+        self._commands.append((_fsapp_surface.PATH_RECTANGLE, x, y, width, height))
+        return self
+
+    def circle(self, cx: float, cy: float, radius: float) -> "Path":
+        """A closed circle, as a subpath of its own."""
+        self._commands.append((_fsapp_surface.PATH_CIRCLE, cx, cy, radius))
+        return self
+
+
 _Size = tuple[int, int]
 _Rectangle = tuple[int, int, int, int]
+# A rectangle with sub-pixel edges.
+_Area = tuple[float, float, float, float]
 
 
 class Surface:
@@ -209,13 +290,84 @@ class Surface:
         its siblings."""
         _fsapp_surface.raise_surface(self._live())
 
+    def lower(self) -> None:
+        """Lowers the surface behind the others of its kind: a top-level behind the top-levels in
+        its band, an overlay behind the overlays, a child or popup behind its siblings. When a
+        lowered top-level's tree has keyboard focus, focus moves to the topmost focusable top-level
+        in its band (itself when it is alone there)."""
+        _fsapp_surface.lower_surface(self._live())
+
+    def raise_or_lower(self) -> None:
+        """A depth gadget's action: lowers a top-level as lower() when no top-level of its band in
+        front of it overlaps it, but without moving keyboard focus from its tree, and otherwise
+        raises it as raise_(). A child, popup or overlay is raised."""
+        _fsapp_surface.raise_or_lower_surface(self._live())
+
     def set_translucent(self, translucent: bool) -> None:
         """Whether the surface is blended with its content's alpha, or opaque, as by default."""
         _fsapp_surface.set_translucent(self._live(), translucent)
 
+    def set_opacity(self, opacity: float) -> None:
+        """The surface's opacity, from 0 to 1 (as by default; clamped to that range): it is drawn
+        with its content's alpha (1 where it is opaque) times its opacity, so below 1 it is blended
+        also when it is not translucent. The emulation surface ignores it."""
+        _fsapp_surface.set_opacity(self._live(), float(opacity))
+
+    def set_drawn_rectangle(self, rectangle: _Area | None) -> None:
+        """Where the surface is drawn ((x, y, width, height) in the host window, with sub-pixel
+        edges), its rectangle mapped onto it: a surface's whole buffer scaled into it with linear
+        filtering, the emulation surface's picture where it falls. With None at its own rectangle,
+        as by default. Visual only: pointer events and hit testing keep using its own rectangle."""
+        _fsapp_surface.set_drawn_rectangle(self._live(), rectangle)
+
+    def set_clip_rectangle(self, rectangle: _Area | None) -> None:
+        """The rectangle in the host window (x, y, width, height, with sub-pixel edges) outside
+        which nothing of the surface is drawn, where its drawn rectangle puts it, or with None
+        none, as by default. The surface also takes the pointer only inside it (hit testing keeps
+        the surface's own rectangle, cut to it: the drawn rectangle is visual only)."""
+        _fsapp_surface.set_clip_rectangle(self._live(), rectangle)
+
     def set_focusable(self, focusable: bool) -> None:
         """Whether a top-level's tree may take keyboard focus (not by default)."""
         _fsapp_surface.set_focusable(self._live(), focusable)
+
+    def set_raise_on_press(self, raise_on_press: bool) -> None:
+        """Whether a press raises a top-level's tree (as by default), or only focuses it."""
+        _fsapp_surface.set_raise_on_press(self._live(), raise_on_press)
+
+    def set_text_input(self, text_input: bool) -> None:
+        """Whether the surface asks for text input (not by default), as while a text field in it
+        has focus: while the surface has the keys, the text typed comes as TextInput events, after
+        the KeyDown events of the keys that type it."""
+        _fsapp_surface.set_text_input(self._live(), text_input)
+
+    def set_text_input_area(self, area: _Rectangle | None, cursor: int = 0) -> None:
+        """Where the text being edited is in the surface ((x, y, width, height), relative to it),
+        and the caret's offset from the area's left edge, or None for nowhere, as by default: while
+        the surface has the keys with text input on, the host's input method places its candidate
+        window by it."""
+        if area is None:
+            _fsapp_surface.set_text_input_area(self._live(), None)
+        else:
+            x, y, width, height = area
+            _fsapp_surface.set_text_input_area(
+                self._live(), (int(x), int(y), int(width), int(height)), int(cursor)
+            )
+
+    def set_pointer_shape(self, shape: PointerShape) -> None:
+        """The pointer's shape while the pointer is over the surface (or a drag started on it), the
+        default by default. A client whose parts want different shapes sets the shape as the
+        pointer moves (PointerMotion).
+
+        Raises:
+            ValueError: If shape is not a PointerShape.
+        """
+        _fsapp_surface.set_pointer_shape(self._live(), PointerShape(shape))
+
+    def request_clipboard_text(self) -> None:
+        """Asks for the clipboard's text, which comes as ClipboardText in a later UI frame (after
+        the text set with SurfaceAPI.set_clipboard_text before it)."""
+        _fsapp_surface.request_clipboard_text(self._live())
 
     def request_focus(self) -> None:
         """Asks for keyboard focus for the surface's tree; the surface that gets the keys hears it
@@ -300,12 +452,18 @@ class Font:
         return font
 
     def measure(self, text: str) -> _Size:
-        """The width and height of the text on one line, in pixels."""
+        """The width of the text on one line and the font's line height, in pixels."""
         return _fsapp_font.measure_text(self._capsule, text)
 
     def measure_wrapped(self, text: str, wrap_width: int) -> _Size:
         """The width and height of the text wrapped at wrap_width pixels."""
         return _fsapp_font.measure_text_wrapped(self._capsule, text, wrap_width)
+
+    def vertical_metrics(self) -> tuple[int, int]:
+        """The capitals' height as drawn (H's, fitted to the pixel grid) and the distance from the
+        top of drawn text (Canvas.draw_text's y) to the baseline, in pixels: for placing text by
+        its baseline, such as centring its capitals."""
+        return _fsapp_font.vertical_metrics(self._capsule)
 
 
 class Image:
@@ -337,6 +495,11 @@ class Image:
         the colour, its alpha multiplied by the colour's alpha. The image is unchanged."""
         return Image._create(_fsapp_image.create_tinted(self._capsule, colour))
 
+    def faded(self, opacity: float) -> "Image":
+        """A new image with each pixel's alpha multiplied by the opacity (from 0 to 1; clamped to
+        that range), as a disabled widget's icon is drawn. The image is unchanged."""
+        return Image._create(_fsapp_image.create_faded(self._capsule, float(opacity)))
+
 
 def _font_capsule(font: Font) -> object:
     return _checked(font, Font, "a font")._capsule
@@ -357,8 +520,9 @@ def _intersect(a: _Rectangle, b: _Rectangle) -> _Rectangle:
 class Canvas:
     """Draws in a surface's buffer, from Surface.canvas: shapes, text and images, in the buffer's
     pixels relative to the canvas's origin, within its clip, or directly in the buffer's bytes
-    (buffer). Colours are straight RGBA tuples, and nothing is antialiased. What is drawn shows
-    once the surface is committed.
+    (buffer). Colours are straight RGBA tuples. Only paths (fill_path, stroke_path) are
+    antialiased, at float positions and line widths; the other shapes are drawn on whole pixels.
+    What is drawn shows once the surface is committed.
 
     The clip is a stack: push_clip intersects a rectangle with the current clip, pop_clip restores
     the one before. A draw on the canvas of a destroyed surface raises RuntimeError.
@@ -457,6 +621,29 @@ class Canvas:
             self._target(), self._point(cx, cy), radius, colour, self._clips[-1]
         )
 
+    def fill_path(self, path: Path, colour: _Colour) -> None:
+        """Fills the path (nonzero rule), antialiased."""
+        _fsapp_surface.draw_path(
+            self._target(), self._origin, path._commands, colour, 0.0, LineCap.BUTT, self._clips[-1]
+        )
+
+    def stroke_path(
+        self, path: Path, colour: _Colour, line_width: float = 1.0, cap: LineCap = LineCap.BUTT
+    ) -> None:
+        """Strokes the path, antialiased, line_width pixels wide centred on it, with mitered
+        corners and the cap at the ends of open subpaths."""
+        if line_width <= 0:
+            return
+        _fsapp_surface.draw_path(
+            self._target(),
+            self._origin,
+            path._commands,
+            colour,
+            float(line_width),
+            cap,
+            self._clips[-1],
+        )
+
     def draw_text(self, font: Font, text: str, x: int, y: int, colour: _Colour) -> None:
         """Draws the text on one line with its top left at x, y."""
         capsule = _font_capsule(font)
@@ -530,7 +717,8 @@ _api_numbers = itertools.count()
 
 class SurfaceAPI:
     """A client's entry to version 1 of the surface API, from fsapp.surfaceapi.surface_api(1): it
-    creates surfaces, loads fonts and images, and gives timers, UI frames and the display scale.
+    creates surfaces, loads fonts and images, and gives timers, UI frames, the display scale and the
+    clipboard.
     Its methods are called on the UI thread, except request_ui_frame."""
 
     def __init__(self) -> None:
@@ -553,10 +741,11 @@ class SurfaceAPI:
         buffer=False makes a surface without a buffer: a rectangle with nothing to draw.
 
         Raises:
-            ValueError: If role is not TOP_LEVEL or OVERLAY.
+            ValueError: If role is not TOP_LEVEL or OVERLAY, or band is not a Band.
         """
         if role not in (Role.TOP_LEVEL, Role.OVERLAY):
             raise ValueError(f"a surface is created as a top-level or an overlay, not {role!r}")
+        band = Band(band)
         # REVIEW: buffer=False is for a top-level whose content is another surface (the emulator
         # window's); whether plugins need it.
         surface = Surface._create(size, handler, role, None, scale_support, buffer)
@@ -564,14 +753,32 @@ class SurfaceAPI:
             _fsapp_surface.set_band(surface._live(), band)
         return surface
 
-    def load_font(self, path: str, size_px: int) -> Font:
-        """The TrueType font file at the path, at the size in pixels.
+    def load_font(
+        self,
+        path: str,
+        size_px: int,
+        *,
+        weight: int = 0,
+        optical_size: float = 0,
+        letter_spacing: float = 0,
+    ) -> Font:
+        """The TrueType font file at the path, at the size in pixels. For a variable font, weight
+        (100 to 900, as in CSS) and optical_size (the size the text is meant to be read at, in
+        points) set those axes; 0 leaves an axis at the font's default, and a static font ignores
+        both. letter_spacing (in pixels, also negative) is added between the characters of text
+        the font measures and draws, with optional ligatures turned off unless it is 0.
 
         Raises:
             FileNotFoundError: If there is no file at the path.
             OSError: If the font cannot be loaded.
         """
-        return Font._create(_load(path, "the font", lambda: _fsapp_font.load(path, size_px)))
+        return Font._create(
+            _load(
+                path,
+                "the font",
+                lambda: _fsapp_font.load(path, size_px, weight, optical_size, letter_spacing),
+            )
+        )
 
     def load_image(self, path: str) -> Image:
         """The image file at the path (PNG, JPEG and the other formats SDL_image reads).
@@ -581,6 +788,21 @@ class SurfaceAPI:
             OSError: If the image cannot be loaded.
         """
         return Image._create(_load(path, "the image", lambda: _fsapp_image.load(path)))
+
+    def create_image(self, size: _Size, pixels: bytes | bytearray | memoryview) -> Image:
+        """An image of the size (width, height) in pixels from its pixels: premultiplied BGRA
+        (bytes B, G, R, A), rows of width * 4 bytes from the top, as Image.pixels gives them. For
+        pictures decoded in Python.
+
+        Raises:
+            ValueError: If the size is not from 1 to 16384 pixels each way, or pixels is not
+                width * height * 4 bytes.
+            OSError: If the image cannot be created.
+        """
+        try:
+            return Image._create(_fsapp_image.create(size[0], size[1], pixels))
+        except RuntimeError as e:
+            raise OSError(str(e)) from e
 
     def load_svg(self, path: str, size: _Size) -> Image:
         """The SVG file at the path, rendered at the size (width, height) in pixels.
@@ -592,6 +814,10 @@ class SurfaceAPI:
         return Image._create(
             _load(path, "the SVG image", lambda: _fsapp_image.load_sized_svg(path, *size))
         )
+
+    def set_clipboard_text(self, text: str) -> None:
+        """Puts the text on the host's clipboard, as copying it does."""
+        _fsapp_surface.set_clipboard_text(text)
 
     def call_later(self, seconds: float, callback: Callable[[], object]) -> Timer:
         """Calls callback once on the UI thread after the delay, at the start of the first UI frame

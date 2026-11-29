@@ -1,13 +1,17 @@
 import os
-import sys
+from typing import TYPE_CHECKING
 
 from app.mainwindow import MainWindow
+from fsgui.theme import get_default_theme
 from fsgui.types import PointerPosition
 from fsgui.windowmanager import WindowManager
 
 from fsuae import version
 from fsuae.emulatorwindow import EmulatorWindow
-from fsuae.f12window import F12Window
+from fsuae.gui.theme import fsuae_theme
+
+if TYPE_CHECKING:
+    from app.uiwindows import UIWindows
 
 
 def window_size_from_environment(width: int, height: int) -> tuple[int, int]:
@@ -29,20 +33,19 @@ def window_size_from_environment(width: int, height: int) -> tuple[int, int]:
 
 
 class FSUAEMainWindow(MainWindow):
-    def __init__(self, *, fullscreen: bool = False):
-        # For temporary ShortcutsWindow
-        # height = 36 + int(540 * 1.5) + 36
-        # height = int(540 * 1.5) + 36
+    def _set_client_background(self) -> None:
+        self.set_background_colour(fsuae_theme(get_default_theme()).client_background)
 
+    def __init__(self, *, fullscreen: bool = False):
         # width, height = 1366, 768
         # width = 1366
 
         # UAE_RECT
         # height = int((512 + 16) * 1.5)
 
+        # The fixed PAL crop (540 lines) at 1.5x, at its 4:3 aspect: 1080x810.
         height = int(540 * 1.5)
-        # width = int(height * (4 / 3))
-        width = int(692 * 1.5)
+        width = int(height * 4 / 3)
         # A test aid for headless runs: FSUAE_WINDOW_SIZE=<width>x<height> sets the client size
         # (inside the border and the title bar), such as 1920x1080 for the performance graph's
         # sidebars beside a 4:3 picture. Like the default, it is in design units: the window is
@@ -54,42 +57,40 @@ class FSUAEMainWindow(MainWindow):
 
         print("FS-UAE desired window client size", width, height)
 
-        delim = "  \u00b7  "
-        # space = " " * 20
-        f12_help = "F12 to toggle menu"
-
-        shortcut_mod = "Cmd" if sys.platform == "darwin" else "Alt"
-        mouse_help = f"{shortcut_mod}+G or middle click to toggle mouse"
-
-        extra_title = f"{f12_help}{delim}{mouse_help}"
-
-        title = f"FS-UAE  {version}"
-        super().__init__(title, (width, height), fullscreen=fullscreen, extra_title=extra_title)
+        # Before MainWindow, which can enter fullscreen.
+        self.__ui: "UIWindows | None" = None
+        super().__init__("FS-UAE", (width, height), fullscreen=fullscreen, version=version)
         # self.set_background_colour(Colour.GREY_11)
         # self.set_background_colour(Colour.RED)
 
         # We want this color to be distinct from dark Amiga grey colors, so it should not be near
         # 0x00, 0x11 or 0x22, (etc). 0x1C seems to be nice middle-ground that's obviously not
         # supposed to be black, makes black stand out, and does not blend in Amiga backgrounds.
-        grey_level = 0x1C
+        # grey_level = 0x1C
         # Something like 0x19 is also fine, but 0x1C seems to better on a wider range of monitors.
         # grey_level = 0x19
-        self.set_background_colour((grey_level, grey_level, grey_level, 0xFF))
+        # For now a light blue-grey (the theme's client background), the same behind the front
+        # end, the start zoom and after a session; again when the default theme changes.
+        self._set_client_background()
+        WindowManager.get().default_theme_changed.connect(self._set_client_background)
 
         self.emulator_window = EmulatorWindow()
         self.emulator_window.show()
-
-        # self.shortcuts_window = ShortcutsWindow().move((0, 760)).show()
-        # self.shortcuts_window = ShortcutsWindow().show()
 
         # FIXME: Maybe automatically call on_resize after Window creation just
         # before being shown for the first time? If so, we can remove this...
         self.on_resize()
 
-        # The fullscreen title bar is checked when the mouse moves, when the F12 window opens or
-        # closes, and on entering and leaving fullscreen (on_fullscreen).
+        # The fullscreen title bar is checked when the mouse moves, when the UI is shown or hidden
+        # (follow_ui), on entering and leaving fullscreen (on_fullscreen) and on resizes.
         WindowManager.get().mouse_moved.connect(self.__on_mouse_moved)
-        F12Window.open_changed.connect(self.__update_fullscreen_title_bar)
+        self.__update_fullscreen_title_bar()
+
+    def follow_ui(self, ui: "UIWindows") -> None:
+        """Shows the fullscreen title bar while the UI is shown."""
+        self.__ui = ui
+        ui.shown_changed.connect(self.__update_fullscreen_title_bar)
+        ui.title_bar_slide_changed.connect(self.__update_fullscreen_title_bar)
         self.__update_fullscreen_title_bar()
 
     def __on_mouse_moved(self, mouse_pos: PointerPosition) -> None:
@@ -97,18 +98,24 @@ class FSUAEMainWindow(MainWindow):
 
     def __update_fullscreen_title_bar(self) -> None:
         """In fullscreen, shows the title bar while the mouse is at the top edge (or over the
-        title bar) or the F12 window is open, and hides it otherwise."""
+        title bar) or the UI is shown, slides it up with the start zoom while the UI is to hide
+        when the zoom ends, and hides it otherwise."""
         if self.fullscreen:
             mouse_pos = WindowManager.get().get_mouse_position()
-            # print(mouse_pos)
-            ui_is_open = F12Window.has_instance()
+            slide = self.__ui.title_bar_slide() if self.__ui is not None else None
+            ui_is_open = self.__ui is not None and self.__ui.is_shown() and slide is None
 
             # REVIEW: The top edge is its first design unit (it was the first pixel row).
             if 0 <= mouse_pos[1] < 1 or ui_is_open:
-                self.title_bar.set_y(0)
+                # At x 0: windowed, it overlaps the side borders, which fullscreen has not.
+                self.title_bar.set_position((0, 0))
                 self.title_bar.set_width(self.width)
                 self.title_bar.set_visible(True)
                 # self.title_bar.set_width(1920)
+            elif slide is not None:
+                self.title_bar.set_position((0, -slide * self.title_bar.height))
+                self.title_bar.set_width(self.width)
+                self.title_bar.set_visible(slide < 1.0)
             elif self.title_bar.visible and 0 <= mouse_pos[1] < self.title_bar.height:
                 # We want to continue showing the title bar as long as the mouse cursor is
                 # hovering above it.
@@ -126,44 +133,14 @@ class FSUAEMainWindow(MainWindow):
         self.__update_fullscreen_title_bar()
 
     def on_resize(self) -> None:
-        # ww, wh = self.size
+        # The emulator window fills the client area; fsemu fits the picture in the emulation
+        # surface.
         ww, wh = self.width, self.height
-        print("on_resize, fit emulator video within", ww, wh)
-
-        # UAE_RECT - fullscreen positioning of output rect here
-
-        # border = 14 # (540 - 512 - 16) / 2
-        if self.fullscreen:
-            # border = (12 * wh) // 1080  # 12 px on 1080p, scale with resolution
-            border = 0
-        else:
-            border = 0
-
-        fit_w = ww
-        fit_h = wh - border * 2
-        off_x = 0
-        off_y = border
-
-        ratio = 4 / 3
-        ratio = 692 / 540
-        # ratio = 752 / 572
-
-        if fit_w / fit_h > ratio:
-            eh = fit_h
-            ew = eh * ratio
-        else:
-            ew = fit_w
-            eh = ew / ratio
-
-        ex = off_x + (fit_w - ew) // 2
-        ey = off_y + (fit_h - eh) // 2
-
-        # Nevermind, just override and stretch (adaption/fill is being moved to C code)
-        ex, ey, ew, eh = 0, 0, ww, wh
-
-        print("Emulator window at", (ex, ey), "size", (ew, eh))
-        self.emulator_window.move((ex, ey))
-        self.emulator_window.resize((ew, eh))
+        print("Emulator window at", (0, 0), "size", (ww, wh))
+        self.emulator_window.move((0, 0))
+        self.emulator_window.resize((ww, wh))
+        # The host window's size can come after the fullscreen state.
+        self.__update_fullscreen_title_bar()
 
         # main_window_size = self.get_size()
         # self.shortcuts_window.move(

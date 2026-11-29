@@ -78,9 +78,43 @@ def raise_surface(surface: object, /) -> None:
     top-levels in its band, an overlay in front of the overlays, a child or popup in front of its
     siblings. The request goes with the UI frame's record, applied after its other changes."""
 
+def raise_or_lower_surface(surface: object, /) -> None:
+    """The depth gadget: lowers a top-level as lower_surface when no top-level of its band in front
+    of it overlaps it, but keeping keyboard focus, else raises it as raise_surface, decided when
+    the request is applied, in order with the UI frame's raise requests. A child, popup or overlay
+    is raised."""
+
+def lower_surface(surface: object, /) -> None:
+    """Lowers the surface behind the others of its kind, as raise_surface raises it, in order with
+    the UI frame's raise requests. When a lowered top-level's tree has keyboard focus, focus moves
+    to the topmost focusable top-level in its band (itself when it is alone there)."""
+
+def set_drawn_rectangle(
+    surface: object, rectangle: tuple[float, float, float, float] | None, /
+) -> None:
+    """Sets where the surface is drawn in the host window, in its buffer pixels with sub-pixel
+    edges, its rectangle mapped onto it, or with None at its own rectangle, as by default. Visual
+    only."""
+
+def get_drawn_rectangle(surface: object, /) -> tuple[float, float, float, float] | None:
+    """The drawn rectangle set, or None. For tests."""
+
+def set_clip_rectangle(
+    surface: object, rectangle: tuple[float, float, float, float] | None, /
+) -> None:
+    """Sets the rectangle in the host window (buffer pixels, sub-pixel edges) outside which nothing
+    of the surface is drawn, or with None none, as by default. Visual only."""
+
+def get_clip_rectangle(surface: object, /) -> tuple[float, float, float, float] | None:
+    """The clip rectangle set, or None. For tests."""
+
 def set_translucent(surface: object, translucent: bool, /) -> None:
     """Sets whether the surface is translucent (blended with its content's alpha) or opaque, as by
     default."""
+
+def set_opacity(surface: object, opacity: float, /) -> None:
+    """Sets the surface's opacity, from 0 to 1 (clamped; 1 by default): its content's alpha (1 when
+    opaque) is multiplied by it."""
 
 def set_visible(surface: object, visible: bool, /) -> None:
     """Shows or hides the surface (hidden when created)."""
@@ -89,6 +123,39 @@ def set_focusable(surface: object, focusable: bool, /) -> None:
     """Sets whether a top-level's tree may take keyboard focus (not by default). Goes with the UI
     frame's record; a focused tree whose top-level is made unfocusable loses focus, which falls
     back to the topmost focusable top-level."""
+
+def set_raise_on_press(surface: object, raise_on_press: bool, /) -> None:
+    """Sets whether a press raises a top-level's tree (on by default); for other surfaces it does
+    not count. Goes with the UI frame's record."""
+
+def set_text_input(surface: object, text_input: bool, /) -> None:
+    """Sets whether the surface asks for text input (off by default): while it is the key target
+    and the emulation does not have the input, SDL's text input is on and the surface gets the text
+    as EVENT_TEXT_INPUT. Goes with the UI frame's record."""
+
+def set_text_input_area(
+    surface: object, area: tuple[int, int, int, int] | None, cursor: int = 0, /
+) -> None:
+    """Sets where the text being edited is in the surface ((x, y, width, height) in its buffer
+    pixels relative to it) and the caret's offset from the area's left edge, or with None nowhere,
+    as by default: while the surface is the key target with text input on, SDL's text input area
+    (by which the input method places its candidate window). Goes with the UI frame's record."""
+
+def set_pointer_shape(surface: object, shape: int, /) -> None:
+    """Sets the pointer's shape while the surface has pointer focus (one of the POINTER_SHAPE_
+    constants, fsapp.surfaceapi.v1.PointerShape; the default by default). Goes with the UI frame's
+    record.
+
+    Raises:
+        ValueError: If shape is not one of the POINTER_SHAPE_ constants.
+    """
+
+def set_clipboard_text(text: str, /) -> None:
+    """Puts the text on the host's clipboard (SDL's, on the main thread, soon)."""
+
+def request_clipboard_text(surface: object, /) -> None:
+    """Asks for the clipboard's text, which the surface gets as EVENT_CLIPBOARD_TEXT (after the text
+    set before it)."""
 
 def request_focus(surface: object, /) -> None:
     """Asks for keyboard focus for the surface's tree. The request goes with the UI frame's record
@@ -120,6 +187,9 @@ EVENT_POINTER_MOTION: Final[int]
 EVENT_POINTER_BUTTON: Final[int]
 EVENT_POINTER_WHEEL: Final[int]
 EVENT_OUTSIDE_CLICK: Final[int]
+EVENT_TEXT_INPUT: Final[int]
+EVENT_TEXT_EDITING: Final[int]
+EVENT_CLIPBOARD_TEXT: Final[int]
 DEVICE_KEYBOARD: Final[int]
 DEVICE_GAMEPAD: Final[int]
 ROLE_TOP_LEVEL: Final[int]
@@ -129,8 +199,30 @@ ROLE_OVERLAY: Final[int]
 BAND_BACKGROUND: Final[int]
 BAND_NORMAL: Final[int]
 BAND_PANEL: Final[int]
+BAND_CHROME: Final[int]
+PATH_MOVE_TO: Final[int]
+PATH_LINE_TO: Final[int]
+PATH_CUBIC_TO: Final[int]
+PATH_CLOSE: Final[int]
+PATH_RECTANGLE: Final[int]
+PATH_CIRCLE: Final[int]
+CAP_BUTT: Final[int]
+CAP_ROUND: Final[int]
+CAP_SQUARE: Final[int]
 SCALE_ONE: Final[int]
 SCALE_ANY: Final[int]
+POINTER_SHAPE_DEFAULT: Final[int]
+POINTER_SHAPE_TEXT: Final[int]
+POINTER_SHAPE_WAIT: Final[int]
+POINTER_SHAPE_CROSSHAIR: Final[int]
+POINTER_SHAPE_PROGRESS: Final[int]
+POINTER_SHAPE_NWSE_RESIZE: Final[int]
+POINTER_SHAPE_NESW_RESIZE: Final[int]
+POINTER_SHAPE_EW_RESIZE: Final[int]
+POINTER_SHAPE_NS_RESIZE: Final[int]
+POINTER_SHAPE_MOVE: Final[int]
+POINTER_SHAPE_NOT_ALLOWED: Final[int]
+POINTER_SHAPE_HAND: Final[int]
 
 _Clip = tuple[int, int, int, int] | None
 
@@ -190,6 +282,21 @@ def draw_filled_circle(
 ) -> None:
     """Draws a filled circle in the surface's buffer. It shows once committed."""
 
+def draw_path(
+    surface: object,
+    origin: tuple[float, float],
+    path: Sequence[tuple[float, ...]],
+    colour: tuple[int, int, int, int],
+    line_width: float,
+    cap: int,
+    clip: _Clip = None,
+    /,
+) -> None:
+    """Fills (line_width 0) or strokes the path, antialiased, in the surface's buffer, with origin
+    added to its positions. path is a sequence of commands, each one of the PATH_ constants and its
+    values (as fsapp-path.h's operations), and cap one of the CAP_ constants. A stroke is centred on
+    the path. It shows once committed."""
+
 def get_buffer(surface: object, /) -> memoryview:
     """The surface's buffer as a writable memoryview: premultiplied, bytes B, G, R, A, rows of
     width * 4 bytes. It is released at the end of the UI frame (using it then raises ValueError);
@@ -229,5 +336,6 @@ def take_events() -> list[tuple[Callable[..., object], int, int, tuple]]:
     (x, y, modifiers) for EVENT_POINTER_MOTION, (x, y, button, down, clicks, modifiers) for
     EVENT_POINTER_BUTTON, (x, y, dx, dy, modifiers) for EVENT_POINTER_WHEEL (positions in the
     surface's buffer pixels relative to it, or in pixels relative to the host window for its
-    handler), and () for the others. Events for surfaces without a handler or destroyed are left
-    out."""
+    handler), (text,) for EVENT_TEXT_INPUT and EVENT_CLIPBOARD_TEXT, (text, start, length) for
+    EVENT_TEXT_EDITING, and () for the others. Events for surfaces without a handler or destroyed
+    are left out."""

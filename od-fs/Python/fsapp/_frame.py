@@ -77,8 +77,6 @@ def frame2():
     events = fsapp_events.get()
     notification_service = EventService.instance()
     for event in events:
-        # if event["type"] != "UAE_CONFIG":
-        #     continue
         notification_service.broadcast(event)
 
     # The shortcuts registered from Python (_fsapp.register_shortcut) that were pressed, and the

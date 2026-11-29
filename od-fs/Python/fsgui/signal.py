@@ -6,7 +6,6 @@ logger = logging.getLogger(__name__)
 P = ParamSpec("P")
 
 
-# class Signal(Generic[P], Subscribable[P]):
 class Signal(Generic[P]):
     def __init__(self) -> None:
         self._listeners: list[Callable[P, None]] = []

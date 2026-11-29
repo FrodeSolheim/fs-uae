@@ -23,6 +23,12 @@ def init():
     fsgui_init()
     set_resource_dirs(fonts=fsapp.fonts_dirs, images=fsapp.images_dirs)
 
+    from fsuae.gui.theme import follow_system_theme
+
+    # FS-UAE's look, before the first window: the system's colour scheme (or FSUAE_APPEARANCE's),
+    # and again when the system's changes.
+    follow_system_theme()
+
     from app.app_init import app_init
 
     app_init()

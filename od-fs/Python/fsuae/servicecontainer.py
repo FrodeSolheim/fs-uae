@@ -7,6 +7,7 @@ from fsemu.inputportservice import InputPortService
 from fsuae.input.devicerobotservice import DeviceRobotService
 from fsuae.roms.romservice import ROMService
 from fsuae.services.pathservice import PathService
+from fsuae.services.settingsservice import SettingsService
 from fsuae.uaeconfigservice import UAEConfigService
 
 
@@ -32,6 +33,7 @@ class ServiceContainer:
     input_ports: InputPortService
     path: PathService
     rom: ROMService
+    settings: SettingsService
     uae_config: UAEConfigService
 
     def __init__(self) -> None:

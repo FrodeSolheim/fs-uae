@@ -17,6 +17,8 @@ class WidgetOrLayout:
     y: float = 0
     width: float = 0
     height: float = 0
+    # A hidden widget takes no space in its layout, is not drawn and gets no pointer events.
+    _hidden: bool = False
 
     def __init_subclass__(cls, **kwargs: Any):
         # print("__init_subclass begin", cls, kwargs)
@@ -40,7 +42,7 @@ class WidgetOrLayout:
 
     def __init__(
         self,
-        parent: "WidgetOrLayout",
+        parent: "WidgetOrLayout | None",
         *,
         expand: ExpandParam = False,
         size: SizeParam = None,
@@ -87,6 +89,10 @@ class WidgetOrLayout:
     def fill(self, fill: bool = True) -> Self:
         self._fill = fill
         return self
+
+    def fills_row_height(self) -> bool:
+        """Whether the item is as high as a horizontal layout it is in, as if it filled it."""
+        return False
 
     def get_position(self) -> Position:
         return (self.x, self.y)

@@ -1,8 +1,9 @@
 from typing import Any, Callable, Self
 
+from .font import Font
+from .theme import FlatStyle
 from .types import Size
 from .widget import Widget
-from .widgetpainter import WidgetPainter
 
 
 class BaseButton(Widget):
@@ -71,9 +72,20 @@ class Button(BaseButton):
         on_activate: Callable[[], None] | None = None,
         parent: Widget | None = None,
         size: Size | None = None,
+        font: Font | None = None,
+        style: FlatStyle | None = None,
+        padding: float | None = None,
     ) -> None:
+        """With a style, the button has the flat look (FlatStyle) instead of the button images.
+        padding is the space beside the text (by default the theme's control_padding, when the
+        button is made)."""
         super().__init__(on_activate=on_activate, parent=parent, size=size)
-        self.padding = (0, 16, 0, 16)
+        if font is not None:
+            self.font = font
+        self._flat = style
+        if padding is None:
+            padding = self.theme.control_padding
+        self.padding = (0, padding, 0, padding)
 
         self.text = text
 
@@ -81,25 +93,31 @@ class Button(BaseButton):
         # # style manager / style service?
         # # or cache in static class methods
 
-        # self.normal_image = Image.from_resource("widgets/button.9p.png")
+        # self.normal_image = Image.from_resource("Widgets/button.9p.png")
         # self.pressed_image = Image.from_resource(
-        #     "widgets/button-pressed.9p.png"
+        #     "Widgets/button-pressed.9p.png"
         # )
 
     def calculate_min_height(self, width: float) -> float:
-        return 28
+        return self._flat.height if self._flat is not None else self.theme.control_height
 
     def calculate_min_width(self) -> float:
         tw, _ = self.font.measure_text(self.text)
-        return tw + self.padding[1] + self.padding[3]
+        width = tw + self.padding[1] + self.padding[3]
+        return width if self._min_width is None else max(width, self._min_width)
 
     # def get_text(self) -> str:
     #     return self.text
 
     def on_paint(self) -> None:
         dc = self.create_dc()
-        painter = WidgetPainter(self, dc)
-        painter.paint_button((0, 0), self.size)
+        theme = self.theme
+        if self._flat is not None:
+            pressed = self.enabled and self.is_mouse_pressed() and self.is_mouse_hovering()
+            theme.paint_flat_box(dc, self.size, self._flat, enabled=self.enabled, pressed=pressed)
+            dc.set_text_colour(theme.flat_text_colour(self._flat, self.enabled))
+        else:
+            theme.paint_button(dc, (0, 0), self.size, enabled=self.enabled, pressed=self.pressed)
 
         # pressed = self.is_pressed()
         # hover = self.is_mouse_hovering()

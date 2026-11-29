@@ -1,274 +1,152 @@
-import logging
-from dataclasses import dataclass
-from typing import Callable, Generic, ParamSpec, Protocol, TypeVar, cast, runtime_checkable
+"""fsgui's reactive code: a Var holds a value and emits its changed signal when the value changes,
+map computes a value from one, a Property is a widget's value that can be bound to a Var, and
+Connections keeps a widget's or a service's listeners (Widget.on) until it is closed. Events are
+Signals (signal.py)."""
 
-# , runtime_checkable
+from typing import Any, Callable, Generic, ParamSpec, TypeVar, overload
 
-logger = logging.getLogger(__name__)
+from .signal import Signal
 
-T = TypeVar("T")  # the value type carried by this Var
-
-U = TypeVar("U")  # the value type carried by this Var
-
-# R = TypeVar("R")
-
+T = TypeVar("T")
+U = TypeVar("U")
 P = ParamSpec("P")
-T_co = TypeVar("T_co", covariant=True)
-
-
-@runtime_checkable
-class Subscribable(Protocol[P]):
-    def connect(self, listener: Callable[P, None], /) -> None: ...
-    def disconnect(self, listener: Callable[P, None], /) -> None: ...
-
-
-# @runtime_checkable
-# class State(Subscribable[T_co]):
-#     @property
-#     def value(self) -> T_co: ...
-
-
-@runtime_checkable
-class State(Protocol[T_co]):
-    """Value + stream: has a current snapshot and notifies on change."""
-
-    @property
-    def value(self) -> T_co: ...
-    def connect(self, listener: Callable[[T_co], None]) -> None: ...
-    def disconnect(self, listener: Callable[[T_co], None]) -> None: ...
-
-
-@runtime_checkable
-class Observable0(Protocol):
-    """0-arg event/signal: no snapshot, just notifications."""
-
-    def connect(self, listener: Callable[[], None]) -> None: ...
-    def disconnect(self, listener: Callable[[], None]) -> None: ...
-
-
-# Same as subscribable (almost) T vs T_co
-class Observable1(Protocol[T_co]):
-    def connect(self, listener: Callable[[T_co], None]) -> None: ...
-    def disconnect(self, listener: Callable[[T_co], None]) -> None: ...
 
 
 class Var(Generic[T]):
+    """A single value with a single owner; changed is emitted with the new value when it changes."""
+
     def __init__(self, value: T) -> None:
-        self._value: T = value
-        self._listeners: list[Callable[[T], None]] = []
-        self._changed_view: _ChangedView[T] | None = None
+        self._value = value
+        self.changed: Signal[[T]] = Signal()
 
     @property
     def value(self) -> T:
         return self._value
 
-    def connect(self, listener: Callable[[T], None]) -> None:
-        self._listeners.append(listener)
-
-    def disconnect(self, listener: Callable[[T], None]) -> None:
-        self._listeners.remove(listener)
-
     def set(self, value: T) -> None:
+        self._assign(value)
+
+    def map(self, transform: Callable[[T], U]) -> "Var[U]":
+        """A value computed from this one, read-only."""
+        return _Mapped(self, transform)
+
+    def _assign(self, value: T) -> None:
         if value == self._value:
             return
         self._value = value
-        for listener in list(self._listeners):
-            listener(value)
+        self.changed.emit(value)
 
-    # nice ergonomic API
-    def map(self, f: Callable[[T], U]) -> "MappedVar[U, T]":
-        return MappedVar(self, f)
+
+class _WatchedSignal(Signal[P]):
+    """A signal that tells its owner when it gains its first listener and loses its last."""
+
+    def __init__(self, on_first: Callable[[], None], on_last: Callable[[], None]) -> None:
+        super().__init__()
+        self._on_first = on_first
+        self._on_last = on_last
+
+    def connect(self, listener: Callable[P, None]) -> None:
+        first = self.count_listeners() == 0
+        super().connect(listener)
+        if first:
+            self._on_first()
+
+    def disconnect(self, listener: Callable[P, None]) -> None:
+        super().disconnect(listener)
+        if self.count_listeners() == 0:
+            self._on_last()
+
+
+class _Mapped(Var[U], Generic[T, U]):
+    """A value computed from a source, listening to the source only while it has listeners itself,
+    so that nothing is left listening when they are gone."""
+
+    def __init__(self, source: Var[T], transform: Callable[[T], U]) -> None:
+        super().__init__(transform(source.value))
+        self._source = source
+        self._transform = transform
+        self.changed = _WatchedSignal(self._attach, self._detach)
 
     @property
-    def changed(self) -> Observable0:
-        """Zero-arg event view for methods like `refresh`."""
-        if self._changed_view is None:
-            self._changed_view = _ChangedView(self)
-        return self._changed_view
+    def value(self) -> U:
+        if self.changed.count_listeners() == 0:
+            return self._transform(self._source.value)
+        return self._value
 
-
-class _ChangedView(Generic[T]):
-    """Adapter: State[T] -> Observable0 (keeps listener->wrapper map for proper disconnect)."""
-
-    def __init__(self, src: State[T]) -> None:
-        self._src = src
-        self._wrappers: dict[Callable[[], None], Callable[[T], None]] = {}
-
-    def connect(self, listener: Callable[[], None]) -> None:
-        def wrapper(_: T) -> None:
-            listener()
-
-        self._wrappers[listener] = wrapper
-        self._src.connect(wrapper)
-
-    def disconnect(self, listener: Callable[[], None]) -> None:
-        wrapper = self._wrappers.pop(listener)
-        self._src.disconnect(wrapper)
-
-
-class MappedVar(Var[T], Generic[T, U]):
-    """
-    A Var[T] that mirrors a Var[U] through a transform U -> T.
-    It (re)subscribes to the source when it has listeners, and detaches when it doesn't.
-    """
-
-    def __init__(self, source: Var[U], transform: Callable[[U], T]) -> None:
-        super().__init__(transform(source.value))
-        self._source: Var[U] = source
-        self._transform: Callable[[U], T] = transform
-        self._attached: bool = False
-        self._attach()  # eager subscribe; optional
-
-    # --- subscription management to the source ---
+    def set(self, value: U) -> None:
+        raise TypeError("A mapped value follows its source")
 
     def _attach(self) -> None:
-        if not self._attached:
-            self._source.connect(self._on_source)
-            self._attached = True
+        self._value = self._transform(self._source.value)
+        self._source.changed.connect(self._follow)
 
     def _detach(self) -> None:
-        if self._attached:
-            self._source.disconnect(self._on_source)
-            self._attached = False
+        self._source.changed.disconnect(self._follow)
 
-    # Keep the same typed signature as Var[T]
-    def connect(self, listener: Callable[[T], None]) -> None:  # override
-        # ensure we’re listening to source if (re)gaining listeners
-        if not self._attached:
-            self._attach()
-        super().connect(listener)
-
-    def disconnect(self, listener: Callable[[T], None]) -> None:  # override
-        super().disconnect(listener)
-        # if nobody listens to the filtered var, detach from source
-        if not self._listeners:
-            self._detach()
-
-    # --- source callback ---
-
-    def _on_source(self, value: U) -> None:
-        self.set(self._transform(value))
-
-
-class Emitter(Generic[P], Subscribable[P]):
-    def __init__(self) -> None:
-        self.listeners: list[Callable[P, None]] = []
-
-    def connect(self, f: Callable[P, None]) -> None:
-        self.listeners.append(f)
-
-    def disconnect(self, f: Callable[P, None]) -> None:
-        self.listeners.remove(f)
-
-    def emit(self, *args: P.args, **kwargs: P.kwargs) -> None:
-        for listener in list(self.listeners):
-            listener(*args, **kwargs)
-
-
-# a = StrVar()
-
-# def fil(value: str) -> bool:
-#     return False
-
-
-# b = MappedVar(a, fil)
-
-# def accept(v: Var[bool]):
-#     pass
-
-# accept(a)
-# accept(b)
-
-# --------------------------------------------------------------------------------------------------
-# Move to binding.py file?
-
-
-@dataclass
-class _Binding(Generic[T]):
-    state: State[T]
-    listener: Callable[[T], None]
-
-
-def noop(_: object) -> None:
-    pass
-
-
-class BindingSlot(Generic[T]):
-    def __init__(self, apply: Callable[[T], None]) -> None:
-        self._apply = apply
-        self._binding: _Binding[T] | None = None
-
-    def is_bound(self):
-        return self._binding is not None
-
-    def set(self, value: T | State[T]) -> None:
-        # tear down existing binding
-        if self._binding:
-            self._binding.state.disconnect(self._binding.listener)
-            self._binding = None
-
-        # bind or apply. Note: generic Protocol + isinstance loses T; cast to restore.
-        if isinstance(value, State):
-            state = cast(State[T], value)
-            state.connect(self._apply)
-            self._binding = _Binding(state, self._apply)
-            self._apply(state.value)  # immediate
-        else:
-            self._apply(value)
-
-    def destroy(self) -> None:
-        if self._binding:
-            self._binding.state.disconnect(self._binding.listener)
-            self._binding = None
-
-        # Remove the self._apply reference to ensure no reference cycle issues if __del__ is
-        # being used somewhere.
-        self._apply = noop
-        # self._apply = cast(Callable[[T], None], _noop)
+    def _follow(self, value: T) -> None:
+        self._assign(self._transform(value))
 
 
 class Property(Var[T]):
-    def __init__(self, initial: T) -> None:
-        super().__init__(initial)
-        self._slot = BindingSlot[T](self._update_from_binding)
-        # self.change = Emitter[T]()
+    """A widget's value: set by the program, or bound to a Var that it then follows until unbound.
+    Setting a bound property is an error."""
 
-    def _update_from_binding(self, value: T) -> None:
-        # Use Var's set method but bypass the binding slot to avoid cycles
-        super().set(value)
+    def __init__(self, value: T) -> None:
+        super().__init__(value)
+        self._source: Var[T] | None = None
 
     @property
-    def is_bound(self):
-        return self._slot.is_bound()
+    def is_bound(self) -> bool:
+        return self._source is not None
 
-    # FIXME: Move to Var?
-    def bind(self, value: State[T]) -> None:
-        """Bind this property to a reactive source."""
-        self._slot.set(value)
+    def bind(self, source: Var[T]) -> None:
+        self.unbind()
+        self._source = source
+        source.changed.connect(self._assign)
+        self._assign(source.value)
 
-    # FIXME: bind vs set - maybe set should not accept State? or just take the current value
-    # from state?
+    def unbind(self) -> None:
+        if self._source is not None:
+            self._source.changed.disconnect(self._assign)
+            self._source = None
 
-    # def set(self, value: T | State[T]) -> None:
     def set(self, value: T) -> None:
-        """XXX - Bind this property to a literal value or reactive source."""
-
-        # if self.is_bound:
-        #    # print("FIXME: Bound value, emitting change value")
-        #    # self.change.emit(value)
-        #
-        # else:
-        self._slot.set(value)
-
-    def destroy(self) -> None:
-        self._slot.destroy()
+        if self._source is not None:
+            raise RuntimeError("A bound property is set by its source; unbind it first")
+        self._assign(value)
 
 
-# Var - Variable with connect/disconnect methods so anyone can subscribe to changes
-# Property - Is a Var, so subscribers can listen for changes. In addition, the property can be
-#            bound to other Var-s and reflect changes in their values.
+class Connections:
+    """Listeners connected to Vars and signals, all disconnected by close()."""
 
-# FIXME: property - event that only says
-# FIXME: property.changed0 - event that only says
-# FIXME: property.change - event with new desired value?
-### FIXME: property.changed - event with new desired value?
+    def __init__(self) -> None:
+        self._connections: list[tuple[Signal[...], Callable[..., None]]] = []
+
+    @overload
+    def on(
+        self, source: Var[T], listener: Callable[[T], None], /, *, immediate: bool = False
+    ) -> None: ...
+
+    @overload
+    def on(self, source: Signal[P], listener: Callable[P, None], /) -> None: ...
+
+    def on(
+        self,
+        source: Var[Any] | Signal[...],
+        listener: Callable[..., None],
+        /,
+        *,
+        immediate: bool = False,
+    ) -> None:
+        """Connects the listener to a signal, or to a Var's changed signal; immediate calls it with
+        the Var's value at once."""
+        signal = source.changed if isinstance(source, Var) else source
+        signal.connect(listener)
+        self._connections.append((signal, listener))
+        if immediate and isinstance(source, Var):
+            listener(source.value)
+
+    def close(self) -> None:
+        for signal, listener in self._connections:
+            signal.disconnect(listener)
+        self._connections.clear()

@@ -3,14 +3,18 @@
 Turns a WHDLoad archive into a run directory with a bootable hard drive (`DH0`) and the `.uae`
 configuration for an expanded A1200 that boots it straight into WHDLoad.
 
-The single entry point is `prepare_whdload_run`. This module has no GUI, emulator or global-state
-dependencies (only the bundled `lhafile` package, which needs `lzhlib`), so it can be used and
-tested under a plain Python interpreter (the tests are in `od-fs/tests/whdload`).
+The entry points are `prepare_whdload_run` and `prepare_whdload_drive` (the hard drive only, for a
+configuration that gives the model and Kickstart, and the WHDLoad arguments), and
+`detect_whdload_arguments` (the slave and arguments a configuration saves as `whdload_args`).
+This module has no GUI, emulator or global-state dependencies (only the bundled `lhafile` package,
+which needs `lzhlib`), so it can be used and tested under a plain Python interpreter (the tests are
+in `od-fs/tests/whdload`).
 """
 
 import hashlib
 import logging
 import os
+import re
 import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -22,8 +26,11 @@ from fsuae.whdload.amigaicon import AmigaIconError, read_tool_types
 
 logger = logging.getLogger(__name__)
 
-# Bundled files, relative to the resources directory.
-WHDLOAD_RESOURCE = ("WHDLoad", "18.5")
+# Bundled files, relative to the resources directory. The WHDLoad executables are one file per
+# version in WHDLOAD_RESOURCE_DIR, named after the version (Resources/WHDLoad/README.md).
+WHDLOAD_RESOURCE_DIR = "WHDLoad"
+# The WHDLoad version a run uses when the configuration chooses none, as in FS-UAE Launcher.
+DEFAULT_WHDLOAD_VERSION = "18.5"
 UAE_CONFIGURATION_RESOURCE = ("UAE", "uae-configuration")
 # The unmodified SKick archive. Its license only allows redistribution in a totally unchanged
 # state, so the relocation tables are extracted from it at run time (see Resources/SKick).
@@ -170,6 +177,16 @@ class WHDLoadRun:
     slave: str
 
 
+@dataclass(frozen=True)
+class WHDLoadDrive:
+    """The hard drive of a run, prepared without a configuration."""
+
+    # The populated hard drive directory (`DH0` in the run directory).
+    hard_drive_dir: str
+    # The chosen slave, as an Amiga path relative to the root of the hard drive.
+    slave: str
+
+
 class WHDLoadRunError(Exception):
     """Base class for errors that prevent a WHDLoad archive from being started.
 
@@ -196,6 +213,23 @@ class KickstartMissingError(WHDLoadRunError):
     def __init__(self, kickstart: Kickstart) -> None:
         super().__init__(f"{kickstart.name} is needed but was not found (SHA-1 {kickstart.sha1})")
         self.kickstart = kickstart
+
+
+class SlaveNotFoundError(WHDLoadRunError):
+    """The WHDLoad arguments name a slave that is not in the archive."""
+
+    def __init__(self, archive_path: str, slave: str) -> None:
+        super().__init__(f"{archive_path} has no slave {slave} (the WHDLoad arguments name it)")
+        self.archive_path = archive_path
+        self.slave = slave
+
+
+class WHDLoadVersionMissingError(WHDLoadRunError):
+    """The WHDLoad version the configuration chooses is not one FS-UAE has."""
+
+    def __init__(self, version: str) -> None:
+        super().__init__(f"WHDLoad {version} is not available")
+        self.version = version
 
 
 class DamagedArchiveError(WHDLoadRunError):
@@ -227,13 +261,97 @@ def prepare_whdload_run(
     `WHDLoadRunError`. All are `WHDLoadRunError`s. On any error, nothing written to `run_dir` is
     left behind.
     """
-    logger.info("Preparing WHDLoad run of %s in %s", archive_path, run_dir)
-    roms = list(roms)
+    drive, kickstart_path = _prepare(
+        archive_path, run_dir, roms, resources_dir, KICKSTART_310_A1200
+    )
+    assert kickstart_path is not None
+    config = _config(kickstart_path, drive.hard_drive_dir)
+    return WHDLoadRun(hard_drive_dir=drive.hard_drive_dir, config=config, slave=drive.slave)
+
+
+def prepare_whdload_drive(
+    archive_path: str,
+    run_dir: str,
+    roms: Iterable[KickstartROM],
+    resources_dir: str,
+    arguments: str | None = None,
+    *,
+    preload: bool = True,
+    whdload_version: str = "",
+) -> WHDLoadDrive:
+    """Prepare the hard drive of a WHDLoad run, for a configuration that gives the rest (the model
+    and its Kickstart): as `prepare_whdload_run`, without its configuration, and so without
+    needing a Kickstart (the Kickstart copies for WHDLoad are copied when found).
+
+    `arguments` are the configuration's WHDLoad arguments (`whdload_args`, as FS-UAE Launcher's):
+    the slave, a file name found anywhere on the drive or a path from its root, then WHDLoad's
+    arguments. WHDLoad runs from the slave's directory, with PRELOAD added when they do not have it
+    and `preload` is true (FS-UAE Launcher's `whdload_preload`). A slave that is not in the archive
+    raises `SlaveNotFoundError` before anything is written. None chooses as `prepare_whdload_run`
+    does.
+
+    `whdload_version` is the WHDLoad version to install ("" for DEFAULT_WHDLOAD_VERSION); one that
+    `whdload_versions` does not list raises `WHDLoadVersionMissingError` before anything is
+    written."""
+    drive, _ = _prepare(
+        archive_path, run_dir, roms, resources_dir, None, arguments, preload, whdload_version
+    )
+    return drive
+
+
+def whdload_versions(resources_dir: str) -> list[str]:
+    """The WHDLoad versions FS-UAE has, oldest first: the bundled executables."""
+    try:
+        names = os.listdir(os.path.join(resources_dir, WHDLOAD_RESOURCE_DIR))
+    except OSError:
+        return []
+    versions = [name for name in names if re.fullmatch(r"\d+(\.\d+)*", name)]
+    return sorted(versions, key=lambda version: [int(part) for part in version.split(".")])
+
+
+def detect_whdload_arguments(archive_path: str) -> str:
+    """The WHDLoad arguments to save for a WHDLoad archive (`whdload_args`): the slave and the
+    arguments `prepare_whdload_run` would run it with. The slave is the name the icon gives it (or
+    its file name), or its path from the archive's root when another slave has the same name.
+
+    Raises `NotAWHDLoadArchiveError` or `DamagedArchiveError` as `prepare_whdload_run` does, and
+    `OSError` when the archive cannot be opened."""
     with open(archive_path, "rb") as f:
         archive = _Archive(archive_path, f)
         _check_whdload_archive(archive)
         choice = _choose_slave(archive)
-        kickstart_path = _find_kickstart(roms, KICKSTART_310_A1200)
+        names = [_name(path).lower() for path in _slaves(archive)]
+    first, *rest = choice.arguments
+    if names.count(_name(choice.slave).lower()) > 1:
+        first = _quote(choice.slave)
+    return " ".join([first, *rest])
+
+
+def _prepare(
+    archive_path: str,
+    run_dir: str,
+    roms: Iterable[KickstartROM],
+    resources_dir: str,
+    kickstart: Kickstart | None,
+    arguments: str | None = None,
+    preload: bool = True,
+    whdload_version: str = "",
+) -> tuple[WHDLoadDrive, str | None]:
+    """The hard drive, and the path of `kickstart` (looked up before anything is written)."""
+    logger.info("Preparing WHDLoad run of %s in %s", archive_path, run_dir)
+    roms = list(roms)
+    whdload_version = whdload_version or DEFAULT_WHDLOAD_VERSION
+    if whdload_version not in whdload_versions(resources_dir):
+        raise WHDLoadVersionMissingError(whdload_version)
+    logger.info("WHDLoad version: %s", whdload_version)
+    with open(archive_path, "rb") as f:
+        archive = _Archive(archive_path, f)
+        _check_whdload_archive(archive)
+        if arguments is None:
+            choice = _choose_slave(archive)
+        else:
+            choice = _given_slave(archive, arguments, preload)
+        kickstart_path = _find_kickstart(roms, kickstart) if kickstart is not None else None
         relocation_tables = _read_relocation_tables(os.path.join(resources_dir, *SKICK_RESOURCE))
         kickstart_copies = _find_kickstart_copies(roms)
 
@@ -245,7 +363,9 @@ def prepare_whdload_run(
                 else:
                     drive.write_file(member.path, archive.read(member), member.comment)
 
-            drive.copy_file("C/WHDLoad", os.path.join(resources_dir, *WHDLOAD_RESOURCE))
+            drive.copy_file(
+                "C/WHDLoad", os.path.join(resources_dir, WHDLOAD_RESOURCE_DIR, whdload_version)
+            )
             drive.copy_file(
                 "C/uae-configuration", os.path.join(resources_dir, *UAE_CONFIGURATION_RESOURCE)
             )
@@ -263,9 +383,9 @@ def prepare_whdload_run(
             shutil.rmtree(drive.root, ignore_errors=True)
             raise
 
-    config = _config(kickstart_path, drive.root)
-    slave = drive.amiga_path(choice.slave)
-    return WHDLoadRun(hard_drive_dir=drive.root, config=config, slave=slave)
+    return WHDLoadDrive(
+        hard_drive_dir=drive.root, slave=drive.amiga_path(choice.slave)
+    ), kickstart_path
 
 
 # --------------------------------------------------------------------------------------------------
@@ -376,8 +496,7 @@ def _choose_slave(archive: _Archive) -> _SlaveChoice:
     icon's tool types as arguments. Otherwise the slave with the fewest path components, then the
     first in case-insensitive alphabetical order, with `<slave> PRELOAD`.
     """
-    slaves = [m.path for m in archive.members if not m.is_dir and m.path.lower().endswith(".slave")]
-    slaves.sort(key=lambda path: (path.count("/"), path.lower()))
+    slaves = _slaves(archive)
     icons = _slave_icons(archive, {path.lower(): path for path in slaves})
 
     if len(icons) == 1:
@@ -400,6 +519,56 @@ def _choose_slave(archive: _Archive) -> _SlaveChoice:
     logger.info("WHDLoad slave: %s (%s; slaves found: %s)", choice.slave, rule, ", ".join(slaves))
     logger.info("WHDLoad arguments: %s", " ".join(choice.arguments))
     return choice
+
+
+def _slaves(archive: _Archive) -> list[str]:
+    """The archive's slaves, as archive paths: those with the fewest path components first, then in
+    case-insensitive alphabetical order."""
+    slaves = [m.path for m in archive.members if not m.is_dir and m.path.lower().endswith(".slave")]
+    slaves.sort(key=lambda path: (path.count("/"), path.lower()))
+    return slaves
+
+
+def _given_slave(archive: _Archive, arguments: str, preload: bool) -> _SlaveChoice:
+    """The slave and WHDLoad arguments a configuration gives (`whdload_args`): the first argument
+    names the slave, by file name anywhere in the archive (the first of `_slaves` with that name,
+    any case) or by its path from the root (with a "/"). PRELOAD is added when `preload` is true
+    and the arguments do not have it, as FS-UAE Launcher did."""
+    slave_arg, rest = _split_first_argument(arguments.strip())
+    wanted = slave_arg.strip("/").lower()
+    for slave in _slaves(archive):
+        if (slave.lower() if "/" in wanted else _name(slave).lower()) == wanted:
+            break
+    else:
+        raise SlaveNotFoundError(archive.archive_path, slave_arg)
+    if preload and "PRELOAD" not in rest.upper().split():
+        rest = f"{rest} PRELOAD".strip()
+    choice = _SlaveChoice(slave, _parent(slave), [_quote(_name(slave)), *([rest] if rest else [])])
+    logger.info("WHDLoad slave: %s (the WHDLoad arguments name %s)", slave, slave_arg)
+    logger.info("WHDLoad arguments: %s", " ".join(choice.arguments))
+    return choice
+
+
+def _split_first_argument(arguments: str) -> tuple[str, str]:
+    """The first argument (unquoted: AmigaDOS quotes, with `*` as the escape character inside them)
+    and the rest as it is."""
+    if not arguments.startswith('"'):
+        first, _, rest = arguments.partition(" ")
+        return first, rest.strip()
+    first = ""
+    index = 1
+    while index < len(arguments):
+        character = arguments[index]
+        if character == "*" and index + 1 < len(arguments):
+            first += arguments[index + 1]
+            index += 2
+            continue
+        if character == '"':
+            index += 1
+            break
+        first += character
+        index += 1
+    return first, arguments[index:].strip()
 
 
 def _slave_icons(archive: _Archive, slaves: dict[str, str]) -> list[_SlaveIcon]:
@@ -689,7 +858,8 @@ def _startup_sequence(directory: str, arguments: list[str]) -> bytes:
 
 
 def _config(kickstart_path: str, hard_drive_dir: str) -> str:
-    """Raw UAE options for an expanded A1200 booting from the hard drive.
+    """Raw UAE options for an expanded A1200 booting from the hard drive: cycle-exact, with 24-bit
+    addressing and 8 MB Zorro II fast memory, as `WHDLOAD_OPTIONS` in `uae/config/settings.py`.
 
     Game ports are left out, so FS-UAE's defaults apply. Order matters: `cpu_model` resets
     `fpu_model`.
@@ -699,14 +869,14 @@ def _config(kickstart_path: str, hard_drive_dir: str) -> str:
         ("chipset_compatible", "A1200"),
         ("cpu_model", "68020"),
         ("fpu_model", "0"),
-        ("cpu_24bit_addressing", "false"),
+        ("cpu_24bit_addressing", "true"),
         ("cachesize", "0"),
         ("cpu_compatible", "true"),
-        ("cycle_exact", "false"),
+        ("cycle_exact", "true"),
         ("chipmem_size", "4"),
         ("bogomem_size", "0"),
-        ("fastmem_size", "0"),
-        ("z3mem_size", "32"),
+        ("fastmem_size", "8"),
+        ("z3mem_size", "0"),
         ("kickstart_rom_file", kickstart_path),
         ("filesystem2", f"rw,DH0:{VOLUME_NAME}:{hard_drive_dir},0"),
     ]

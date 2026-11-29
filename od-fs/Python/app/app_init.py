@@ -1,6 +1,5 @@
 import atexit
 import logging
-import os
 import sys
 
 import _fsapp_channel  # type: ignore
@@ -10,55 +9,42 @@ from fsapp.eventservice import EventService
 from fsapp.timerservice import TimerService
 from fsemu.inputdeviceservice import InputDeviceService
 from fsemu.inputportservice import InputPortService
+from fsemu.pause import Pause
 from fsgui.windowmanager import WindowManager
+
+# from fsuae.input.inputdevicewindow import InputDeviceWindow
+from fsuae import hardware, testoptions
 from fsuae.amigacontext import AmigaContext
-from fsuae.f12window import F12Window
+from fsuae.configwindow import ConfigurationWindow
 from fsuae.fsuaemainwindow import FSUAEMainWindow
 from fsuae.gui.inputgrabnotification import InputGrabNotification
 from fsuae.gui.notificationservice import NotificationService
 from fsuae.gui.notificationtype import NotificationType
+from fsuae.gui.theme import follow_settings
 from fsuae.input.devicerobotservice import DeviceRobotService
-
-# from fsuae.input.inputdevicewindow import InputDeviceWindow
-from fsuae.messages import (
-    FSUAE_MESSAGES_ADD_ROM,
-    FSUAE_MESSAGES_EARLY_STOP,
-    FSUAE_MESSAGES_RESTART_WITH_CONFIG,
-    post_fsuae_message,
-    set_fsuae_channel,
-    # process_fsuae_messages,
-)
+from fsuae.messages import set_fsuae_channel
+from fsuae.multiview import can_open as multiview_can_open
+from fsuae.multiview.multiviewwindow import open_file as open_in_multiview
 from fsuae.roms.romservice import ROMService
-from fsuae.rundirectory import create_run_dir, delete_run_dir, remove_stale_run_dirs
+from fsuae.rundirectory import remove_stale_run_dirs
+from fsuae.screenshots import follow_screenshots_output_dir
 from fsuae.servicecontainer import ServiceContainer
 from fsuae.services.pathservice import PathService
+from fsuae.services.settingsservice import SettingsService
+from fsuae.startconfig import is_emulation_started
 from fsuae.svgicon import SvgIcon
 from fsuae.uaeconfigservice import UAEConfigService
-from fsuae.whdload.runpreparation import (
-    DamagedArchiveError,
-    KickstartMissingError,
-    NotAWHDLoadArchiveError,
-    WHDLoadRunError,
-    prepare_whdload_run,
-)
 from fsuae.workspace import init_fsuae_workspace
-from uae.options.blacklisted import blacklisted_uae_options
 
+from app import testedits, testlaunches
+from app.dropfiles import DroppedFiles
+from app.launch import StartError, show_start_error, start_uae_file, start_whdload_archive
+from app.maindock import setup_dock
 from app.map_ports import map_ports
+from app.startzoom import StartZoom
+from app.uiwindows import UIWindows
 
 logger = logging.getLogger(__name__)
-
-# Width of error notifications (the description is wrapped to fit).
-ERROR_NOTIFICATION_WIDTH = 560
-
-
-class StartError(Exception):
-    """The file given on the command line cannot be started; shown as an error notification."""
-
-    def __init__(self, title: str, description: str) -> None:
-        super().__init__(f"{title}: {description}")
-        self.title = title
-        self.description = description
 
 
 def on_exit() -> None:
@@ -98,7 +84,11 @@ def app_init() -> None:
     services.input_devices = InputDeviceService(services.event).set_instance()
     # PortService? Maybe to generic
     services.input_ports = InputPortService().set_instance()
-    services.path = PathService().set_instance()
+    services.path = PathService(_fsuae_main.get_directories()).set_instance()
+    services.settings = SettingsService(services.path.settings_file).set_instance()
+    follow_screenshots_output_dir(services.settings, fsemu.set_screenshots_output_dir)
+    # The appearance setting chooses the theme from now on, before the first UI frame.
+    follow_settings(services.settings)
     services.rom = ROMService(services.path)
 
     # Remove run directories left behind by sessions that did not end cleanly (crashes). Only
@@ -111,45 +101,46 @@ def app_init() -> None:
 
     services.rom.scan_kickstart_dirs()
 
+    # Into the core's ROM list here, on the UI thread, before the emulation thread starts, so the
+    # configuration window finds the base models' ROMs before anything runs.
     for rom in services.rom.roms:
-        post_fsuae_message(FSUAE_MESSAGES_ADD_ROM, f"{rom.crc32},{rom.sha1},{rom.path}")
+        hardware.add_rom(rom.path, rom.crc32)
 
-    # A WHDLoad archive is prepared before emulation starts. Its config is handed over among the
-    # early messages, which the emulation thread processes before starting the emulation core, so
-    # the core starts directly with it (instead of booting the default machine and restarting).
-    # If it cannot be started, no emulation is started at all, and an error notification is shown
-    # instead (further down, once the notification service exists). The user closes FS-UAE.
+    # fsemu's pause state, followed from now on, for the session window.
+    pause = Pause(services.event).set_instance()
+
+    # Set up before a file given on the command line is started: every Start hides the UI.
+    start_zoom = StartZoom(_main_window.emulator_window, services.event)
+    ui = UIWindows.setup(_main_window.emulator_window, pause, start_zoom=start_zoom)
+    _main_window.follow_ui(ui)
+    setup_dock(ui)
+    DroppedFiles(ui, services.event)
+
+    # A file given on the command line is started at once: a WHDLoad archive in a new configuration
+    # for it, as the configuration window's menu opens one, and a .uae file as the configuration
+    # window opens one.
+    # Its config is handed to the emulation thread before it starts, so the core starts directly
+    # with it. Otherwise nothing is started: the user starts a configuration from the configuration
+    # window. If the file cannot be started (also when it does not exist), an
+    # error notification is shown (further down, once the notification service exists).
+    # A file MultiView can show (a picture, recognised by its contents) is not started but shown,
+    # further down, in place of the configuration window.
     start_error: StartError | None = None
+    multiview_path: str | None = None
     last_arg = sys.argv[-1]
-    if last_arg.lower().endswith(".lha"):
-        try:
-            whdload_config = prepare_whdload_archive(last_arg, services)
-        except StartError as e:
-            start_error = e
-        else:
-            post_fsuae_message(FSUAE_MESSAGES_RESTART_WITH_CONFIG, whdload_config)
+    try:
+        if last_arg.lower().endswith(".lha"):
+            start_whdload_archive(last_arg)
+        elif last_arg.endswith(".uae"):
+            start_uae_file(last_arg)
+        elif len(sys.argv) > 1 and multiview_can_open(last_arg):
+            multiview_path = last_arg
+    except StartError as e:
+        start_error = e
 
-    post_fsuae_message(FSUAE_MESSAGES_EARLY_STOP)
-
-    # arc.services?
-    # arc.config?
-
-    # process_fsuae_messages()
-
-    F12Window.setup(services)
-
-    # FIXME: Messages must be processed before starting emulation (?)
-    # Maybe fsuae_main.start() should do that...
-
-    # sys.exit(0)
-
-    # fsuae_roms.
-
-    # FIXME: Maybe delay start even further?
-    if start_error is None:
-        _fsuae_main.start()
-    else:
-        # The main loop must render the GUI without waiting for emulation video.
+    if not is_emulation_started():
+        # The main loop must render the GUI without waiting for emulation video, until a
+        # configuration is started.
         _fsuae_main.run_without_emulation()
 
     map_ports(services)
@@ -163,18 +154,21 @@ def app_init() -> None:
         # [ctx.ports[1], ctx.ports[0], ctx.ports[2], ctx.ports[3]],
         [ctx.ports[0], ctx.ports[1], ctx.ports[2], ctx.ports[3]],
         [
-            ctx.config.joystick_port_1,
-            ctx.config.joystick_port_0,
-            ctx.config.joystick_port_2,
-            ctx.config.joystick_port_3,
+            ctx.port_devices.joystick_port_1,
+            ctx.port_devices.joystick_port_0,
+            ctx.port_devices.joystick_port_2,
+            ctx.port_devices.joystick_port_3,
         ],
-        services.uae_config.config2,
+        services.uae_config.port_devices,
         services.input_ports,
         services.input_devices,
         TimerService.get(),
     )
 
     init_fsuae_workspace()
+    testoptions.init(TimerService.get())
+    testlaunches.init(TimerService.get(), start_uae_file)
+    testedits.init(TimerService.get())
 
     from fsuae.misc.clockapp import setup_clock_app
 
@@ -182,12 +176,6 @@ def app_init() -> None:
 
     # InputDeviceService must have been created first
     # InputDeviceWindow.instance().show()
-
-    if last_arg.endswith(".uae"):
-        if os.path.exists(last_arg):
-            load_config(last_arg)
-    # else:
-    #     F12Window.instance().show()
 
     # Initialize notification service
     notification_service = NotificationService().set_instance()
@@ -209,118 +197,8 @@ def app_init() -> None:
 
     if start_error is not None:
         show_start_error(notification_service, start_error)
-
-
-def show_start_error(notification_service: NotificationService, error: StartError) -> None:
-    """Show an error notification that stays until FS-UAE is closed."""
-    try:
-        notification_service.create_notification(
-            NotificationType.START_ERROR,
-            error.title,
-            error.description,
-            SvgIcon("src/svg/alert.svg"),
-            duration=0,
-            width=ERROR_NOTIFICATION_WIDTH,
-        )
-        notification_service.show_notification(NotificationType.START_ERROR)
-    except Exception:
-        logger.exception("Could not show the error notification")
-
-
-def prepare_whdload_archive(path: str, services: ServiceContainer) -> str:
-    """Build a run directory for a WHDLoad archive and return the config to start it with.
-
-    Raises `StartError` (after logging why) if the archive cannot be started; the run directory
-    is removed again in that case. Otherwise, the run directory is deleted when FS-UAE exits,
-    after the emulation thread has stopped.
-    """
-    run_dir = None
-    try:
-        archive_name = os.path.splitext(os.path.basename(path))[0]
-        run_dir = create_run_dir(services.path.cache_dir, archive_name)
-        run = prepare_whdload_run(path, run_dir, services.rom.roms, services.path.resources_dir)
-    except Exception as e:
-        if isinstance(e, (WHDLoadRunError, OSError)):
-            logger.error("Cannot start %s: %s", path, e)
-        else:
-            logger.exception("Cannot start %s: unexpected error", path)
-        if run_dir is not None:
-            delete_run_dir(run_dir)
-        title, description = whdload_error_message(path, e, services.path.kickstart_dir)
-        raise StartError(title, description) from e
-    logger.info("WHDLoad run directory: %s", run_dir)
-    # Called on the main thread at exit, only once emulation has stopped and been joined (so the
-    # core has flushed and closed the hard drive), on every quit path.
-    _fsuae_main.set_exit_handler(lambda: delete_run_dir(run_dir))
-    return run.config
-
-
-def whdload_error_message(path: str, error: Exception, kickstart_dir: str) -> tuple[str, str]:
-    """The title and description of the error notification for a WHDLoad archive."""
-    name = os.path.basename(path)
-    if isinstance(error, NotAWHDLoadArchiveError):
-        return "Not a WHDLoad archive", f"{name} cannot be started because {error.reason}."
-    if isinstance(error, KickstartMissingError):
-        return (
-            "Kickstart ROM missing",
-            f"{name} needs {error.kickstart.name}. "
-            f"Add the ROM to {kickstart_dir} and start FS-UAE again.",
-        )
-    if isinstance(error, DamagedArchiveError):
-        return (
-            "Damaged WHDLoad archive",
-            f"{name} cannot be started because {error.member} cannot be read ({error.reason}).",
-        )
-    if isinstance(error, (WHDLoadRunError, OSError)):
-        return "Cannot start WHDLoad archive", f"{name}: {error}"
-    return (
-        "Cannot start WHDLoad archive",
-        f"{name}: unexpected error ({type(error).__name__}: {error}). See the log file.",
-    )
-
-
-def load_config(path: str) -> None:
-
-    config: list[tuple[str, str]] = []
-    with open(path, "r") as f:
-        for line in f.readlines():
-            line = line.strip()
-            try:
-                key, value = line.split("=", 1)
-            except ValueError:
-                continue
-            key = key.lower().strip()
-            value = value.replace("\\", "/")
-            config.append((key, value))
-
-    # FIXME: Temporary hack to make relative references from .uae work! (Needs to be done after
-    # loading the .uae config, which might itself be given as a relative path).
-    os.chdir(os.path.dirname(path) or ".")
-
-    # for key, value in config:
-    #     import fsemu
-
-    #     if key == "input.joymouse_speed_analog":
-    #         continue
-
-    #     fsemu.set(key, value)
-    # fsemu.post(uae.INPUTEVENT_SPC_HARDRESET)
-
-    new_config: list[str] = []
-    for key, value in config:
-        # if key == "input.joymouse_speed_analog":
-        #     continue
-        if key in blacklisted_uae_options:
-            continue
-        if key == "performance_gui":
-            # FS-UAE's own option, for fsemu's performance graph (not for the emulation core).
-            fsemu.set_performance_gui(value.strip())
-            continue
-        new_config.append(f"{key}={value}\n")
-
-    new_config_str = "".join(new_config)
-
-    post_fsuae_message(
-        FSUAE_MESSAGES_RESTART_WITH_CONFIG,
-        "".join(new_config_str),
-    )
+    if multiview_path is not None:
+        open_in_multiview(multiview_path)
+    elif not is_emulation_started():
+        # Temporary, until FS-UAE has a real front end.
+        ConfigurationWindow.new().show()

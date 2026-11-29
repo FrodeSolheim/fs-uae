@@ -12,10 +12,6 @@ from fsemu.inputdevice import InputDevice
 
 logger = logging.getLogger(__name__)
 
-# FIXME: Move the event binding functionality of Widget (on_* + destroy) to an EventHandler
-# superclass? In this case, not super-important, since InputDeviceService will be a singleton
-# which lives as long as the program.
-
 
 class InputDeviceService:
     _instance: Self

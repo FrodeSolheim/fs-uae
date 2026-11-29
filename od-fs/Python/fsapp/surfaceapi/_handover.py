@@ -4,7 +4,7 @@ such as the emulation surface's hand-over to the emulator window)."""
 import _fsapp_surface
 
 from ._capsule import SurfaceCapsule
-from .v1 import Role, ScaleSupport, Surface, _surface_capsule
+from .v1 import Band, Role, ScaleSupport, Surface, _surface_capsule
 
 
 def adopt_child(capsule: SurfaceCapsule, parent: Surface, scale_support: ScaleSupport) -> Surface:
@@ -13,6 +13,18 @@ def adopt_child(capsule: SurfaceCapsule, parent: Surface, scale_support: ScaleSu
     takes its size as 0 x 0 until it is resized, and is hidden until it is shown."""
     _fsapp_surface.set_role(capsule, Role.CHILD, _surface_capsule(parent))
     return Surface._wrap(capsule, (0, 0), scale_support, False)
+
+
+# The host window chrome's band, frontmost: in front of the panel band and the overlays. Not in
+# version 1's Band, so that only the top's own code can put a surface in it.
+CHROME_BAND: int = _fsapp_surface.BAND_CHROME
+
+
+def set_band(top_level: Surface, band: Band | int) -> None:
+    """Moves a top-level to another band (version 1 fixes it at creation), such as the emulator
+    window into the panel band for the start zoom and back, or the host window chrome into
+    CHROME_BAND."""
+    _fsapp_surface.set_band(_surface_capsule(top_level), band)
 
 
 def capsule_of(surface: Surface) -> SurfaceCapsule:

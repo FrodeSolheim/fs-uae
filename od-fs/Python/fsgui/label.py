@@ -1,6 +1,7 @@
 from .font import Font
 from .scale import fitting_pixels, get_scale, units_from_pixel_size
-from .types import Size, TColour
+from .theme import ThemeColour, resolve_colour
+from .types import Size
 from .widget import Widget
 
 
@@ -13,12 +14,19 @@ class Label(Widget):
         parent: Widget | None = None,
         size: Size | None = None,
         wrap: bool = False,
-        text_color: TColour | None = None,
+        text_color: ThemeColour | None = None,
+        upper: bool = False,
+        elide: bool = False,
     ):
+        """With upper, the text is shown in capitals (the text itself is kept, for translation).
+        With elide, the label is on one line as wide as it is laid out (no minimum width), its text
+        cut short with an ellipsis when it is wider."""
         super().__init__(font=font, parent=parent, size=size)
         self._text = text
         self.wrap = wrap
+        self._elide = elide
         self._text_color = text_color
+        self._upper = upper
 
         # Maybe a good idea, maybe not
         if self.wrap:
@@ -43,7 +51,7 @@ class Label(Widget):
             return line_height
         # Wrapped at the same width as DrawingContext.draw_text_wrapped wraps it.
         scale = get_scale()
-        wrapped_size = font.font.measure_wrapped(self._text, fitting_pixels(width, scale))
+        wrapped_size = font.font.measure_wrapped(self._shown_text(), fitting_pixels(width, scale))
 
         # FIXME: Cache...
         # _, th = _fsapp_font.measure_text(font.font, "Åg")
@@ -57,7 +65,7 @@ class Label(Widget):
         return units_from_pixel_size(wrapped_size, scale)[1]
 
     def calculate_min_width(self) -> float:
-        if self.wrap:
+        if self.wrap or self._elide:
             # print("calculate_min_width", "=", 0)
             return 0
 
@@ -66,8 +74,11 @@ class Label(Widget):
         # from fsgui.fontmanager import FontManager
 
         # font = FontManager.get().get_ui_font()
-        tw, _ = self.font.measure_text(self._text)
+        tw, _ = self.font.measure_text(self._shown_text())
         return tw
+
+    def _shown_text(self) -> str:
+        return self._text.upper() if self._upper else self._text
 
     def get_text(self) -> str:
         return self._text
@@ -75,24 +86,35 @@ class Label(Widget):
     def on_paint(self):
         dc = self.create_dc()
 
-        # Set text color if specified
+        # The text colour, if given (a role follows the theme).
         if self._text_color is not None:
-            dc.set_text_colour(self._text_color)
+            dc.set_text_colour(resolve_colour(self._text_color, self.theme))
 
         # print(self._text, self.font.size)
         if self.wrap:
             # print(self._size, self.width)
-            dc.draw_text_wrapped(self._text, (0, 0), self.width)
+            dc.draw_text_wrapped(self._shown_text(), (0, 0), self.width)
         else:
-            dc.draw_text_centred(self._text, (0, 0), self.size)
+            dc.draw_text_centred(self._shown_text(), (0, 0), self.size, elide=self._elide)
+
+    def fills_row_height(self) -> bool:
+        # A label on one line is as high as its row, so that its text is centred over the same
+        # pixels as the controls' next to it (a label as high as its text, centred in the row in
+        # design units, can be rounded a pixel off them).
+        return not self.wrap
 
     def set_text(self, text: str):
         if text != self._text:
             self._text = text
             self.refresh()
 
-    def set_text_color(self, color: TColour | None):
-        """Set the text color for this label."""
+    def set_font(self, font: Font) -> None:
+        if font is not self.font:
+            self.font = font
+            self.refresh()
+
+    def set_text_color(self, color: ThemeColour | None):
+        """Sets the label's text colour (a role follows the theme; None: the theme's text)."""
         if color != self._text_color:
             self._text_color = color
             self.refresh()

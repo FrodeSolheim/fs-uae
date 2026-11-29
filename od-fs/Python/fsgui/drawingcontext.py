@@ -1,21 +1,30 @@
-from fsapp.surfaceapi.v1 import Canvas
+from fsapp.surfaceapi import v1
+from fsapp.surfaceapi.v1 import Canvas, LineCap
 
 from .font import Font
 from .fontmanager import FontManager
 from .image import Image, nine_patch_parts
 from .internal.surface import Surface
+from .path import Path
 from .scale import (
     fitting_pixels,
     get_scale,
     line_to_pixels,
     rect_to_pixels,
-    round_to_pixels,
     to_pixels,
     units_from_pixel_size,
 )
 from .types import Colour, PixelPosition, PixelRect, PixelSize, Position, Size, TColour
 
-__all__ = ["DrawingContext"]
+__all__ = ["DrawingContext", "pop_clip"]
+
+# The clips that new drawing contexts start with (push_clip), in surface pixels, innermost last.
+_clips: list[PixelRect] = []
+
+
+def pop_clip() -> None:
+    """Ends the clip of the last push_clip."""
+    _clips.pop()
 
 
 class _Paint:
@@ -34,7 +43,8 @@ class DrawingContext:
     its window, in design units); each rectangle becomes pixels by rounding its edges relative to
     the window's origin (fsgui/scale.py), so that what a widget draws matches its rounded
     rectangle. Lines (outlines, line widths, 9-patch images' edges) follow the line rule
-    (line_to_pixels).
+    (line_to_pixels). Paths (fill_path, stroke_path, and the lines and circles drawn with them)
+    are the exception: antialiased, at float positions and line widths, with nothing rounded.
 
     To draw with pixel values, use the pixel view (pixel_view): the same calls in pixels, relative
     to the widget's rectangle in the surface's pixels; rect_to_view_pixels and
@@ -44,6 +54,21 @@ class DrawingContext:
         self._setup(surface.canvas(), origin, size, get_scale(), get_scale(), _Paint(font))
         x, y, _, _ = self._rect_to_surface_pixels((0, 0), size)
         self._canvas.origin = (x, y)
+        if _clips:
+            clip_x, clip_y, clip_width, clip_height = _clips[-1]
+            self._canvas.push_clip(clip_x - x, clip_y - y, clip_width, clip_height)
+
+    def push_clip(self) -> None:
+        """Clips what the drawing contexts made from now on draw to this one's rectangle (within the
+        clip already pushed), until pop_clip: for a widget whose children reach outside it."""
+        x, y, width, height = self._rect_to_surface_pixels((0, 0), self.size)
+        if _clips:
+            outer_x, outer_y, outer_width, outer_height = _clips[-1]
+            left, top = max(x, outer_x), max(y, outer_y)
+            right = min(x + width, outer_x + outer_width)
+            bottom = min(y + height, outer_y + outer_height)
+            x, y, width, height = left, top, max(right - left, 0), max(bottom - top, 0)
+        _clips.append((x, y, width, height))
 
     def _setup(
         self,
@@ -112,6 +137,11 @@ class DrawingContext:
         x, y, w, h = self._rect_to_surface_pixels(position, size)
         widget_x, widget_y = self._point_to_surface_pixels((0, 0))
         return x - widget_x, y - widget_y, w, h
+
+    def surface_pixel_rect(self) -> PixelRect:
+        """The context's rectangle in the pixels of its window's surface, relative to the surface
+        (for Window.set_text_input_area)."""
+        return self._rect_to_surface_pixels((0, 0), self.size)
 
     def design_line_to_pixels(self, width: float = 1) -> int:
         """A line of width design units in pixels (the line rule), also in the pixel view."""
@@ -203,12 +233,26 @@ class DrawingContext:
         x, y = self._point_to_canvas((x, y))
         self._canvas.draw_image(image._image, x, y, width=w, height=h)
 
+    def draw_image_sharp(self, image: Image, position: Position, size: Size) -> None:
+        """Draws an image stretched to size with nearest sampling, so that its pixels stay sharp
+        blocks (a picture zoomed in)."""
+        x, y, w, h = self._rect_to_surface_pixels(position, size)
+        x, y = self._point_to_canvas((x, y))
+        self._canvas.draw_image(image._image, x, y, width=w, height=h, filter=v1.Filter.NEAREST)
+
     # REVIEW: The 9-patch edge factor is the line width of 1 unit, so edges match the outlines (1 px
     # at 125 to 175 %); an @2x image is used for even factors only, at half the factor.
-    def draw_image_stretched(self, image: Image, position: Position, size: Size) -> None:
+    def draw_image_stretched(
+        self,
+        image: Image,
+        position: Position,
+        size: Size,
+        *,
+        square: tuple[bool, bool] = (False, False),
+    ) -> None:
         """Draws an image stretched to size. A 9-patch image's corners and edges are drawn at a
         whole factor, the line width of 1 unit, from its @2x image where it has one; only its
-        centre is stretched."""
+        centre is stretched. Its corners on the sides square names are square (nine_patch_parts)."""
         x, y, w, h = self._rect_to_surface_pixels(position, size)
         x, y = self._point_to_canvas((x, y))
         factor = self.design_line_to_pixels(1)
@@ -219,7 +263,7 @@ class DrawingContext:
             self._canvas.draw_image(image._image, x, y, width=w, height=h)
             return
         parts = nine_patch_parts(
-            (image.width, image.height), image.nine_patch, (x, y, w, h), factor
+            (image.width, image.height), image.nine_patch, (x, y, w, h), factor, square=square
         )
         for source, part, filter in parts:
             self._canvas.draw_image(
@@ -237,15 +281,13 @@ class DrawingContext:
         point_a: Position,
         point_b: Position,
         color: TColour | None = None,
+        *,
+        cap: LineCap = LineCap.BUTT,
     ) -> None:
-        if color is None:
-            color = self.pen_colour
-        self._canvas.draw_line(
-            *self._point_to_canvas_pixels(point_a),
-            *self._point_to_canvas_pixels(point_b),
-            color,
-            self._line_to_pixels(self.line_width),
-        )
+        """A line from point_a to point_b, line_width wide, in the pen colour (or color),
+        antialiased (a path)."""
+        path = Path().move_to(*point_a).line_to(*point_b)
+        self.stroke_path(path, cap=cap, colour=color)
 
     def draw_point(self, point_a: Position, color: TColour | None = None) -> None:
         if color is None:
@@ -258,27 +300,46 @@ class DrawingContext:
         self._draw_text_at_surface_pixels(text, self._point_to_surface_pixels(position))
 
     def draw_text_centred(
-        self, text: str, position: Position, size: Size, *, horizontally: bool = False
+        self,
+        text: str,
+        position: Position,
+        size: Size,
+        *,
+        horizontally: bool = False,
+        elide: bool = False,
     ) -> None:
         """Draws text centred vertically in the rectangle of position and size, and horizontally
-        too if asked; centred in pixels, so that it sits centred at any scale."""
+        too if asked; centred in pixels, so that it sits centred at any scale. With elide, text
+        wider than the rectangle is cut short with an ellipsis to fit it."""
         x, y, w, h = self._rect_to_surface_pixels(position, size)
-        text_width, line_height = self._measure_text_pixels(text)
+        if elide:
+            text = self._elided(text, w)
         if horizontally:
-            x += (w - text_width) // 2
-        self._draw_text_at_surface_pixels(text, (x, y + (h - line_height) // 2))
+            x += (w - self._measure_text_pixels(text)[0]) // 2
+        # The capitals centred, as drawn; a pixel left over goes below them, where lowercase
+        # letters' bodies and descenders weigh the text down.
+        cap_height, baseline = self._font.font.vertical_metrics()
+        baseline_y = y + (h - cap_height) // 2 + cap_height
+        self._draw_text_at_surface_pixels(text, (x, baseline_y - baseline))
+
+    def _elided(self, text: str, width: int) -> str:
+        """The text, or as much of it as fits in width pixels followed by an ellipsis."""
+        if self._measure_text_pixels(text)[0] <= width:
+            return text
+        # The longest start that fits, by bisection on its length.
+        low, high = 0, len(text)
+        while low < high:
+            middle = (low + high + 1) // 2
+            if self._measure_text_pixels(text[:middle].rstrip() + "\u2026")[0] <= width:
+                low = middle
+            else:
+                high = middle - 1
+        return text[:low].rstrip() + "\u2026"
 
     def _draw_text_at_surface_pixels(self, text: str, point: PixelPosition) -> None:
-        font = self._font.font
-        # FIXME: Cache...
-        _, th = font.measure("Åg")
-        tw, th2 = font.measure(text)
-        # Offset the text to account for improper positioning
-        dy = th - th2
-
         # FIXME: For later - we also need to send a bounding box... for clipping!
         x, y = self._point_to_canvas(point)
-        self._canvas.draw_text(font, text, x, y + dy, self.text_colour)
+        self._canvas.draw_text(self._font.font, text, x, y, self.text_colour)
 
     def draw_text_wrapped(self, text: str, position: Position, wrap_width: float) -> None:
         """Draws text in the text colour wrapped at the pixels wrap_width has wherever it is
@@ -304,10 +365,7 @@ class DrawingContext:
 
     def _measure_text_pixels(self, text: str) -> PixelSize:
         """The text's width and the font's line height in pixels."""
-        # FIXME: Cache...
-        _, th = self._font.font.measure("Åg")
-        tw, _ = self._font.font.measure(text)
-        return tw, th
+        return self._font.font.measure(text)
 
     def set_pen_colour(self, pen_colour: TColour) -> None:
         self.pen_colour = pen_colour
@@ -331,18 +389,52 @@ class DrawingContext:
         self.line_width = width
 
     def draw_circle(self, center: Position, radius: float) -> None:
-        """Draw a circle outline using optimized C implementation"""
-        self._canvas.draw_circle(
-            *self._point_to_canvas_pixels(center),
-            round_to_pixels(radius, self._pixels_per_unit),
-            self.pen_colour,
-            self._line_to_pixels(self.line_width),
-        )
+        """A circle's outline in the pen colour, line_width wide and centred on the radius,
+        antialiased (a path)."""
+        self.stroke_path(Path().circle(*center, radius))
 
     def draw_filled_circle(self, center: Position, radius: float) -> None:
-        """Draw a filled circle using optimized C implementation"""
-        self._canvas.fill_circle(
-            *self._point_to_canvas_pixels(center),
-            round_to_pixels(radius, self._pixels_per_unit),
-            self.fill_colour,
+        """A filled circle in the fill colour, antialiased (a path)."""
+        self.fill_path(Path().circle(*center, radius))
+
+    def fill_path(self, path: Path) -> None:
+        """Fills the path in the fill colour (the nonzero rule), antialiased."""
+        self._canvas.fill_path(self._path_to_canvas(path), self.fill_colour)
+
+    def stroke_path(
+        self,
+        path: Path,
+        width: float | None = None,
+        *,
+        cap: LineCap = LineCap.BUTT,
+        colour: TColour | None = None,
+    ) -> None:
+        """Strokes the path in the pen colour (or colour), antialiased, width units wide (line_width
+        by default) and centred on it, with mitered corners and the cap at the ends of open
+        subpaths. The width is not rounded to whole pixels (no line rule)."""
+        if width is None:
+            width = self.line_width
+        self._canvas.stroke_path(
+            self._path_to_canvas(path),
+            self.pen_colour if colour is None else colour,
+            width * self._pixels_per_unit,
+            cap,
+        )
+
+    def snap_to_pixels(self, position: Position) -> Position:
+        """The position moved to the nearest whole pixel of the surface (rounded as rectangles'
+        edges are), so that a path drawn from it sits on the pixel grid: a glyph's straight edges
+        then stay sharp where its geometry is on whole pixels."""
+        ppu = self._pixels_per_unit
+        return (
+            to_pixels(self.origin[0] + position[0], ppu) / ppu - self.origin[0],
+            to_pixels(self.origin[1] + position[1], ppu) / ppu - self.origin[1],
+        )
+
+    def _path_to_canvas(self, path: Path) -> v1.Path:
+        ppu = self._pixels_per_unit
+        return path.to_canvas(
+            ppu,
+            self.origin[0] * ppu - self._canvas.origin[0],
+            self.origin[1] * ppu - self._canvas.origin[1],
         )

@@ -1,16 +1,12 @@
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .theme import ThemeColour
+
+
 class Style:
-    # background_color = (204, 204, 204, 255)
-    # background_color = (0xBB, 0xBB, 0xBB, 0xFF)
-    # background_color = (0xCC, 0xCC, 0xCC, 0xFF)
-    # background_color = (0xD4, 0xD4, 0xD4, 0xFF)
-    # background_color = (0xF0, 0xF0, 0xF0, 0xFF)
-    # background_color = (0xEE, 0xEE, 0xEE, 0xFF)
-
-    # background_color = (0xDD, 0xDD, 0xDD, 0xFF)
-    background_color = (0xE4, 0xE4, 0xE4, 0xFF)
-
-    # FIXME: OR
-    # background_color = 0xBBBBBBFF
-
-    def __init__(self):
-        pass
+    def __init__(self) -> None:
+        # None: no background of its own; the widget is drawn on what is behind it (a window
+        # without one has its theme's window_background). A role follows the widget's theme
+        # (Widget.get_background_colour).
+        self.background_color: "ThemeColour | None" = None

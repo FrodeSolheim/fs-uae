@@ -8,14 +8,14 @@ import time
 from typing import ClassVar, Self
 
 import _fsapp
-from fsapp.surfaceapi.v1 import Keycode
+from fsapp.surfaceapi.v1 import Keycode, LineCap
 from fsapp.timerservice import Timer, TimerService
 from fsgui.drawingcontext import Colour
 from fsgui.layout import VerticalLayout
 from fsgui.reactive import Var
 from fsgui.widget import Widget
-from fsgui.window import Window
 
+from fsuae.gui.workspacewindow import WorkspaceWindow
 from fsuae.servicecontainer import ServiceContainer
 
 logger = logging.getLogger(__name__)
@@ -45,8 +45,8 @@ class AnalogClockWidget(Widget):
         dc = self.create_dc()
 
         # Clock dimensions - use available space
-        center_x = self.width // 2
-        center_y = self.height // 2
+        center_x = self.width / 2
+        center_y = self.height / 2
         radius = min(center_x, center_y) - 5  # Less margin for better filling
 
         # center_x += 100
@@ -97,7 +97,7 @@ class AnalogClockWidget(Widget):
 
         dc.set_line_width(4)
         dc.set_line_colour(Colour.BLACK)
-        dc.draw_line((center_x, center_y), (hour_x, hour_y))
+        dc.draw_line((center_x, center_y), (hour_x, hour_y), cap=LineCap.ROUND)
 
         # Draw minute hand
         minute_angle = (minutes * 6 - 90) * math.pi / 180
@@ -106,7 +106,7 @@ class AnalogClockWidget(Widget):
         minute_y = center_y + minute_length * math.sin(minute_angle)
 
         dc.set_line_width(3)
-        dc.draw_line((center_x, center_y), (minute_x, minute_y))
+        dc.draw_line((center_x, center_y), (minute_x, minute_y), cap=LineCap.ROUND)
 
         # Draw second hand
         second_angle = (seconds * 6 - 90) * math.pi / 180
@@ -129,7 +129,7 @@ class AnalogClockWidget(Widget):
         self.seconds.set(seconds)
 
 
-class ClockWindow(Window):
+class ClockWindow(WorkspaceWindow):
     _instance: ClassVar[Self | None] = None
 
     @classmethod

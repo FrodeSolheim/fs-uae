@@ -1,11 +1,11 @@
 from fsgui.button import Size
 from fsgui.font import Font
-from fsgui.window import Window
 
+from fsuae.gui.workspacewindow import WorkspaceWindow
 from fsuae.vfs.vfsservice import VFSService
 
 
-class ShellWindow(Window):
+class ShellWindow(WorkspaceWindow):
     _instance = None
 
     def __init__(self, path: str, size: Size | None = None):

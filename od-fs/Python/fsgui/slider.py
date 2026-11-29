@@ -1,9 +1,8 @@
 import logging
 
 from .font import Font
-from .types import Colour, Size
+from .types import Size
 from .widget import Widget
-from .widgetpainter import WidgetPainter
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +20,6 @@ class BaseSlider(Widget):
         # self.text = "DUMMY"
         # self.wrap = wrap
         self.handle_width = 17
-        self.handle_height = 28
 
         self._handle_rect: tuple[float, float, float, float] = (0, 0, 0, 0)
         self._handle_tracking = False
@@ -41,8 +39,12 @@ class BaseSlider(Widget):
         self.enable_hover_state()
         self.enable_pressed_state()
 
+    @property
+    def handle_height(self) -> float:
+        return self.theme.control_height
+
     def calculate_min_height(self, width: float) -> float:
-        return 28
+        return self.theme.control_height
 
     def calculate_min_width(self) -> float:
         # FIXME:
@@ -89,29 +91,15 @@ class BaseSlider(Widget):
 
     def on_paint(self) -> None:
         dc = self.create_dc()
-        painter = WidgetPainter(self, dc)
+        theme = self.theme
 
         self._update_positions()
 
         slider_area_height = 8
         y = (self.height - slider_area_height) // 2
+        theme.paint_box(dc, (0, y), (self.width, slider_area_height), enabled=self.enabled)
 
-        if self.enabled:
-            dc.set_pen_colour(Colour.GREY_AA)
-            dc.set_fill_colour(Colour.WHITE)
-        else:
-            dc.set_pen_colour(Colour.GREY_BB)
-            dc.set_fill_colour(Colour.GREY_EE)
-
-        # FIXME: draw_filled_rectangle_with_outline
-        # dc.draw_filled_rectangle_with_outline((0, y), (self.width, hei))
-        painter.paint_box((0, y), (self.width, slider_area_height))
-
-        # dc.set_fill_color(Colour.WHITE)
-        if self.enabled:
-            dc.set_pen_colour(Colour.GREY_99)
-        else:
-            dc.set_pen_colour(Colour.GREY_BB)
+        dc.set_pen_colour(theme.slider_stop if self.enabled else theme.field_disabled_outline)
 
         # The stops are lines, from the left edge of their unit.
         stop_width = dc.design_line_to_pixels(1)
@@ -127,9 +115,12 @@ class BaseSlider(Widget):
             pixels.draw_filled_rectangle((px, bottom), (stop_width, ph))
 
         # self.paint_handle(dc, 0, 0)
-        painter.paint_button(
+        theme.paint_button(
+            dc,
             (self._handle_rect[0], self._handle_rect[1]),
             (self._handle_rect[2], self._handle_rect[3]),
+            enabled=self.enabled,
+            pressed=self.pressed,
         )
 
     def on_resize(self) -> None:

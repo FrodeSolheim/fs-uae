@@ -33,6 +33,12 @@ in_temp_dir() {
     )
 }
 
+# The linker flags for libmpeg2: no link time in the DLLs, so that they are the same in every build
+# with the same compiler. FS-UAE 3 and FS-UAE 5 both bundle libmpeg2-0.dll and libmpeg2convert-0.dll
+# in Libs/x86_64-w64-mingw32, and FS-UAE Suite installs them in one folder, which needs the files
+# to be identical (as the MSYS2 DLLs are). GNU ld and LLD both know the option.
+LIBMPEG2_LDFLAGS="-Wl,--no-insert-timestamp"
+
 # Build and install libmpeg2. $1 is the configure prefix; extra arguments are passed to configure.
 # Installs into $DESTDIR (if set) + prefix.
 # The 2008 autotools files do not know newer platforms (or newer libtool), so regenerate them.
@@ -44,7 +50,8 @@ build_libmpeg2() {
     cd libmpeg2-0.5.1
     autoreconf -fi
     # Using -std=gnu89 to avoid some inline problems causing linker errors
-    ./configure --prefix="$prefix" "$@" CFLAGS="-std=gnu89 -O2"
+    ./configure --prefix="$prefix" "$@" CFLAGS="-std=gnu89 -O2" \
+        LDFLAGS="${LDFLAGS:+$LDFLAGS }$LIBMPEG2_LDFLAGS"
     make -C libmpeg2
     make -C libmpeg2 install
     make -C include install
@@ -61,10 +68,10 @@ build_portmidi() {
     cmake --install build
 }
 
-# The versions of libmpeg2 and PortMidi, as written to the stamp file that install_extra_libs writes
-# when it has installed them.
+# The versions of libmpeg2 and PortMidi (and libmpeg2's linker flags), as written to the stamp file
+# that install_extra_libs writes when it has installed them.
 extra_libs_versions() {
-    echo "libmpeg2 $LIBMPEG2_URL $LIBMPEG2_SHA256"
+    echo "libmpeg2 $LIBMPEG2_URL $LIBMPEG2_SHA256 $LIBMPEG2_LDFLAGS"
     echo "portmidi $PORTMIDI_URL $PORTMIDI_SHA256"
 }
 

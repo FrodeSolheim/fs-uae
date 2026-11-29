@@ -174,6 +174,9 @@ class BottomBar(Widget):
             self.start_button = StartButton().on_activate(start)
         self.save_menu_button.menu_anchor = self.save_button
         self.save_menu_button.chosen.connect(lambda item: item.data())
+        # Temporarily disabled.
+        self.save_button.set_enabled(False)
+        self.save_menu_button.set_enabled(False)
 
     def set_modified(self, modified: bool) -> None:
         """Revert to saved is offered only when there are unsaved changes."""

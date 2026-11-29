@@ -2,8 +2,7 @@ Version 5.0.8:
 
 * Merged the latest WinUAE code.
 * Built-in MT-32 / CM-32L emulation (mt32emu), see "MT-32 emulation" in od-fs/Docs.
-* New configuration window, shown when FS-UAE starts without a file. Opens .fs-uae and .uae files,
-  saves .fs-uae files.
+* New configuration window, shown when FS-UAE starts without a file. Opens .fs-uae and .uae files.
 * F12 shows and hides the UI: a session window (Alt+B), a dock (Alt+D) and a Settings window.
 * New look: own title bars, the Inter font, light and dark themes.
 * Run a WHDLoad game archive directly (fs-uae Game.lha), or drop it on the window. FS-UAE prepares

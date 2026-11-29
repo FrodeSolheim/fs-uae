@@ -1,12 +1,12 @@
 """The start zoom: when the user starts a configuration with Start in the default front end, the
-emulator window gets a title bar and borders, its client area at 1x in the middle of the host
-window, and zooms as a whole to where the picture is shown (app/startzoomplan.py). The emulation
-surface keeps filling the host window, with the picture where fsemu fits it, and is drawn through
-a drawn rectangle that maps that target onto the client area, clipped to it, in each UI frame. The
-emulator window's sidebars, in the bars around the target, fade in over the motion, over the front
-end and in front of the decorations, which zoom in under them; the decorations fade out after the
-motion and are then destroyed, and the backdrop, opaque behind the picture for the rest of the
-session, replaces the sidebars."""
+emulator window gets a title bar and borders, its client area at 1x in the middle of the host window
+above the dock (as the configuration window is), and zooms as a whole to where the picture is shown
+(app/startzoomplan.py). The emulation surface keeps filling the host window, with the picture where
+fsemu fits it, and is drawn through a drawn rectangle that maps that target onto the client area,
+clipped to it, in each UI frame. The emulator window's sidebars, in the bars around the target, fade
+in over the motion, over the front end and in front of the decorations, which zoom in under them;
+the decorations fade out after the motion and are then destroyed, and the backdrop, opaque behind
+the picture for the rest of the session, replaces the sidebars."""
 
 import logging
 import os
@@ -17,7 +17,7 @@ import fsemu
 from fsapp.eventservice import Event, EventService
 from fsapp.surfaceapi import surface_api
 from fsgui.easing import ease_in_out_cubic
-from fsgui.scale import get_scale
+from fsgui.scale import get_scale, to_pixels
 from fsgui.signal import Signal
 from fsgui.types import PixelRect
 from fsuae import launches
@@ -25,6 +25,7 @@ from fsuae.emulatorwindow import EmulatorWindow
 from uae.config.settings import VideoStandard
 
 from app import startzoomplan
+from app.dock import DOCK_HEIGHT
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,7 @@ class StartZoom:
             self._duration,
             ease_in_out_cubic,
             self._hold,
+            to_pixels(DOCK_HEIGHT, get_scale()),
         )
         self._on_end = on_end
         start = self._course.client_rect()

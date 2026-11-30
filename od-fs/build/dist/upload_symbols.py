@@ -16,8 +16,9 @@ and skips those the project already has.
 The upload is for the Sentry project of the DSN the dist reports to (FSUAE_DIST_SENTRY_DSN, the
 number at the end of its path), or for SENTRY_PROJECT when that is set, with the auth token in
 SENTRY_AUTH_TOKEN (an organization token, which also names the organization and its region; or
-another token with SENTRY_ORG). Without a token, it warns (and in a GitHub Actions job, shows the
-warning on the run's summary page) and uploads nothing.
+another token with SENTRY_ORG). Without a token, or without a DSN (and SENTRY_PROJECT), it warns
+(and in a GitHub Actions job, shows the warning on the run's summary page) and uploads nothing: a
+dist without a DSN reports to no project.
 
 sentry-cli is SENTRY_CLI when that is set, otherwise the release SENTRY_CLI_VERSION, downloaded
 into <base>/tools and checked against its SHA-256. The dist workflow (.github/workflows/dist.yml)
@@ -142,6 +143,12 @@ def upload(triplet: str) -> int:
     if not os.environ.get("SENTRY_AUTH_TOKEN"):
         warn(
             f"SENTRY_AUTH_TOKEN is not set: the debug files of the {triplet} dist are not uploaded"
+        )
+        return 0
+    if not os.environ.get("SENTRY_PROJECT") and not os.environ.get("FSUAE_DIST_SENTRY_DSN"):
+        warn(
+            "FSUAE_DIST_SENTRY_DSN is empty (is the repository variable SENTRY_DSN set?): the "
+            f"debug files of the {triplet} dist are not uploaded"
         )
         return 0
     args = ["debug-files", "upload", "--wait", "--project", project()]

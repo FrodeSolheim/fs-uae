@@ -8,7 +8,7 @@ Only Docker is needed on the host:
 
 ```sh
 make -C od-fs configure-windows   # configure .build/windows (CONFIGURE_ARGS=... for extra args)
-make -C od-fs build-windows -j8   # build .build/windows/fs-uae.exe (configures first if needed)
+make -C od-fs build-windows       # build .build/windows/fs-uae.exe (configures first if needed)
 make -C od-fs clean-windows       # make clean in .build/windows
 make -C od-fs dist-windows        # the release dist, in .build/release/<version> (also run by
                                   # make -C od-fs release; see FSUAE_DIST_BUILD below)
@@ -35,7 +35,7 @@ Then run the scripts:
 
 ```sh
 od-fs/build/windows/crossbuild/configure [configure args]
-od-fs/build/windows/crossbuild/build [make args, e.g. -j8]
+od-fs/build/windows/crossbuild/build [make args, e.g. -j<n>]
 od-fs/build/windows/crossbuild/clean
 od-fs/build/windows/crossbuild/dist [make args]   # the release dist, see Scripts below
 ```
@@ -81,7 +81,7 @@ make -C od-fs configure-windows WINDOWS_BUILD=windows-debug CONFIGURE_ARGS="CFLA
 make -C od-fs build-windows WINDOWS_BUILD=windows-debug
 ```
 
-Run the result with `wine FS-UAE.exe` from `od-fs`, or for another build directory, `wine Libs/x86_64-w64-mingw32/FS-UAE.exe` from there. The MinGW `bin` folder does not have to be in Wine's `PATH`: the layout is the same as for a native build (see "The layout" in [Building.md](../../../Docs/Development/Building.md#the-layout)). FS-UAE finds its Python code and resources two levels above `Libs/x86_64-w64-mingw32/FS-UAE.exe`: in `od-fs`, or in the build directory's `Python` and `Resources`, links to `od-fs` that `od-fs/configure` makes (Wine follows them).
+Run the result with `wine FS-UAE.exe` from `od-fs`, or for another build directory, `wine Libs/x86_64-w64-mingw32/FS-UAE.exe` from there. The MinGW `bin` folder does not have to be in Wine's `PATH`: the layout is the same as for a native build (see "The layout" in [Building FS-UAE.md](../../../Docs/Development/Building%20FS-UAE.md#the-layout)). FS-UAE finds its Python code and resources two levels above `Libs/x86_64-w64-mingw32/FS-UAE.exe`: in `od-fs`, or in the build directory's `Python` and `Resources`, links to `od-fs` that `od-fs/configure` makes (Wine follows them).
 
 ## Debug symbols (the PDB)
 

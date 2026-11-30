@@ -17,7 +17,7 @@ INCLUDE_MEMORY_DUMP_SETTING = "crash_reports_include_memory_dump"
 # REVIEW: Check that this URL resolves (the page on master in FrodeSolheim/fs-uae) before reporting
 # builds ship.
 CRASH_REPORTS_DOCUMENTATION_URL = (
-    "https://github.com/FrodeSolheim/fs-uae/blob/master/od-fs/Docs/Crash%20reports.md"
+    "https://github.com/FrodeSolheim/fs-uae/blob/master/od-fs/Docs/Crash%20reporting.md"
 )
 
 # The include choices, and why each can matter, as the Privacy page and the crash window say them.

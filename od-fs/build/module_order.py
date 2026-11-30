@@ -13,7 +13,7 @@ C side) and the imports of every Python package in od-fs/Python, and reports eac
 module above the file's own. Comments are ignored; imports inside functions count.
 
 The check fails on any such dependency, and on a Python import of a module it does not know (a
-new C extension module: add it to EXTENSION_MODULES).
+new C extension module: add it to EXTENSION_MODULES; a new bundled package: to BUNDLED_PACKAGES).
 
 Only the Python standard library is used.
 """
@@ -73,12 +73,15 @@ PYTHON_PACKAGES: dict[str, str | None] = {
     "app": TOP,
     "sdl3": None,
     "lhafile": None,
+    # A development build's third-party packages (od-fs/Makefile, ignored by git).
+    "Packages": None,
 }
 
 # The C extension modules that FS-UAE registers with Python, and their modules (None: third-party).
 # Add a new extension module here: an import of one the check does not know is an error.
 EXTENSION_MODULES: dict[str, str | None] = {
     "_fsapp": "fsapp",
+    "_fsapp_automation": "fsapp",
     "_fsapp_channel": "fsapp",
     "_fsapp_surface": "fsapp",
     "_fsapp_font": "fsapp",
@@ -93,8 +96,11 @@ EXTENSION_MODULES: dict[str, str | None] = {
     "lzhlib": None,
 }
 
-# Modules that are neither packages nor extension modules, and outside the order.
-STANDARD_MODULES = set(sys.stdlib_module_names) | {"__main__"}
+# Modules that are neither packages nor extension modules, and outside the order: the standard
+# library's, and the third-party packages the dists bundle (pyproject.toml's dependencies, by the
+# names they are imported by).
+BUNDLED_PACKAGES = {"certifi", "charset_normalizer", "idna", "requests", "truststore", "urllib3"}
+STANDARD_MODULES = set(sys.stdlib_module_names) | {"__main__"} | BUNDLED_PACKAGES
 
 C_SUFFIXES = {".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".mm"}
 

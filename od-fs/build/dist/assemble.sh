@@ -2,8 +2,11 @@
 #
 # Assemble step of a dist: makes the dist for $HOST_TRIPLET in $FSUAE_DIST_BUILD/dist/$HOST_TRIPLET
 # from the build that build.sh made in $FSUAE_DIST_BUILD/build/$HOST_TRIPLET, and archives it in
-# $FSUAE_DIST_BUILD/release/<version> (see common.sh). The archive's path is written to
-# dist-archive.txt in the build directory. Run by dist.
+# $FSUAE_DIST_BUILD/release/<version> (see common.sh). The debug symbols of FS-UAE's executable (and
+# of the crash reporting SDK's helper, in a build with it) go into a symbols archive next to the
+# dist's archive, FS-UAE-<version>-<triplet>-symbols.tar.xz (on the platforms that make them; see
+# SYMBOLS_DIR). The archives' paths are written to dist-archive.txt and dist-symbols.txt in the
+# build directory. Run by dist.
 
 set -e
 
@@ -31,6 +34,19 @@ check_configured_triplet "$BUILD_DIR"
 if [ -z "$STRIP" ]; then
     STRIP=$HOST_TRIPLET-strip
 fi
+OBJCOPY="${OBJCOPY:-$HOST_TRIPLET-objcopy}"
+
+# The crash reporting SDK's helper (sentry-native's sentry-crash), in a build configured with
+# --with-sentry (see build.sh): the helper in the env prefix (SENTRY_CRASH in the build's Makefile),
+# which make copied next to fs-uae. The dist has it next to the real executable, where FS-UAE runs
+# it from (od-fs/fsuae/fsuae-crashreporter.cpp).
+SENTRY_CRASH="$(sed -n 's/^SENTRY_CRASH *= *//p' "$BUILD_DIR/Makefile")"
+
+# The debug symbols of FS-UAE's executable: each platform's section below puts its symbol files here,
+# at their paths relative to the dist, and the end of this script archives them next to the dist.
+SYMBOLS_DIR="$BUILD_DIR/dist-symbols"
+rm -Rf "$SYMBOLS_DIR" "$BUILD_DIR/dist-symbols.txt"
+mkdir -p "$SYMBOLS_DIR"
 
 case "$HOST_TRIPLET" in
     *-apple-darwin)
@@ -79,6 +95,24 @@ PYTHON_MINOR=$("$BUILD_ENV_PREFIX/run" python3 -c "import sys; print(sys.version
 else
 PYTHON_MINOR=$("$PYTHON3" -c "import sys; print(sys.version_info.minor)")
 fi
+
+# Byte-compiles Python code for the zips (python3XY.zip and FS-UAE.zip) with the bundled Python's
+# version. zipimport only reads a .pyc next to its .py (-b), never one in __pycache__. It would check
+# a timestamp .pyc against the .py's time in the zip, which is local time and differs in another
+# time zone, so the .pyc files are unchecked-hash ones, used as they are. -P keeps the current
+# directory off sys.path: in the copy of the standard library, Python would otherwise import
+# compileall's own modules from it and write __pycache__ for them there.
+build_python() {
+    if [ -n "$BUILD_ENV_PREFIX" ]; then
+        "$BUILD_ENV_PREFIX/run" python3 "$@"
+    else
+        $PYTHON3 "$@"
+    fi
+}
+
+compile_python() {
+    build_python -P -m compileall -q -b --invalidation-mode unchecked-hash "$@"
+}
 
 if [ ! -d "$PYTHON_HOME/lib/python3.$PYTHON_MINOR" ]; then
     echo "Error: $PYTHON3 is Python 3.$PYTHON_MINOR, but $PYTHON_HOME has no lib/python3.$PYTHON_MINOR"
@@ -142,10 +176,31 @@ cp "$BUILD_DIR/proxy.exe" "$SYSTEM_DIR/FS-UAE.exe"
 
 cp "$BUILD_DIR/fs-uae.exe" "$LIBS_TRIPLET_DIR/FS-UAE.exe"
 
-# Copy the MinGW DLLs that FS-UAE.exe and the bundled Python extension modules need (found with
-# objdump, so the list follows MSYS2 package changes such as DLL renames).
+# The debug symbols: the PDB that the build linked (--enable-pdb, see build.sh), which the
+# executable names by its file name, next to the executable as debuggers look for it.
+mkdir -p "$SYMBOLS_DIR/Libs/$HOST_TRIPLET"
+cp "$BUILD_DIR/FS-UAE.pdb" "$SYMBOLS_DIR/Libs/$HOST_TRIPLET/FS-UAE.pdb"
+
+# The helper (copied into the build directory by make), and its PDB (made by
+# od-fs/build/windows/extra-libs.sh next to it in the MinGW prefix), which it names in the same way.
+# Not the SDK's module for Windows Error Reporting (sentry-wer.dll), which FS-UAE does not use.
+WINDOWS_HELPER=""
+if [ -n "$SENTRY_CRASH" ]; then
+    WINDOWS_HELPER="$LIBS_TRIPLET_DIR/sentry-crash.exe"
+    cp "$BUILD_DIR/sentry-crash.exe" "$WINDOWS_HELPER"
+    SENTRY_CRASH_PDB="${SENTRY_CRASH%.exe}.pdb"
+    if [ ! -f "$SENTRY_CRASH_PDB" ]; then
+        echo "Error: $SENTRY_CRASH_PDB is missing (set up the MinGW prefix's extra libraries" \
+            "again)" >&2
+        exit 1
+    fi
+    cp "$SENTRY_CRASH_PDB" "$SYMBOLS_DIR/Libs/$HOST_TRIPLET/sentry-crash.pdb"
+fi
+
+# Copy the MinGW DLLs that the executables and the bundled Python extension modules need (found
+# with objdump, so the list follows MSYS2 package changes such as DLL renames).
 python3 "$PROJECT_DIR/od-fs/build/windows/copy-windows-dlls.py" "$MINGW_PREFIX" "$LIBS_TRIPLET_DIR" \
-    "$LIBS_TRIPLET_DIR/FS-UAE.exe"
+    "$LIBS_TRIPLET_DIR/FS-UAE.exe" ${WINDOWS_HELPER:+"$WINDOWS_HELPER"}
 
 fi
 
@@ -154,6 +209,11 @@ fi
 if [ "$OS" = "LINUX" ]; then
 
 cp "$BUILD_DIR/fs-uae" $SYSTEM_DIR/FS-UAE
+HELPER=""
+if [ -n "$SENTRY_CRASH" ]; then
+    HELPER="$LIBS_TRIPLET_DIR/sentry-crash"
+    cp "$BUILD_DIR/sentry-crash" "$HELPER"
+fi
 
 # The libraries are bundled below, once the Python extension modules are in place.
 
@@ -168,6 +228,9 @@ cp "$BUILD_DIR/od-fs/build/macos/Info.plist" $CONTENTS_DIR
 
 mkdir -p $MACOS_DIR
 cp "$BUILD_DIR/fs-uae" $MACOS_DIR/FS-UAE
+if [ -n "$SENTRY_CRASH" ]; then
+    cp "$BUILD_DIR/sentry-crash" "$MACOS_DIR/sentry-crash"
+fi
 
 mkdir -p $FRAMEWORKS_DIR
 
@@ -233,8 +296,13 @@ mv $PYTHON_DYNLOAD_DIR $DIST_DIR/lib-dynload-temp
 rm -f "$PYTHON_LIB_DIR/python3$PYTHON_MINOR.zip"
 
 cd "$STDLIB_DIR"
+# The installed __pycache__ directories are replaced by .pyc files next to the modules, which have
+# python3XY.zip/<module>.py as their path in tracebacks. The zip is stored (-0), not compressed, so
+# that the dist archive's compression works across the files, which makes the archive smaller.
+find . -name __pycache__ -type d -prune -exec rm -Rf {} +
+compile_python -d "python3$PYTHON_MINOR.zip" .
 # rpzip -r ../python3$PYTHON_MINOR.zip .
-zip -r ../python3$PYTHON_MINOR.zip .
+zip -0 -r ../python3$PYTHON_MINOR.zip .
 cd $PROJECT_DIR
 
 rm -Rf "${STDLIB_DIR:?}"/*
@@ -268,7 +336,8 @@ rm -Rf $DIST_DIR/lib-dynload-temp
 
 # Byte-compile a copy of od-fs/Python, so the source tree (which may be shared with other builds) is
 # not changed. The copy keeps the od-fs/Python path, which ends up in the .pyc files. Hidden files
-# and directories (such as .mypy_cache) and old .pyc files are left out.
+# and directories (such as .mypy_cache), old .pyc files and Python/Packages (a development build's
+# third-party packages; the dist gets its own below) are left out.
 PYTHON_STAGE_DIR="$BUILD_DIR/dist-python"
 rm -Rf "$PYTHON_STAGE_DIR"
 mkdir -p "$PYTHON_STAGE_DIR/od-fs"
@@ -276,25 +345,35 @@ mkdir -p "$PYTHON_STAGE_DIR/od-fs"
 # REVIEW: --exclude with BSD tar (macOS) not tried.
 PYTHON_STAGE_TAR="$BUILD_DIR/dist-python.tar"
 (cd "$PROJECT_DIR/od-fs" && tar -cf "$PYTHON_STAGE_TAR" --exclude='.*' --exclude=__pycache__ \
-    --exclude='*.pyc' Python)
+    --exclude='*.pyc' --exclude=Python/Packages Python)
 (cd "$PYTHON_STAGE_DIR/od-fs" && tar -xf "$PYTHON_STAGE_TAR")
 rm "$PYTHON_STAGE_TAR"
 cd "$PYTHON_STAGE_DIR"
-
-if [ -n "$BUILD_ENV_PREFIX" ]; then
-# Making sure to use build/env version of Python to compile to correct version! (For a
-# cross-compiled Linux dist, the prefix's run script runs the build Python, of the same version.)
-"$BUILD_ENV_PREFIX/run" python3 -m compileall od-fs/Python
-else
-$PYTHON3 -m compileall od-fs/Python
-fi
+compile_python od-fs/Python
 
 cd "$PYTHON_STAGE_DIR/od-fs/Python"
 mkdir -p "$PYTHON_DIR"
 rm -f $PYTHON_DIR/FS-UAE.zip
+# Stored, like the standard library zip.
 # rpzip -r $PYTHON_DIR/FS-UAE.zip .
-zip -r $PYTHON_DIR/FS-UAE.zip .
+zip -0 -r $PYTHON_DIR/FS-UAE.zip .
 cd "$PROJECT_DIR"
+
+# The third-party Python packages (pyproject.toml's dependencies, pure Python, as pinned in uv.lock),
+# in Python/Packages, which FS-UAE puts on sys.path after FS-UAE.zip, with their .dist-info
+# directories and licences. A directory, not a zip: certifi's CA bundle must be a file. Their .pyc
+# files are unchecked-hash ones in __pycache__, so that Python never writes one (which would break
+# the seal of a signed macOS app). The wheels are kept in the dist build directory. For Windows, the
+# build machine's python3 runs the script (as copy-windows-dlls.py above): the cross-build's build
+# Python, which byte-compiles, has no zlib to unpack the wheels with.
+if [ "$OS" = "WINDOWS" ]; then
+    PACKAGES_PYTHON=python3
+else
+    PACKAGES_PYTHON=build_python
+fi
+$PACKAGES_PYTHON "$PROJECT_DIR/od-fs/build/dist/python_packages.py" \
+    --cache "$DIST_BUILD_DIR/python-wheels" "$PROJECT_DIR/uv.lock" "$PYTHON_DIR/Packages"
+build_python -P -m compileall -q --invalidation-mode unchecked-hash "$PYTHON_DIR/Packages"
 
 mkdir -p $FONTS_DIR
 # The font families, each in a directory of its own with its licence.
@@ -357,11 +436,16 @@ if [ "$OS" = "WINDOWS" ]; then
 
 $STRIP "$LIBS_TRIPLET_DIR/FS-UAE.exe"
 $STRIP "$SYSTEM_DIR/FS-UAE.exe"
+if [ -n "$WINDOWS_HELPER" ]; then
+    $STRIP "$WINDOWS_HELPER"
+fi
 
 DIST_FILE=FS-UAE-${VERSION}-$HOST_TRIPLET.zip
 cd "$DIST_DIR"
 rm -f "$OUT_DIR/$DIST_FILE"
-zip -r "$OUT_DIR/$DIST_FILE" *
+# -n : compresses every file: by default, zip stores files named .zip as they are, which would leave
+# the stored Python zips uncompressed.
+zip -r -n : "$OUT_DIR/$DIST_FILE" *
 
 fi
 
@@ -369,34 +453,59 @@ fi
 
 if [ "$OS" = "LINUX" ]; then
 
-# The libraries the executable and the Python extension modules need, directly or through other
-# libraries, found by walking their dependencies (linux_libs.py, which reads the ELF files without
-# running them): SDL3, SDL3_image, SDL3_ttf and Python from the env prefix, the others from the
-# system (Ubuntu 24.04), except those on its exclusion list, which must come from the user's system
-# (glibc, libstdc++, GL, X11, audio and so on). It fails if a needed library is in neither.
+# The libraries the executable, the helper and the Python extension modules need, directly or
+# through other libraries, found by walking their dependencies (linux_libs.py, which reads the ELF
+# files without running them): SDL3, SDL3_image, SDL3_ttf and Python from the env prefix, the others
+# from the system (Ubuntu 24.04), except those on its exclusion list, which must come from the
+# user's system (glibc, libstdc++, GL, X11, audio and so on). It fails if a needed library is in
+# neither.
 python3 "$PROJECT_DIR/od-fs/build/dist/linux_libs.py" \
     --search-dir "$BUILD_ENV_PREFIX/lib" \
     --search-dir "/usr/lib/$HOST_TRIPLET" \
     --search-dir "/lib/$HOST_TRIPLET" \
-    "$LIBS_TRIPLET_DIR" "$SYSTEM_DIR/FS-UAE" "${PYTHON_DYNLOAD_DIR%/}"/*.so
+    "$LIBS_TRIPLET_DIR" "$SYSTEM_DIR/FS-UAE" ${HELPER:+"$HELPER"} "${PYTHON_DYNLOAD_DIR%/}"/*.so
 
-# The bundled libraries: the files in Libs/<triplet> (not its lib directory, the Python home's).
-BUNDLED_LIBRARIES="$(find "$LIBS_TRIPLET_DIR" -maxdepth 1 -type f | sort)"
+# The bundled libraries: the files in Libs/<triplet> (not its lib directory, the Python home's), but
+# not the helper.
+BUNDLED_LIBRARIES="$(find "$LIBS_TRIPLET_DIR" -maxdepth 1 -type f ! -name sentry-crash | sort)"
 
 # Some shared objects are marked as executable, some are not - normalize this
 # shellcheck disable=SC2086 # The file names have no spaces (sonames).
 chmod a-x $BUNDLED_LIBRARIES
 
-$STRIP "$SYSTEM_DIR/FS-UAE"
-# shellcheck disable=SC2086 # As above.
-$STRIP $BUNDLED_LIBRARIES
-$STRIP "${PYTHON_DYNLOAD_DIR%/}"/*
+# The debug symbols: the executable's debug information goes into FS-UAE.debug (with compressed
+# debug sections) for the symbols archive, and the stripped executable gets a debug link to it (its
+# name and CRC-32), by which gdb finds it next to the executable. Both have the executable's build
+# ID. The helper's goes into Libs/<triplet>/sentry-crash.debug in the same way.
+split_debug() {
+    $OBJCOPY --only-keep-debug --compress-debug-sections "$1" "$2"
+    $STRIP "$1"
+    $OBJCOPY --add-gnu-debuglink="$2" "$1"
+}
+split_debug "$SYSTEM_DIR/FS-UAE" "$SYMBOLS_DIR/FS-UAE.debug"
+if [ -n "$HELPER" ]; then
+    mkdir -p "$SYMBOLS_DIR/Libs/$HOST_TRIPLET"
+    split_debug "$HELPER" "$SYMBOLS_DIR/Libs/$HOST_TRIPLET/sentry-crash.debug"
+fi
+# In a dist with the crash reporting SDK, the libraries and extension modules keep their symbol
+# tables (about 1 MB on x86_64): its helper (sentry-native 0.17.7) crashed in libunwind walking a
+# stack through libSDL3 stripped of its symbol table after patchelf (below) had given it a new
+# segment, so no report was written; with the symbol table it did not. The reports' frames in them
+# also get function names.
+LIBRARY_STRIP="$STRIP"
+if [ -n "$HELPER" ]; then
+    LIBRARY_STRIP="$STRIP --strip-debug"
+fi
+# shellcheck disable=SC2086 # As above, and LIBRARY_STRIP is a command with its options.
+$LIBRARY_STRIP $BUNDLED_LIBRARIES
+# shellcheck disable=SC2086 # LIBRARY_STRIP is a command with its options.
+$LIBRARY_STRIP "${PYTHON_DYNLOAD_DIR%/}"/*
 
 # The rpaths find the bundled libraries from where each file is in the dist; they also replace the
 # RUNPATH into the env prefix that the executable gets from sdl3.pc. The dist check checks them.
 patchelf --set-rpath "\$ORIGIN/Libs/$HOST_TRIPLET" "$SYSTEM_DIR/FS-UAE"
 # shellcheck disable=SC2086 # As above.
-patchelf --set-rpath "\$ORIGIN" $BUNDLED_LIBRARIES
+patchelf --set-rpath "\$ORIGIN" $BUNDLED_LIBRARIES ${HELPER:+"$HELPER"}
 # From Libs/<triplet>/lib/python3.X/lib-dynload.
 patchelf --set-rpath "\$ORIGIN/../../.." "${PYTHON_DYNLOAD_DIR%/}"/*
 
@@ -411,8 +520,23 @@ fi
 
 if [ "$OS" = "MACOS" ]; then
 
-# echo NOT STRIPPING
+# The debug symbols: dsymutil collects the executable's debug information from the object files its
+# debug map names (in the build directory) into FS-UAE.app.dSYM, next to where the app is in the
+# dist, before strip removes the debug map. The dSYM has the executable's UUID, which strip,
+# install_name_tool (standalone.py) and codesign keep, and by which atos and lldb match them.
+DSYMUTIL="${DSYMUTIL:-dsymutil}"
+"$DSYMUTIL" "$MACOS_DIR/FS-UAE" -o "$SYMBOLS_DIR/FS-UAE.app.dSYM"
 $STRIP "$MACOS_DIR/FS-UAE"
+# The helper's dSYM was made by the env recipe (od-fs/build/env/packages/sentry-native), when its
+# object files were there; it goes next to the app's.
+if [ -n "$SENTRY_CRASH" ]; then
+    if [ ! -d "$SENTRY_CRASH.dSYM" ]; then
+        echo "Error: $SENTRY_CRASH.dSYM is missing (set up the env prefix again)" >&2
+        exit 1
+    fi
+    cp -R "$SENTRY_CRASH.dSYM" "$SYMBOLS_DIR/sentry-crash.dSYM"
+    $STRIP "$MACOS_DIR/sentry-crash"
+fi
 # strip $FRAMEWORKS_DIR/*
 # strip $PYTHON_DIR/lib/python3.$PYTHON_MINOR/lib-dynload/*
 
@@ -456,6 +580,21 @@ find "FS-UAE.app/Contents/Resources/Python" -name "*.so" | \
 while IFS= read -r f; do
     macos_codesign --force "$TIMESTAMP" --sign "$IDENTITY" "$f"
 done
+# The helper: with the hardened runtime when signed with the Developer ID certificate, as
+# notarization needs for every executable, but without the executable's entitlements (it runs no
+# JIT).
+# REVIEW: Not run on a Mac yet: check whether codesign --deep below signs the helper again with the
+# app's options (and so with the entitlements), and that the helper still writes reports in the
+# signed, notarized app.
+if [ -n "$SENTRY_CRASH" ]; then
+    if [ "$MACOS_SIGNING" = 1 ]; then
+        macos_codesign --force "$TIMESTAMP" --options runtime --sign "$IDENTITY" \
+            FS-UAE.app/Contents/MacOS/sentry-crash
+    else
+        macos_codesign --force "$TIMESTAMP" --sign "$IDENTITY" \
+            FS-UAE.app/Contents/MacOS/sentry-crash
+    fi
+fi
 macos_codesign --deep "$@" --force --verify --verbose --sign "$IDENTITY" FS-UAE.app
 codesign --verify --deep --strict --verbose=2 FS-UAE.app
 
@@ -524,10 +663,25 @@ fi
 
 # --------------------------------------------------------------------------------------------------
 
+# The symbols archive, with what the platform's section put in SYMBOLS_DIR, next to the dist's
+# archive and kept with it (see Distributions.md).
+SYMBOLS_FILE=""
+if [ -n "$(ls -A "$SYMBOLS_DIR")" ]; then
+    SYMBOLS_FILE=FS-UAE-${VERSION}-$HOST_TRIPLET-symbols.tar.xz
+    rm -f "$OUT_DIR/$SYMBOLS_FILE"
+    (cd "$SYMBOLS_DIR" && tar -cJf "$OUT_DIR/$SYMBOLS_FILE" *)
+fi
+
+# --------------------------------------------------------------------------------------------------
+
 echo
 echo "Created $OUT_DIR/$DIST_FILE"
 # For dist, which runs the dist check on it.
 echo "$OUT_DIR/$DIST_FILE" > "$BUILD_DIR/dist-archive.txt"
+if [ -n "$SYMBOLS_FILE" ]; then
+    echo "Created $OUT_DIR/$SYMBOLS_FILE"
+    echo "$OUT_DIR/$SYMBOLS_FILE" > "$BUILD_DIR/dist-symbols.txt"
+fi
 # For dist, which checks the signature: "signed" when signed with the Developer ID certificate (and
 # notarized), otherwise "unsigned". Only macOS dists are signed.
 if [ "$OS" = "MACOS" ] && [ "$MACOS_SIGNING" = 1 ]; then

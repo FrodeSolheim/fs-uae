@@ -73,7 +73,8 @@ class DockItem:
 
 class DockTile(CustomButton):
     def __init__(self, parent: "Dock", item: DockItem) -> None:
-        super().__init__(parent=parent, size=(TILE_SIZE, TILE_SIZE))
+        # Named by its icon (settings, roms), for tests (the automation channel's widget paths).
+        super().__init__(parent=parent, size=(TILE_SIZE, TILE_SIZE), name=f"dock-{item.icon}")
         self.item = item
         # For a tooltip to show (fsgui has no tooltips yet).
         self.tooltip = item.tooltip or item.label

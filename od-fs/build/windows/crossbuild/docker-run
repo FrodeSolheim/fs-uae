@@ -18,7 +18,8 @@
 #   DOCKER                       Docker command (default: docker)
 #   FSUAE_WINDOWS_DOCKER_IMAGE   Image tag (default: fs-uae-windows-crossbuild)
 #   FSUAE_WINDOWS_DOCKER_ARGS    Extra arguments for "docker run"
-#   FSUAE_DIST_ORIGIN, FSUAE_DIST_ENVIRONMENT  Passed on (see od-fs/build/dist/common.sh)
+#   FSUAE_DIST_ORIGIN, FSUAE_DIST_ENVIRONMENT, FSUAE_DIST_SENTRY, FSUAE_DIST_SENTRY_DSN
+#                                Passed on (see od-fs/build/dist/common.sh)
 
 set -e
 
@@ -64,7 +65,7 @@ fi
 # Nothing needs to persist in HOME (gpg creates ~/.gnupg when quasi-msys2 sets up its keyring). The
 # image name is for the build header (build_environment in od-fs/build/dist/common.sh).
 run_args+=(-e HOME=/tmp -e WINDOWS_BUILD -e QUASI_MSYS2_DIR -e "FSUAE_DOCKER_IMAGE=$image")
-for name in FSUAE_DIST_ORIGIN FSUAE_DIST_ENVIRONMENT; do
+for name in FSUAE_DIST_ORIGIN FSUAE_DIST_ENVIRONMENT FSUAE_DIST_SENTRY FSUAE_DIST_SENTRY_DSN; do
     if [ -n "${!name:-}" ]; then
         run_args+=(-e "$name")
     fi

@@ -3,8 +3,9 @@
 Reads the load commands of a Mach-O file (thin or universal) without running anything or needing
 macOS tools (otool, codesign), so a macOS dist can be checked on any system: the libraries it loads
 (LC_LOAD_DYLIB and the like), its install name (LC_ID_DYLIB), its rpaths (LC_RPATH), its minimum
-macOS version (LC_BUILD_VERSION or LC_VERSION_MIN_MACOSX) and its code signature (LC_CODE_SIGNATURE:
-the CodeDirectory, with the hashes of the file's pages and of the app bundle's Info.plist and
+macOS version (LC_BUILD_VERSION or LC_VERSION_MIN_MACOSX), its UUID (LC_UUID, which a dSYM shares
+with its executable), its sections (LC_SEGMENT_64) and its code signature (LC_CODE_SIGNATURE: the
+CodeDirectory, with the hashes of the file's pages and of the app bundle's Info.plist and
 CodeResources, and whether a certificate signed it).
 
 Only the Python standard library is used, and the module works with Python 3.12.
@@ -23,6 +24,8 @@ FAT_MAGIC = 0xCAFEBABE
 FAT_MAGIC_64 = 0xCAFEBABF
 
 LC_REQ_DYLD = 0x80000000
+LC_SEGMENT_64 = 0x19
+LC_UUID = 0x1B
 LC_LOAD_DYLIB = 0xC
 LC_ID_DYLIB = 0xD
 LC_CODE_SIGNATURE = 0x1D
@@ -76,6 +79,10 @@ class MachO:
         self.minimum_version: tuple[int, ...] | None = None
         # The code signature (LC_CODE_SIGNATURE: offset and size in the slice), if any.
         self.signature_range: tuple[int, int] | None = None
+        self.uuid: bytes | None = None
+        # (segment, section) for each section of the 64-bit segments, e.g. ("__DWARF",
+        # "__debug_info").
+        self.sections: list[tuple[str, str]] = []
 
     @property
     def cpu(self) -> str:
@@ -133,6 +140,10 @@ def read_thin(data: bytes) -> MachO:
             macho.minimum_version = unpack_version(struct.unpack_from("<I", command, 12)[0])
         elif cmd == LC_VERSION_MIN_MACOSX:
             macho.minimum_version = unpack_version(struct.unpack_from("<I", command, 8)[0])
+        elif cmd == LC_UUID:
+            macho.uuid = command[8:24]
+        elif cmd == LC_SEGMENT_64:
+            macho.sections += segment_sections(command)
         elif cmd == LC_CODE_SIGNATURE:
             dataoff, datasize = struct.unpack_from("<II", command, 8)
             if dataoff + datasize > len(data):
@@ -140,6 +151,22 @@ def read_thin(data: bytes) -> MachO:
             macho.signature_range = (dataoff, datasize)
         offset += cmdsize
     return macho
+
+
+def segment_sections(command: bytes) -> list[tuple[str, str]]:
+    """The (segment, section) names of the sections in an LC_SEGMENT_64."""
+    nsects = struct.unpack_from("<I", command, 64)[0]
+    if 72 + 80 * nsects > len(command):
+        raise MachOError("the sections are outside their segment command")
+    return [
+        (fixed_string(command, 72 + i * 80 + 16), fixed_string(command, 72 + i * 80))
+        for i in range(nsects)
+    ]
+
+
+def fixed_string(data: bytes, offset: int) -> str:
+    """A name in a 16-byte field, padded with NUL bytes."""
+    return data[offset : offset + 16].split(b"\0", 1)[0].decode("utf-8", "replace")
 
 
 def command_string(command: bytes, offset_field: int) -> str:

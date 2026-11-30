@@ -22,6 +22,9 @@ windows/fs-uae.rc
 #.deps/
 /Libs/
 /fs-uae
+/sentry-crash
+# The bundled Python packages for a development build (build/dist/python_packages.py)
+/Python/Packages/
 /FS-UAE
 /FS-UAE.exe
 /FS-UAE.app/

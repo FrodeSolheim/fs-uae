@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 from app.mainwindow import MainWindow
 from fsgui.theme import get_default_theme
 from fsgui.types import PointerPosition
-from fsgui.windowmanager import WindowManager
+from fsgui.windowmanager import WindowManager, get_client_origin
 
 from fsuae import version
 from fsuae.emulatorwindow import EmulatorWindow
@@ -97,26 +97,27 @@ class FSUAEMainWindow(MainWindow):
         self.__update_fullscreen_title_bar()
 
     def __update_fullscreen_title_bar(self) -> None:
-        """In fullscreen, shows the title bar while the mouse is at the top edge (or over the
-        title bar) or the UI is shown, slides it up with the start zoom while the UI is to hide
-        when the zoom ends, and hides it otherwise."""
+        """In fullscreen, shows the title bar (in its space above the client area) while the mouse
+        is at the top edge (or over the title bar) or the UI is shown, slides it up with the start
+        zoom while the UI is to hide when the zoom ends, and hides it otherwise."""
         if self.fullscreen:
-            mouse_pos = WindowManager.get().get_mouse_position()
+            # The mouse position is in the client area, which starts below the title bar.
+            top = self.__reserved_top()
+            mouse_y = WindowManager.get().get_mouse_position()[1] + top
             slide = self.__ui.title_bar_slide() if self.__ui is not None else None
             ui_is_open = self.__ui is not None and self.__ui.is_shown() and slide is None
 
             # REVIEW: The top edge is its first design unit (it was the first pixel row).
-            if 0 <= mouse_pos[1] < 1 or ui_is_open:
+            if 0 <= mouse_y < 1 or ui_is_open:
                 # At x 0: windowed, it overlaps the side borders, which fullscreen has not.
-                self.title_bar.set_position((0, 0))
+                self.title_bar.set_position((0, -top))
                 self.title_bar.set_width(self.width)
                 self.title_bar.set_visible(True)
-                # self.title_bar.set_width(1920)
             elif slide is not None:
-                self.title_bar.set_position((0, -slide * self.title_bar.height))
+                self.title_bar.set_position((0, -top - slide * self.title_bar.height))
                 self.title_bar.set_width(self.width)
                 self.title_bar.set_visible(slide < 1.0)
-            elif self.title_bar.visible and 0 <= mouse_pos[1] < self.title_bar.height:
+            elif self.title_bar.visible and 0 <= mouse_y < top:
                 # We want to continue showing the title bar as long as the mouse cursor is
                 # hovering above it.
                 pass
@@ -132,12 +133,19 @@ class FSUAEMainWindow(MainWindow):
         super().on_fullscreen()
         self.__update_fullscreen_title_bar()
 
+    def __reserved_top(self) -> float:
+        """The title bar's space above the client area in fullscreen, in design units, else 0."""
+        if not self.fullscreen:
+            return 0
+        return get_client_origin()[1]
+
     def on_resize(self) -> None:
-        # The emulator window fills the client area; fsemu fits the picture in the emulation
-        # surface.
-        ww, wh = self.width, self.height
-        print("Emulator window at", (0, 0), "size", (ww, wh))
-        self.emulator_window.move((0, 0))
+        # The emulator window fills the client area, and in fullscreen also the title bar's space
+        # above it (the whole screen); fsemu fits the picture in the emulation surface.
+        top = self.__reserved_top()
+        ww, wh = self.width, self.height + top
+        print("Emulator window at", (0, -top), "size", (ww, wh))
+        self.emulator_window.move((0, -top))
         self.emulator_window.resize((ww, wh))
         # The host window's size can come after the fullscreen state.
         self.__update_fullscreen_title_bar()

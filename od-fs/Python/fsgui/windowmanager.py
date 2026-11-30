@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 # origin, and centred in its size.
 _client_origin: Position = (0, 0)
 _client_size: Size = (0, 0)
+_reserved_bottom: float = 0
 
 
 def set_client_origin(origin: Position) -> None:
@@ -41,6 +42,17 @@ def set_client_size(size: Size) -> None:
 
 def get_client_size() -> Size:
     return _client_size
+
+
+def set_reserved_bottom(height: float) -> None:
+    """Sets how much of the client area's bottom the top keeps for itself (such as a dock), in
+    design units: a zoomed window fills the client area above it."""
+    global _reserved_bottom
+    _reserved_bottom = height
+
+
+def get_reserved_bottom() -> float:
+    return _reserved_bottom
 
 
 class WindowManager:
@@ -196,6 +208,12 @@ class WindowManager:
                 self.mouse_pos[0] - window_position[0],
                 self.mouse_pos[1] - window_position[1],
             )
+        return self.find_widget_in(window, position)
+
+    def find_widget_in(self, window: Window, position: PointerPosition) -> Widget | None:
+        """The widget at position (design units relative to window) in the window, the window
+        itself where it has none, or None outside it: the lookup of a press, without
+        _find_widget's handing over to another window (the automation channel's ui.hittest)."""
         widget = window.find_widget_at_position(position)
         if widget is not None:
             return widget

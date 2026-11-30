@@ -251,7 +251,7 @@ class DeviceRobotService:
         # port_0_mode = "mouse"
         # port_1_mode = "joystick"
 
-        if self.get_port_mode(0) == "mouse" and self.get_port_mode(0) == "mouse":
+        if self.get_port_mode(0) == "mouse":
             fill_order = [1, 0, 2, 3]
         else:
             fill_order = [0, 1, 2, 3]

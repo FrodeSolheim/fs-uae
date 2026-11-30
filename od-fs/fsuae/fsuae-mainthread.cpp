@@ -105,7 +105,7 @@ static void handle_mouse_grab(void)
     // Applied while wanted and the emulation surface has keyboard focus (fsapp-input.h).
     bool desired_state = fsapp_input_is_grab_applied();
 
-    // In window coordinates, SDL's own unit, saved and restored without conversion.
+    // In window coordinates, SDL's own unit, for SDL_WarpMouseInWindow.
     static float last_mouse_x, last_mouse_y;
 
     bool existing_state = SDL_GetWindowRelativeMouseMode(g_window);
@@ -114,7 +114,17 @@ static void handle_mouse_grab(void)
         SDL_Log("Set mouse grab = %d", desired_state);
 
         if (desired_state) {
-            SDL_GetMouseState(&last_mouse_x, &last_mouse_y);
+            // From the events (routing's last position), not SDL_GetMouseState, which synthetic
+            // input (the automation channel's) does not change. Off the window (no position from
+            // the events), it is centred when the grab ends.
+            float pixel_x, pixel_y;
+            if (fsapp_input_get_pointer_position(&pixel_x, &pixel_y)) {
+                fsapp_main_convert_to_window_position(pixel_x, pixel_y, &last_mouse_x,
+                                                      &last_mouse_y);
+            } else {
+                last_mouse_x = -1;
+                last_mouse_y = -1;
+            }
 
             // float warp_to_x = g_window_width / 2;
             // float warp_to_y = g_window_height / 2;

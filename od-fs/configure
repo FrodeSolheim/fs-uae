@@ -32,6 +32,39 @@ for arg in "$@"; do
     esac
 done
 
+# --with-sentry without a directory means sentry-native in the env prefix (built with
+# od-fs/build/env/setup sentry-native), on Linux and macOS when not cross-compiling. For Windows, it
+# is in the MinGW prefix (install_extra_libs in od-fs/build/windows/extra-libs.sh): the cross-build's
+# quasi-msys2 one (QUASI_MSYS2_DIR, set by od-fs/build/windows/crossbuild/configure), or native
+# MSYS2's (MINGW_PREFIX).
+windows_host=0
+for arg in "$@"; do
+    case "$arg" in
+        --host=*-w64-mingw32) windows_host=1 ;;
+    esac
+done
+for arg in "$@"; do
+    shift
+    if [ "$arg" = --with-sentry ]; then
+        sentry_prefix=""
+        case "$(uname -s)" in
+            Linux | Darwin)
+                if [ "$cross_compiling" = 0 ]; then
+                    sentry_prefix="$(env_prefix)"
+                elif [ "$windows_host" = 1 ] && [ -n "$QUASI_MSYS2_DIR" ]; then
+                    sentry_prefix="$QUASI_MSYS2_DIR/root/mingw64"
+                fi
+                ;;
+            MINGW* | MSYS*) sentry_prefix="$MINGW_PREFIX" ;;
+        esac
+        if [ -n "$sentry_prefix" ]; then
+            arg="--with-sentry=$sentry_prefix"
+            echo "Using sentry-native in $sentry_prefix"
+        fi
+    fi
+    set -- "$@" "$arg"
+done
+
 # The SDL3 overlay (offered by od-fs/build/prepare where the distribution has no SDL3 packages):
 # SDL3, SDL3_image and SDL3_ttf built by the env system into the env prefix. Used on Linux when the
 # prefix has SDL3 and the system does not, so a newer distribution keeps using its own SDL3 even

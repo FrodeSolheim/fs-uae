@@ -138,6 +138,9 @@ typedef struct fsapp_snapshot_layout {
     // surfaces and uploads its content in the UI upload, and then marks it taken in
     // (fsapp_surface_on_uploaded), which lets the UI thread start its next UI frame.
     bool takes_record;
+    // The number of the UI frame that handed over the record this frame takes in (when
+    // takes_record), fsapp_surface_get_ui_frame.
+    uint64_t ui_frame;
     // The flat list: the surfaces with content (a buffer committed at least once) or streamed
     // content that are shown (they and their ancestors visible) and not empty, from back to front
     // in the stacking order, which the host window side computes (fsapp-stacking.h).
@@ -216,6 +219,10 @@ typedef struct fsapp_snapshot {
     fsapp_snapshot_adornments_t adornments;
     fsapp_snapshot_pacer_t pacer;
     fsapp_snapshot_phases_t phases;
+    // The number of automation screenshots requested when the snapshot was written
+    // (fsapp-automation-screenshot.h): the drawing side takes those it has not taken yet at the
+    // swap of a frame drawn from it.
+    int64_t screenshots;
 } fsapp_snapshot_t;
 
 #ifdef __cplusplus

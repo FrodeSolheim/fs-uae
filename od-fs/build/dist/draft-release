@@ -35,7 +35,8 @@ else
 fi
 notes="FS-UAE $version. The changes are listed in $changelog.
 
-The files can be checked with \`sha256sum -c SHA256SUMS\`."
+The files can be checked with \`sha256sum -c SHA256SUMS\`. The -symbols.tar.xz files have the \
+debug symbols of FS-UAE's executable, for looking up crash addresses; FS-UAE does not need them."
 
 # The files to upload, in order (none of them has a newline in its name).
 files="$(find "$dir" -mindepth 1 -maxdepth 1 -type f | LC_ALL=C sort)"

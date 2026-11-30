@@ -1,0 +1,44 @@
+#!/bin/sh
+# --------------------------------------------------------------------------------------------------
+set -e
+# --------------------------------------------------------------------------------------------------
+
+# sentry-native, the crash reporting SDK of builds configured with --with-sentry (configure.ac):
+# static, with the native backend (its helper bin/sentry-crash catches the crash from outside) and no
+# transport of its own (FS-UAE uploads from Python). The source archive of the tag has no
+# submodules, which the native backend does not need (on Linux it uses the vendored libunwind,
+# installed as lib/libunwind.a; on macOS the system's unwinder). On macOS, the helper's dSYM is made
+# here, as bin/sentry-crash.dSYM, while its object files (which the dSYM is made from) are still
+# there: the dists put it in their symbols archive.
+
+PACKAGE_NAME=sentry-native
+PACKAGE_VERSION=0.17.7
+PACKAGE_REVISION=1
+PACKAGE_URL=https://github.com/getsentry/sentry-native/archive/refs/tags/$PACKAGE_VERSION.tar.gz
+PACKAGE_CHECKSUM=226057ae3293b1b02ab3872c323324a056a98df0cee395680ee87344d0ee52c2
+
+# --------------------------------------------------------------------------------------------------
+. "$PACKAGE_PRE"
+# --------------------------------------------------------------------------------------------------
+
+tar xf "$PACKAGE_SOURCES/$PACKAGE_VERSION.tar.gz"
+cd sentry-native-$PACKAGE_VERSION
+
+package_cmake_configure -S . -B _build \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DSENTRY_BUILD_SHARED_LIBS=OFF \
+    -DSENTRY_BACKEND=native \
+    -DSENTRY_TRANSPORT=none \
+    -DSENTRY_BUILD_TESTS=OFF \
+    -DSENTRY_BUILD_EXAMPLES=OFF
+cmake --build _build --parallel
+cmake --install _build --prefix "$PACKAGE_PREFIX"
+
+if [ "$SYSTEM_OS" = "macOS" ]; then
+    rm -Rf "$PACKAGE_PREFIX/bin/sentry-crash.dSYM"
+    dsymutil "$PACKAGE_PREFIX/bin/sentry-crash" -o "$PACKAGE_PREFIX/bin/sentry-crash.dSYM"
+fi
+
+# --------------------------------------------------------------------------------------------------
+. "$PACKAGE_POST"
+# --------------------------------------------------------------------------------------------------

@@ -26,4 +26,8 @@ def take_report_and_events() -> tuple[
 # The app event that wakes the UI thread when the session has sent a report (with its events).
 REPORT_EVENT: Final[str]
 
+# The DSN crash reports are sent to in a build that reports crashes (configured with --with-sentry
+# and a DSN), or "" in other builds.
+CRASH_REPORTS_DSN: Final[str]
+
 # __all__: Final = ["start"]

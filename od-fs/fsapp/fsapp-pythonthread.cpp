@@ -11,6 +11,7 @@
 
 #include <atomic>
 
+#include "fsapp-automation-ui.h"
 #include "fsapp-frame.h"
 #include "fsapp-main.h"
 #include "fsapp-surface.h"
@@ -224,6 +225,8 @@ static bool run_ui_frames(ui_frame_function_t frame, void *data, bool holds_gil)
             return false;
         }
         fsapp_surface_end_ui_frame();
+        // The automation channel's ui.sync waits for UI frames to end.
+        fsapp_automation_ui_on_ui_frame_ended();
         if (FS_IsTraceEnabled()) {
             FS_AddTraceSpan("UI frame", begin_ns, (int64_t)SDL_GetTicksNS(), FS_TRACE_NO_FRAME,
                             FS_TRACE_NO_VALUE, 0);

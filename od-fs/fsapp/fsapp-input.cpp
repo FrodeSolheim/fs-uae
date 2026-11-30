@@ -126,6 +126,16 @@ void fsapp_input_set_emulation_surface(fsapp_surface_t *surface)
     fsapp_input.emulation_surface = surface;
 }
 
+const void *fsapp_input_get_emulation_surface(void)
+{
+    return fsapp_input.emulation_surface;
+}
+
+const void *fsapp_input_get_key_target(void)
+{
+    return fsapp_routing_get_key_target(get_routing());
+}
+
 void fsapp_input_set_session(bool session)
 {
     FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE();
@@ -456,6 +466,16 @@ bool fsapp_input_is_grab_applied(void)
 {
     FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE();
     return fsapp_routing_is_grab_applied(get_routing());
+}
+
+bool fsapp_input_get_pointer_position(float *x, float *y)
+{
+    FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE();
+    double pointer_x, pointer_y;
+    fsapp_routing_get_pointer_position(get_routing(), &pointer_x, &pointer_y);
+    *x = (float)pointer_x;
+    *y = (float)pointer_y;
+    return fsapp_routing_is_pointer_inside(get_routing());
 }
 
 // Whether a key event is the shortcut modifier's, or comes while it is held.

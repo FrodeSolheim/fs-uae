@@ -55,6 +55,22 @@ class PathService:
         return self._directories["settings_file"]
 
     @property
+    def previous_log_file(self) -> str | None:
+        """The previous log file: the log file of the session before, kept at this start, or None
+        when none was kept."""
+        return self._directories.get("previous_log_file")
+
+    @property
+    def logs_dir(self) -> str:
+        """The logs directory: the log file, the previous log file and the crash reports folder."""
+        return self._directories["logs_dir"]
+
+    @property
+    def crash_reports_dir(self) -> str:
+        """The crash reports folder, made when the first crashed session's log is kept there."""
+        return os.path.join(self.logs_dir, "Crash reports")
+
+    @property
     def resources_dir(self) -> str:
         """The resources directory: data files bundled with FS-UAE."""
         return os.environ["FSAPP_RESOURCES_DIR"]

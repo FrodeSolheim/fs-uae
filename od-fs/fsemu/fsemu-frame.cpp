@@ -9,6 +9,7 @@
 #include "fsapp-util.h"
 #include "fsemu-action.h"
 #include "fsemu-audio.h"
+#include "fsemu-automation.h"
 #include "fsemu-control.h"
 #include "fsemu-emuthread.h"
 #include "fsemu-follow.h"
@@ -113,6 +114,10 @@ static struct {
 
 double fsemu_frame_hz = 0;
 
+// The frame number (fsemu_frame_get_emulated_frame_number): advanced on the emulation thread when
+// an emulated frame that was not used up by a pause ends, read on any thread.
+static std::atomic<int64_t> fsemu_frame_emulated_frame_number{0};
+
 // FIXME: Main thread thing? remove?
 // bool fsemu_frame_warp = 0;
 
@@ -184,6 +189,15 @@ bool fsemu_frame_paused(void)
         return false;
     }
     return fsemu_frame.paused;
+}
+
+void fsemu_frame_pause_at_next_start(void)
+{
+    fsemu_emuthread_assert_current();
+    // As an automation run's end pauses (fsemu_frame_start): a command handled at the frame's start
+    // can still resume it.
+    fsemu_frame.paused = true;
+    fsemu_control_set_paused_internal(true);
 }
 
 bool fsemu_frame_warping(void)
@@ -370,6 +384,12 @@ void fsemu_frame_end(void)
     // Advance the frame counter after updating stats for the current frame
     // (and possibly clearing status for the next frame).
     SDL_AddAtomicInt(&fsemu_frame.counter, 1);
+
+    // The frame number counts the session's frames that ran, not those used up by a pause.
+    if (fsemu_frame.session_started && !frameinfo->paused) {
+        int64_t frame_run = fsemu_frame_emulated_frame_number.fetch_add(1);
+        fsemu_automation_on_frame_run(frame_run);
+    }
 
     int64_t emulation_average_ns = fsapp_util_moving_average_add(
         &fsemu_frame.emulation_average, fsemu_frame.emulation_average_values_ns,
@@ -1022,6 +1042,7 @@ static void fsemu_frame_start_2(double hz)
 
     fsemu_frameinfo_t *frameinfo = &FSEMU_FRAMEINFO(frame_number);
     memset(frameinfo, 0, sizeof(fsemu_frameinfo_t));
+    frameinfo->emulated_frame_number = fsemu_frame_emulated_frame_number;
     fsemu_stripe_begin_frame(frame_number, fsemu_perfgui_mode() != FSEMU_PERFGUI_MODE_OFF);
 
     static bool was_warping;
@@ -1136,6 +1157,8 @@ static void fsemu_frame_pause(double hz)
     // The audio device is paused and its stream cleared; on resume, the audio ring buffer starts
     // again at the target with silence.
     fsemu_audio_set_paused(true);
+    // The automation channel's pause and run complete now.
+    fsemu_automation_on_paused(fsemu_frame_emulated_frame_number);
     do {
         // This frame number is used up by the pause, with no picture (the performance graph
         // writes no row for it).
@@ -1178,6 +1201,7 @@ static void fsemu_frame_pause(double hz)
         return;
     }
     fsemu_frame_log("Resumed at frame %d\n", fsemu_frame_number_began);
+    fsemu_automation_on_resumed();
     fsemu_mainloop_set_paused(false);
     fsemu_audio_set_paused(false);
 }
@@ -1188,6 +1212,9 @@ void fsemu_frame_on_session_ended(void)
     if (fsemu_frame.session_started) {
         fsemu_mainloop_set_session(false);
     }
+    // After the session's state: the automation channel's commands that wait for frames are
+    // cancelled, and new ones give err.
+    fsemu_automation_on_session_ended();
     fsapp_events_push_int(FSEMU_FRAME_SESSION_ENDED_EVENT, 0);
 }
 
@@ -1209,6 +1236,13 @@ void fsemu_frame_start(double hz)
         fsemu_frame.session_started = true;
         FSEMU_FRAMEINFO(fsemu_frame_number_began).session_start = true;
         fsemu_mainloop_set_session(true);
+        fsemu_automation_on_session_started(hz);
+    }
+    if (!fsemu_frame_paused() && fsemu_automation_should_pause(fsemu_frame_emulated_frame_number)) {
+        // An automation run has run its frames: the emulation pauses at the start of the frame
+        // after them, as FSEMU_ACTION_PAUSE_ENABLE does, with the pause state the UI shows.
+        fsemu_frame.paused = true;
+        fsemu_control_set_paused_internal(true);
     }
     if (fsemu_frame_paused()) {
         fsemu_frame_pause(hz);
@@ -1231,6 +1265,11 @@ void fsemu_frame_start(double hz)
 int fsemu_frame_get_number(void)
 {
     return fsemu_frame_number_began;
+}
+
+int64_t fsemu_frame_get_emulated_frame_number(void)
+{
+    return fsemu_frame_emulated_frame_number;
 }
 
 double fsemu_frame_rate_hz(void)

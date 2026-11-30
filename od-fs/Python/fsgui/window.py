@@ -1,7 +1,8 @@
 import logging
 import weakref
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Any, Self
 
+from fsapp.surfaceapi import automation
 from fsapp.surfaceapi.v1 import (
     Band,
     ClipboardText,
@@ -29,7 +30,7 @@ from fsapp.surfaceapi.v1 import (
 )
 from fsapp.surfaceapi.v1 import Surface as SurfaceHandle
 
-from . import _stale
+from . import _stale, _uitree
 from .internal.api import get_api
 from .internal.surface import Surface
 from .scale import get_scale, position_from_pixels, size_to_pixels, to_pixels
@@ -132,8 +133,8 @@ class Window(Widget):
         # The widget that asked for the clipboard's text last (request_clipboard_text).
         self._clipboard_requester: weakref.ref[Widget] | None = None
 
-        # The position and size the window had before zoom filled the client area with it, while
-        # it does.
+        # The position and size the window had before zoom filled the client area with it (above
+        # the reserved bottom), while it does.
         self._unzoomed: tuple[Position, Size] | None = None
 
         # self._focus_on_show = True
@@ -181,6 +182,8 @@ class Window(Widget):
         self._surface = Surface(handle)
         self._surface.set_focusable(self._focusable)
         self._surface.set_raise_on_press(self.raise_on_press)
+        # The window describes its surface for the automation channel's UI tree.
+        automation.set_describer(handle, self)
 
         self.surface = self._surface
 
@@ -246,6 +249,7 @@ class Window(Widget):
         # in case the reference is held somewhere.
 
         if self.surface is not None:
+            automation.set_describer(self.surface.handle, None)
             self.surface.destroy()
 
         # Recursively destroy children
@@ -479,6 +483,25 @@ class Window(Widget):
     def get_title(self) -> str:
         return self._title
 
+    def describe_text(self) -> str:
+        return self._title
+
+    def describe_surface(self, context: automation.DescribeContext) -> dict[str, Any]:
+        """The window's surface's description for the automation channel's UI tree
+        (fsapp.surfaceapi.automation's describer): its class and widget tree."""
+        return _uitree.describe_window(self, context)
+
+    def widget_at(self, x: float, y: float) -> str | None:
+        """The path of the widget that a press at the position (pixels relative to the window's
+        surface) would go to, the window's own where no widget is there, or None outside it
+        (fsapp.surfaceapi.automation's describer, for ui.hittest)."""
+        from .windowmanager import WindowManager
+
+        # REVIEW: The window manager's plain lookup: while a press is handed over to a widget in
+        # another window (_find_widget), a real press would go there instead.
+        widget = WindowManager.get().find_widget_in(self, self._from_pixels(x, y))
+        return None if widget is None else _uitree.widget_path(widget)
+
     def set_title(self, title: str) -> None:
         self._title = title
         title_bar = getattr(self, "_title_bar", None)
@@ -688,9 +711,10 @@ class Window(Widget):
 
     def zoom(self) -> None:
         """The title bar's maximize button, or a double click on the bar: by default, the window
-        fills the client area with its decorations, and the next zoom gives it back the position and
-        size it had. A window class can zoom another way by overriding this."""
-        from .windowmanager import get_client_size
+        fills the client area above its reserved bottom (set_reserved_bottom) with its decorations,
+        and the next zoom gives it back the position and size it had. A window class can zoom
+        another way by overriding this."""
+        from .windowmanager import get_client_size, get_reserved_bottom
 
         if self._unzoomed is not None:
             position, size = self._unzoomed
@@ -701,7 +725,7 @@ class Window(Widget):
             position = (self._left_border, self._top_border)
             size = (
                 client_width - self._left_border - self._right_border,
-                client_height - self._top_border - self._bottom_border,
+                client_height - get_reserved_bottom() - self._top_border - self._bottom_border,
             )
         self.set_position(position)
         self.set_size(size)

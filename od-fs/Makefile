@@ -40,10 +40,11 @@ WINDOWS_DEV_LAYOUT = python3 build/windows/dev_layout.py $(MINGW_PREFIX) $(BUILD
 
 build:
 	$(MAKE) -C $(BUILD_DIR)
+	$(MAKE) python-packages
 ifeq ($(OS),WINDOWS)
 	$(WINDOWS_DEV_LAYOUT)$(if $(filter dev,$(FSUAE_BUILD)), .)
 else ifeq ($(FSUAE_BUILD),dev)
-	$(MAKE) fs-uae
+	$(MAKE) fs-uae sentry-crash
 ifeq ($(OS),MACOS)
 	$(MAKE) FS-UAE.app
 endif
@@ -51,6 +52,37 @@ endif
 
 fs-uae: $(BUILD_DIR)/fs-uae
 	cp -a $(BUILD_DIR)/fs-uae fs-uae
+
+# With --with-sentry, the crash reporting SDK's helper goes next to the executable, where FS-UAE
+# runs it from; a helper left from an earlier build with the SDK is removed. Run every time, since
+# the build may have it or not.
+sentry-crash:
+	if [ -f $(BUILD_DIR)/sentry-crash ]; then \
+		cp -a $(BUILD_DIR)/sentry-crash sentry-crash; \
+	else \
+		rm -f sentry-crash; \
+	fi
+
+.PHONY: sentry-crash
+
+# The third-party Python packages the dists bundle (pyproject.toml's dependencies, as pinned in
+# uv.lock), in Python/Packages, which FS-UAE puts on sys.path in development builds as in dists
+# (every build's Python is od-fs/Python). Installed again when uv.lock changes; the wheels are kept
+# in the build directory. Without a network the build goes on without them (FS-UAE then cannot
+# send crash reports), and the next make tries again.
+PYTHON_PACKAGES_DIR = Python/Packages
+
+python-packages: $(PYTHON_PACKAGES_DIR)/.uv.lock
+
+$(PYTHON_PACKAGES_DIR)/.uv.lock: ../uv.lock build/dist/python_packages.py
+	if python3 build/dist/python_packages.py --cache $(BUILD_DIR)/python-wheels ../uv.lock \
+			$(PYTHON_PACKAGES_DIR); then \
+		cp ../uv.lock $@; \
+	else \
+		echo "Warning: the Python packages were not installed in od-fs/$(PYTHON_PACKAGES_DIR)" >&2; \
+	fi
+
+.PHONY: python-packages
 
 # --------------------------------------------------------------------------------------------------
 

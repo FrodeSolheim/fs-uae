@@ -10,6 +10,11 @@
  * starts and after it stops, the calling thread writes the output directly. Lines that do not fit
  * in the queue are dropped and counted.
  *
+ * The automation channel's replies go to stdout the same way, as channel lines
+ * (FS_QueueChannelLine()), merged in order with the log lines; stdout can then also have a level of
+ * its own (FS_SetStdoutLogPriority()). Until either is used, stdout and the log file get the same
+ * lines.
+ *
  * Each output line contains the time in seconds on SDL's clock, the thread name or ID, the
  * priority letter and the message:
  *
@@ -40,15 +45,40 @@ extern "C" {
  * Call it before anything is logged, first thing in main. Until the log writer runs, a thread that
  * logs writes its line to stdout itself.
  *
- * It also sets SDL's assertion handler and installs crash handlers (on Linux and macOS, handlers of
- * the crash signals; on Windows, an unhandled exception filter), before any other handler, so that
- * the lines still queued are written when FS-UAE ends abnormally. A handler that is installed
- * later for these signals (the JIT's, for the faults of its direct memory access) must pass the
- * signals it does not handle on to the handler that was there before.
+ * It also sets SDL's assertion handler and installs crash handlers, before any other handler (on
+ * Linux and macOS, handlers of the crash signals; on Windows, an unhandled exception filter and
+ * the C runtime's SIGABRT handler). When FS-UAE ends abnormally, they write the lines still queued
+ * and then the crash line, a line at level error whose message starts with FS_LOG_CRASH_PREFIX and
+ * says what crashed and where (FS-UAE+<offset> for an instruction in FS-UAE's executable). It is
+ * the last line of the log file and of stdout: nothing is written after it. A handler that is
+ * installed later for these signals (the JIT's, for the faults of its direct memory access) must
+ * pass the signals it does not handle on to the handler that was there before.
+ *
+ * The crash line's format, and how to look up its offset, are in the log's documentation
+ * (od-fs/Docs/Development/Log.md).
  *
  * \threadsafety Call it on the main thread: its log lines show the thread as main.
  */
 void FS_InitLog(void);
+
+/**
+ * Install the log's crash handlers again, on Windows, in front of those installed since.
+ *
+ * On Windows, a crash reporter's unhandled exception filter may not call the filter before it,
+ * and its SIGABRT handler may replace the log's. Call this right after starting such a reporter,
+ * so that the log's handlers come first again: they write the crash line and then pass the crash
+ * on to the reporter's handlers. On Linux and macOS it does nothing: a crash reporter's handler of
+ * the crash signals calls the log's after it, which then still writes the crash line last.
+ *
+ * \threadsafety Call it on the main thread, before other threads that can crash are started.
+ */
+void FS_ReinstallCrashHandlers(void);
+
+/**
+ * The start of the crash line's message (see FS_InitLog()), which tells a crash line from the
+ * log's other lines.
+ */
+#define FS_LOG_CRASH_PREFIX "Crash: "
 
 /**
  * Attempt to start the log writer thread.
@@ -66,7 +96,12 @@ void FS_StartLogWriter(void);
  *
  * FS_LOG_FILE, when set and not empty, overrides the path. A relative path is relative to the
  * working directory; one that cannot be made absolute (the working directory is not known) is not
- * opened. The file is overwritten.
+ * opened.
+ *
+ * A log file that is already there (the session before's) is first renamed to the previous log
+ * file, which it replaces: ".previous" goes before the file name's extension, where ".log.txt"
+ * counts as one (FS-UAE-5.previous.log.txt for FS-UAE-5.log.txt), or at the end of a name without
+ * one. If the rename fails, the log says so and the log file is overwritten.
  *
  * The lines logged so far are written into the file first, so that it has every line from the
  * start; from then on, every line is written to it too. Until the file is opened, the lines are
@@ -94,6 +129,76 @@ bool FS_OpenLogFile(const char *path);
 const char *FS_GetLogFilePath(void);
 
 /**
+ * Get the previous log file's path.
+ *
+ * \returns the absolute path of the previous log file that FS_OpenLogFile() kept the log file
+ *          before as, or NULL when it kept none (there was no log file, or the rename failed). The
+ *          string is owned by the log and is valid until the process ends; do not free it.
+ *
+ * \threadsafety It is safe to call this function from any thread; it takes no lock.
+ */
+const char *FS_GetPreviousLogFilePath(void);
+
+/**
+ * Queue a channel line: a line of the automation channel's output (a reply or an event), written
+ * to stdout by the log writer, in order with the log lines.
+ *
+ * The line is written as it is, with no time, thread or level, and is never cut, whatever its
+ * length; it goes to stdout only, never to the log file. It comes after every log line queued
+ * before it, and before every log line queued after it. It is never dropped: channel lines have a
+ * queue of their own, apart from the log queue, which grows as needed. Queuing one wakes the log
+ * writer at once, so that it does not wait up to 10 ms. Before the log writer starts and after it
+ * stops, the calling thread writes it directly, as it does log lines.
+ *
+ * \param line the line, without a newline (the log adds it).
+ *
+ * \threadsafety It is safe to call this function from any thread.
+ */
+void FS_QueueChannelLine(const char *line);
+
+/**
+ * Queue a channel line that may be dropped (such as a frame event of the automation channel).
+ *
+ * As FS_QueueChannelLine(), but while FS_LOG_DROPPABLE_CHANNEL_LINES droppable channel lines are
+ * already waiting (stdout takes nothing, or the client does not read it), the line is dropped and
+ * counted (FS_GetDroppedChannelLineCount()) instead.
+ *
+ * \param line the line, without a newline.
+ * \returns true if the line was queued, false if it was dropped.
+ *
+ * \threadsafety It is safe to call this function from any thread.
+ */
+bool FS_QueueDroppableChannelLine(const char *line);
+
+/**
+ * The most droppable channel lines that wait to be written (FS_QueueDroppableChannelLine()).
+ */
+#define FS_LOG_DROPPABLE_CHANNEL_LINES 1000
+
+/**
+ * Get the number of droppable channel lines dropped so far.
+ *
+ * \returns the number of lines FS_QueueDroppableChannelLine() has dropped since the log was set up.
+ *
+ * \threadsafety It is safe to call this function from any thread.
+ */
+Uint64 FS_GetDroppedChannelLineCount(void);
+
+/**
+ * Set which log lines are written to stdout: those at the priority or above.
+ *
+ * The log file is not affected; it has every log line. Channel lines (FS_QueueChannelLine()) are
+ * always written. SDL_LOG_PRIORITY_INVALID, the default, lets every log line through to stdout, and
+ * SDL_LOG_PRIORITY_COUNT none. It applies to the log lines logged from now on, not to those already
+ * queued.
+ *
+ * \param priority the lowest priority of the log lines on stdout.
+ *
+ * \threadsafety It is safe to call this function from any thread.
+ */
+void FS_SetStdoutLogPriority(SDL_LogPriority priority);
+
+/**
  * Attempt to write the queued log lines before FS-UAE ends abnormally.
  *
  * Log the fatal error with SDL_LogCritical() first, and call it before abort(). It writes on the
@@ -114,7 +219,7 @@ void FS_FlushLog(void);
  */
 void FS_QuitLog(void);
 
-// Branch hints for the level macros, not for use elsewhere.
+/* Branch hints for the level macros, not for use elsewhere. */
 #if defined(__GNUC__) || defined(__clang__)
 #define FS_LOG_LIKELY(x) __builtin_expect(!!(x), 1)
 #define FS_LOG_UNLIKELY(x) __builtin_expect(!!(x), 0)

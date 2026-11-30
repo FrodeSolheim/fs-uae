@@ -17,6 +17,9 @@ order. An item is:
 - save:<path>: saves the current launch's configuration to the path (.uae, or else .fs-uae), as Save
   does.
 - reset: a hard reset (as FSUAE_TEST_SET_OPTIONS's).
+- resume: asks fsemu to resume the emulation (as fsemu.pause.Pause does), such as after the pause
+  that FSUAE_TEST_PAUSE_AFTER_EVENTS makes (od-fs/bridge.cpp) once a report with events has been
+  sent.
 - sleep:<seconds>: blocks the UI thread for the seconds, so that it takes no report meanwhile.
 - picture: logs the emulation surface's rectangle and its picture rectangle as fsemu last drew them,
   in pixels in the host window, and the drawn and clip rectangles fsapp has for the surface
@@ -122,7 +125,7 @@ logger = logging.getLogger(__name__)
 VARIABLE = "FSUAE_TEST_EDITS"
 ITEM_FORMAT = (
     "<key>=<value>[;...], command:<floppy<n>=<path>|<name>=<value>>, action:<name>, save:<path>, "
-    "reset, sleep:<seconds>, picture, on:<key>=<status>:<item>, "
+    "reset, resume, sleep:<seconds>, picture, on:<key>=<status>:<item>, "
     "window:<open=<path>|live|start|copy|save|show|tab=<page>|eject<n>|insert<n>=<path>|"
     "port<n>=<device>|menu|choose=<text>>, "
     "floppies:<show|insert<n>=<path>|pick<n>|answer<n>=<path>|eject<n>|type<n>=<type>|wp<n>|"
@@ -134,6 +137,7 @@ ACTION_PREFIX = "action:"
 SAVE_PREFIX = "save:"
 SLEEP_PREFIX = "sleep:"
 PICTURE = "picture"
+RESUME = "resume"
 ON_PREFIX = "on:"
 LIVE_STATUSES: tuple[LiveStatus, ...] = ("requested", "applied")
 
@@ -160,6 +164,11 @@ class SaveItem:
 
 @dataclass(frozen=True)
 class ResetItem:
+    pass
+
+
+@dataclass(frozen=True)
+class ResumeItem:
     pass
 
 
@@ -199,6 +208,7 @@ type Item = (
     | ActionItem
     | SaveItem
     | ResetItem
+    | ResumeItem
     | SleepItem
     | PictureItem
     | OnItem
@@ -642,6 +652,8 @@ def parse_item(text: str) -> Item | None:
         return ResetItem()
     if text == PICTURE:
         return PictureItem()
+    if text == RESUME:
+        return ResumeItem()
     prefix, colon, rest = text.partition(":")
     if colon and prefix in CONTROL_ACTIONS:
         return parse_control_item(prefix, rest)
@@ -773,6 +785,9 @@ def handle(store_log: _StoreLog, item: Item) -> None:
             logger.info("Saved %s, launch %d (%s)", path, launch, VARIABLE)
         case ResetItem():
             testoptions.send(testoptions.Reset())
+        case ResumeItem():
+            logger.info("Resume (%s)", VARIABLE)
+            fsemu_c.set_paused(False)
         case SleepItem(seconds):
             logger.info("Sleep %s s (%s)", seconds, VARIABLE)
             time.sleep(seconds)

@@ -126,6 +126,13 @@ struct fsapp_surface;
 // goes to the emulation. Call on the main thread before the main loop runs.
 void fsapp_input_set_emulation_surface(struct fsapp_surface *surface);
 
+// The host window side: the emulation surface (as its id in routing's list), or NULL for none.
+const void *fsapp_input_get_emulation_surface(void);
+
+// The host window side: the surface that gets the keys (the focused tree's key target, as its id in
+// routing's list), as of the last event, or NULL.
+const void *fsapp_input_get_key_target(void);
+
 // Sets whether an emulation session runs, for the click on the Amiga (described at the top).
 void fsapp_input_set_session(bool session);
 
@@ -164,6 +171,12 @@ bool fsapp_input_is_grab_wanted(void);
 
 // Whether the input grab is applied: the program sets relative mouse mode to it.
 bool fsapp_input_is_grab_applied(void);
+
+// The pointer's last position in pixels, from the events (real and synthetic; routing keeps it),
+// not from SDL's mouse state, which synthetic input does not change. Returns false when the pointer
+// is not in the host window (it has left, or no pointer event has come yet); the position is then
+// the last known one, or 0, 0.
+bool fsapp_input_get_pointer_position(float *x, float *y);
 
 // Called by the surface module when it has applied a record, with the top-levels it lowered and its
 // focus requests, each in the order they were made (only compared, never dereferenced).

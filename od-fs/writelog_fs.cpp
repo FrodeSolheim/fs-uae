@@ -126,6 +126,26 @@ TCHAR *conlogfile = NULL;
 
 /* console functions for debugger */
 
+// While the automation channel is on (FSUAE_AUTOMATION=stdio), stdin has its requests and stdout
+// its replies: the debugger console then never reads stdin, and writes to stderr instead of stdout.
+// The glue checks the variable itself, as UAE host code does not use the modules; keep the value in
+// step with fsapp-automation.cpp, where "stdio" is the only one that turns the channel on.
+static bool automation_channel_is_on(void)
+{
+	static int on = -1;
+	if (on < 0) {
+		const char *value = SDL_getenv("FSUAE_AUTOMATION");
+		on = value != NULL && strcmp(value, "stdio") == 0;
+	}
+	return on != 0;
+}
+
+// The stream the debugger console writes to.
+static FILE *console_stream(void)
+{
+	return automation_channel_is_on() ? stderr : stdout;
+}
+
 #ifndef _WIN32
 // FS-UAE has no (interactive) host console for the debugger, so activate_debugger
 // (debug.cpp) must not activate it. Also used by consolehook.cpp.
@@ -420,11 +440,11 @@ static void writeconsole_2 (const TCHAR *buffer)
 #endif
 	} else if (realconsole) {
 #ifdef FSUAE
-		fputs (buffer, stdout);
+		fputs (buffer, console_stream ());
 #else
 		fputws (buffer, stdout);
 #endif
-		fflush (stdout);
+		fflush (console_stream ());
 	} else if (consoleopen < 0) {
 #ifdef _WIN32
 		WriteConsole (stdoutput, buffer, _tcslen (buffer), &temp, 0);
@@ -533,7 +553,7 @@ void console_out_f (const TCHAR *format,...)
 #else
 	va_list arg_ptr;
 	va_start(arg_ptr, format);
-	vprintf(format, arg_ptr);
+	vfprintf(console_stream(), format, arg_ptr);
 	va_end(arg_ptr);
 
 #endif
@@ -544,7 +564,7 @@ void console_out (const TCHAR *txt)
 #ifdef _WIN32
 	console_put (txt);
 #else
-	printf("%s", txt);
+	fputs(txt, console_stream());
 #endif
 }
 
@@ -575,6 +595,8 @@ TCHAR console_getch (void)
 	if (console_buffer) {
 		return 0;
 	} else if (realconsole) {
+		if (automation_channel_is_on())
+			return 0;
 		return getwc (stdin);
 	} else if (consoleopen < 0) {
 		DWORD len;
@@ -596,6 +618,14 @@ TCHAR console_getch (void)
 
 int console_get (TCHAR *out, int maxlen)
 {
+	if (automation_channel_is_on()) {
+		// The debugger's prompt returns at once (it is left), rather than taking the channel's
+		// requests or waiting for input that never comes.
+		SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+			"The debugger cannot read commands while the automation channel is on (stdin)");
+		*out = 0;
+		return -1;
+	}
 #ifdef _WIN32
 	*out = 0;
 
@@ -650,7 +680,7 @@ void console_flush (void)
 #ifdef _WIN32
 	flushconsole ();
 #else
-	fflush(stdout);
+	fflush(console_stream());
 #endif
 }
 

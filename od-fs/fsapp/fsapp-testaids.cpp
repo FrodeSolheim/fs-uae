@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "fsapp-main.h"
+#include "fsapp-synthetic.h"
 #include "fsapp-time.h"
 
 // The simulated display: set when the main loop starts, and only read after that.
@@ -114,8 +115,6 @@ static struct {
     bool dragging;
     float drag_x;
     float drag_y;
-    // The host window's ID (an SDL_WindowID), set on the main thread and read on the timer's.
-    SDL_AtomicU32 host_window_id;
 } test_input;
 
 // The test display scale: read at the first call, 0 when it is off.
@@ -212,49 +211,10 @@ static void simulated_render_init(void)
     }
 }
 
-// The modifier bit of a modifier key, or SDL_KMOD_NONE.
-static SDL_Keymod get_modifier(SDL_Scancode scancode)
-{
-    switch (scancode) {
-    case SDL_SCANCODE_LSHIFT:
-        return SDL_KMOD_LSHIFT;
-    case SDL_SCANCODE_RSHIFT:
-        return SDL_KMOD_RSHIFT;
-    case SDL_SCANCODE_LCTRL:
-        return SDL_KMOD_LCTRL;
-    case SDL_SCANCODE_RCTRL:
-        return SDL_KMOD_RCTRL;
-    case SDL_SCANCODE_LALT:
-        return SDL_KMOD_LALT;
-    case SDL_SCANCODE_RALT:
-        return SDL_KMOD_RALT;
-    case SDL_SCANCODE_LGUI:
-        return SDL_KMOD_LGUI;
-    case SDL_SCANCODE_RGUI:
-        return SDL_KMOD_RGUI;
-    default:
-        return SDL_KMOD_NONE;
-    }
-}
-
-// Pushes a key event, with the modifiers the test input holds down (updated first, as SDL does,
-// so that a modifier's press has its own bit and its release does not).
+// Pushes a key event, with the modifiers the test input holds down.
 static void push_key(SDL_Scancode scancode, bool down)
 {
-    SDL_Keymod modifier = get_modifier(scancode);
-    if (down) {
-        test_input.modifiers |= modifier;
-    } else {
-        test_input.modifiers &= ~modifier;
-    }
-    SDL_Event event;
-    SDL_zero(event);
-    event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
-    event.key.scancode = scancode;
-    event.key.key = SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, false);
-    event.key.mod = test_input.modifiers;
-    event.key.down = down;
-    SDL_PushEvent(&event);
+    fsapp_synthetic_push_key(scancode, down, &test_input.modifiers);
 }
 
 // Pushes a drop event for the host window, as SDL sends one. data is the sequence's path (or NULL),
@@ -265,7 +225,7 @@ static void push_drop_event(SDL_EventType type, float x, float y, const char *da
     SDL_zero(event);
     event.type = type;
     event.drop.timestamp = SDL_GetTicksNS();
-    event.drop.windowID = SDL_GetAtomicU32(&test_input.host_window_id);
+    event.drop.windowID = fsapp_synthetic_get_host_window_id();
     event.drop.x = x;
     event.drop.y = y;
     event.drop.data = data;
@@ -288,51 +248,20 @@ static void push_drag(float x, float y)
 // mouse's motion there.
 static void push_click(float x, float y)
 {
-    SDL_WindowID window_id = SDL_GetAtomicU32(&test_input.host_window_id);
-    SDL_Event event;
-    SDL_zero(event);
-    event.type = SDL_EVENT_MOUSE_MOTION;
-    event.motion.timestamp = SDL_GetTicksNS();
-    event.motion.windowID = window_id;
-    event.motion.x = x;
-    event.motion.y = y;
-    SDL_PushEvent(&event);
-    for (bool down : {true, false}) {
-        SDL_zero(event);
-        event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-        event.button.timestamp = SDL_GetTicksNS();
-        event.button.windowID = window_id;
-        event.button.button = SDL_BUTTON_LEFT;
-        event.button.down = down;
-        event.button.clicks = 1;
-        event.button.x = x;
-        event.button.y = y;
-        SDL_PushEvent(&event);
-    }
+    fsapp_synthetic_push_mouse_motion(x, y, 0.0f, 0.0f, 0);
+    fsapp_synthetic_push_mouse_button(SDL_BUTTON_LEFT, true, 1, x, y);
+    fsapp_synthetic_push_mouse_button(SDL_BUTTON_LEFT, false, 1, x, y);
 }
 
-// Pushes text typed (SDL_EVENT_TEXT_INPUT), or the input method's composition with its cursor at
-// its end (SDL_EVENT_TEXT_EDITING; empty when it ends), for the host window, as SDL sends them
-// while text input is on. text is the sequence's, which outlives the event.
+// Pushes text typed, or the input method's composition, as SDL sends them while text input is on.
+// text is the sequence's, which outlives the event.
 static void push_text(bool typed, const std::string &text)
 {
-    SDL_Event event;
-    SDL_zero(event);
-    Uint32 window_id = SDL_GetAtomicU32(&test_input.host_window_id);
     if (typed) {
-        event.type = SDL_EVENT_TEXT_INPUT;
-        event.text.timestamp = SDL_GetTicksNS();
-        event.text.windowID = window_id;
-        event.text.text = text.c_str();
+        fsapp_synthetic_push_text(text.c_str());
     } else {
-        event.type = SDL_EVENT_TEXT_EDITING;
-        event.edit.timestamp = SDL_GetTicksNS();
-        event.edit.windowID = window_id;
-        event.edit.text = text.c_str();
-        event.edit.start = (Sint32)SDL_utf8strlen(text.c_str());
-        event.edit.length = 0;
+        fsapp_synthetic_push_text_editing(text.c_str());
     }
-    SDL_PushEvent(&event);
 }
 
 static void push_drag_end(void)
@@ -603,11 +532,6 @@ static void test_input_init(void)
     }
     SDL_Log("Test input: %s pressed or released every %d ms (FSAPP_TEST_INPUT)",
             SDL_GetScancodeName(scancode), period_ms);
-}
-
-void fsapp_testaids_set_host_window_id(uint32_t window_id)
-{
-    SDL_SetAtomicU32(&test_input.host_window_id, window_id);
 }
 
 void fsapp_testaids_init(void)

@@ -97,6 +97,12 @@ void fsemu_frame_start(double hz);
 void fsemu_frame_on_session_ended(void);
 #define FSEMU_FRAME_SESSION_ENDED_EVENT "FSEMU_SESSION_ENDED"
 
+// Pauses the emulation at the start of the next frame, before it runs, as FSEMU_ACTION_PAUSE_ENABLE
+// does there, with the pause state the UI shows (fsemu_control_set_paused resumes it): for a test
+// aid that stops the emulation right after a frame boundary (FSUAE_TEST_PAUSE_AFTER_EVENTS in
+// od-fs/bridge.cpp). Emulation thread only.
+void fsemu_frame_pause_at_next_start(void);
+
 // Wakes the emulation thread if it is paused, so it handles the commands posted since (resuming
 // it) or sees a quit request. Called by fsemu when a command is posted and when quit is requested.
 // Thread safe.
@@ -155,6 +161,13 @@ extern int64_t fsemu_frame_extra_duration_ns;
 // The number of the emulated frame that started last (fsemu_frame_start), counted from 0, or -1
 // before the first. The frame number in the timing trace (fs/trace.h).
 int fsemu_frame_get_number(void);
+
+// The frame number (GLOSSARY.md): the number of emulated frames run in the session, 0 at its start;
+// the frames used up by a pause (FSEMU_FRAMEINFO(n).paused) do not count, and an Amiga reset does
+// not restart it. It is the number of the frame being emulated, or while paused, of the frame that
+// runs next; each frame's info records its own (emulated_frame_number). Not fsemu_frame_get_number
+// (which counts paused frames too). Any thread.
+int64_t fsemu_frame_get_emulated_frame_number(void);
 
 #ifdef FSEMU_INTERNAL
 

@@ -1,6 +1,7 @@
 import heapq
 import itertools
 import logging
+import threading
 from typing import Callable, ClassVar, Self
 
 import _fsapp
@@ -54,6 +55,8 @@ class TimerService:
     frame. A timer set
     while timers run waits for the next run (at the end of the UI frame, or the next UI frame). An
     exception in a timer's function is logged, and the other timers still run.
+
+    Its methods are called on the UI thread, except call_from_thread.
     """
 
     _instance: ClassVar[Self | None] = None
@@ -69,6 +72,9 @@ class TimerService:
         # timers themselves are never compared. Cancelled timers stay until they come first.
         self._timers: list[tuple[int, int, Timer]] = []
         self._counter = itertools.count()
+        # The functions given by call_from_thread, not yet called.
+        self._from_threads: list[TimerCallback] = []
+        self._from_threads_lock = threading.Lock()
 
     @staticmethod
     def now_us() -> int:
@@ -85,9 +91,20 @@ class TimerService:
         """Calls callback after delay seconds."""
         return self.call_at(self.now_us() + int(delay * 1_000_000), callback)
 
+    def call_from_thread(self, callback: TimerCallback) -> None:
+        """Calls callback on the UI thread, in the next UI frame, which this wakes; for another
+        thread (a worker's result), and the only method another thread may call."""
+        with self._from_threads_lock:
+            self._from_threads.append(callback)
+        _fsapp.request_ui_frame()
+
     def run_due(self) -> None:
-        """Runs the timers that are due now (fsapp does, at the start and the end of each UI
-        frame's work)."""
+        """Runs the functions given by call_from_thread and the timers that are due now (fsapp
+        does, at the start and the end of each UI frame's work)."""
+        with self._from_threads_lock:
+            from_threads, self._from_threads = self._from_threads, []
+        for callback in from_threads:
+            Timer(0, callback).fire()
         now_us = self.now_us()
         due: list[Timer] = []
         while self._timers and self._timers[0][0] <= now_us:

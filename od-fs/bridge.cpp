@@ -39,6 +39,13 @@ static struct {
     int line_waits;
     int64_t unwaited_began_ns;
     int64_t longest_emulation_ns;
+    // The line being emulated (the last one paced), the line where the emulation since the last
+    // wait began, and the lines where the frame's longest emulation without a wait began and ended
+    // (the frame's lines when it ended at the frame's end).
+    int line;
+    int unwaited_began_line;
+    int longest_began_line;
+    int longest_ended_line;
     // Whether the frame's CPU speed is "fastest possible", where the lines can get extra CPU time,
     // its blocks of extra CPU time, their total and when the current one began (0: none) (the
     // trace's "extra CPU time"), and how late the emulation of the line went on after each block
@@ -55,6 +62,7 @@ static struct {
 static void uae_fs_trace_begin_unwaited(int64_t now_ns)
 {
     uae_fs_trace.unwaited_began_ns = now_ns;
+    uae_fs_trace.unwaited_began_line = uae_fs_trace.line;
 }
 
 static void uae_fs_trace_end_unwaited(int64_t now_ns)
@@ -63,6 +71,8 @@ static void uae_fs_trace_end_unwaited(int64_t now_ns)
         int64_t unwaited_ns = now_ns - uae_fs_trace.unwaited_began_ns;
         if (unwaited_ns > uae_fs_trace.longest_emulation_ns) {
             uae_fs_trace.longest_emulation_ns = unwaited_ns;
+            uae_fs_trace.longest_began_line = uae_fs_trace.unwaited_began_line;
+            uae_fs_trace.longest_ended_line = uae_fs_trace.line;
         }
         uae_fs_trace.unwaited_began_ns = 0;
     }
@@ -172,6 +182,7 @@ static bool uae_fs_get_line_planned_ns(int line, int lines, int64_t *until_ns)
 
 void uae_fs_wait_for_line(int line, int lines)
 {
+    uae_fs_trace.line = line;
     int64_t until_ns;
     if (!uae_fs_get_line_planned_ns(line, lines, &until_ns)) {
         return;
@@ -192,6 +203,7 @@ void uae_fs_wait_for_line(int line, int lines)
 
 bool uae_fs_begin_line_extra_cpu(int line, int lines)
 {
+    uae_fs_trace.line = line;
     int64_t until_ns;
     if (!uae_fs_get_line_planned_ns(line, lines, &until_ns)) {
         return false;
@@ -337,6 +349,9 @@ void uae_fs_begin_frame(float vblank_hz)
         uae_fs_trace.emulation_began_ns = now_ns;
         uae_fs_trace.line_waits = 0;
         uae_fs_trace.longest_emulation_ns = 0;
+        uae_fs_trace.line = 0;
+        uae_fs_trace.longest_began_line = 0;
+        uae_fs_trace.longest_ended_line = 0;
         uae_fs_trace_begin_unwaited(now_ns);
     }
     uae_fs_trace.extra_cpu = false;
@@ -399,17 +414,52 @@ static void uae_fs_write_test_report(int launch, const char *report, size_t leng
     uae_fs_save_test_report(path, ".tmp", true, report, length);
 }
 
+// FSUAE_TEST_PAUSE_AFTER_EVENTS=<n> (for od-fs/tests/configreport): the emulation pauses at the start
+// of the frame after the n-th report that carries events (counted from 1), before that frame runs,
+// so that the UI thread takes the report (and its events) before a newer one replaces it, however
+// the UI frames fall against the frame boundaries. The test resumes it (FSUAE_TEST_EDITS' resume
+// item). Called at the frame boundary with the number of events going with its report.
+// REVIEW: The count is of every report with events, so an event the test does not expect before its
+// own (a change made in the session) pauses the emulation at the wrong report, and the run stays
+// paused unless the test resumes it otherwise; arming the pause from the UI would avoid that.
+static void uae_fs_test_pause_after_events(size_t events)
+{
+    static bool checked;
+    static int remaining;
+    if (!checked) {
+        checked = true;
+        const char *value = SDL_getenv("FSUAE_TEST_PAUSE_AFTER_EVENTS");
+        if (value && value[0]) {
+            remaining = SDL_atoi(value);
+            SDL_Log("Test pause after report %d with events (FSUAE_TEST_PAUSE_AFTER_EVENTS)",
+                    remaining);
+        }
+    }
+    if (remaining <= 0 || events == 0) {
+        return;
+    }
+    if (--remaining == 0) {
+        SDL_Log("Test pause: after frame %d's report, %d events (FSUAE_TEST_PAUSE_AFTER_EVENTS)",
+                fsemu_frame_get_number(), (int)events);
+        fsemu_frame_pause_at_next_start();
+    }
+}
+
 void uae_fs_end_frame()
 {
     if (FS_IsTraceEnabled()) {
         int64_t now_ns = (int64_t)SDL_GetTicksNS();
         uae_fs_trace_end_emulation(now_ns);
+        // The frame's lines are done: a stretch that ends here ends after the last line.
+        uae_fs_trace.line += 1;
         uae_fs_trace_end_unwaited(now_ns);
         int frame = fsemu_frame_get_number();
         if (frame >= 0) {
             FS_AddTraceInstant("line waits", now_ns, frame, "count", uae_fs_trace.line_waits);
-            FS_AddTraceInstant("longest emulation", now_ns, frame, "longest_us",
-                               uae_fs_trace.longest_emulation_ns);
+            FS_TraceValue longest[] = {{"longest_us", uae_fs_trace.longest_emulation_ns},
+                                       {"from_line", uae_fs_trace.longest_began_line},
+                                       {"to_line", uae_fs_trace.longest_ended_line}};
+            FS_AddTraceInstantWithValues("longest emulation", now_ns, frame, longest, 3);
             uae_fs_trace_add_pacer_instants(now_ns, frame);
         }
     }
@@ -450,6 +500,9 @@ void uae_fs_end_frame()
         length -= 1;
         int launch = uae_fs_current_launch();
         size_t events = fsuae_report_get_pending_event_count();
+        // Before the report is sent, so that the pause is set before the UI thread can take it
+        // and resume.
+        uae_fs_test_pause_after_events(events);
         fsuae_report_sent_t sent = fsuae_report_send(launch, report, length);
         if (report_began_ns != 0) {
             int64_t now_ns = (int64_t)SDL_GetTicksNS();

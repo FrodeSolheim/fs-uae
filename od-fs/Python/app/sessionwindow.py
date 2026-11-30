@@ -28,8 +28,8 @@ logger = logging.getLogger(__name__)
 class SessionButton(Button):
     """A button of the bar, outlined while navigation has it highlighted."""
 
-    def __init__(self, text: str) -> None:
-        super().__init__(text)
+    def __init__(self, text: str, name: str) -> None:
+        super().__init__(text, name=name)
         self.highlighted = False
 
     def set_highlighted(self, highlighted: bool) -> None:
@@ -63,9 +63,12 @@ class SessionWindow(BorderlessWindow):
         self._on_back = on_back
         self._bottom_margin = bottom_margin
         with HorizontalLayout(gap=8):
-            self.reset_button = SessionButton("Reset").on_activate(self._reset)
-            self.pause_button = SessionButton("Pause").on_activate(self._toggle_pause)
-            self.configuration_button = SessionButton("Configuration").on_activate(on_configuration)
+            # Named for tests (the automation channel's widget paths).
+            self.reset_button = SessionButton("Reset", "reset").on_activate(self._reset)
+            self.pause_button = SessionButton("Pause", "pause").on_activate(self._toggle_pause)
+            self.configuration_button = SessionButton("Configuration", "configuration").on_activate(
+                on_configuration
+            )
         self.buttons = [self.reset_button, self.pause_button, self.configuration_button]
         # The highlighted button's index (shown only while the bar has the focus).
         self._highlight = 0

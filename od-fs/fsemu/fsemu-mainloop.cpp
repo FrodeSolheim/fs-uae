@@ -724,6 +724,11 @@ void fsemu_mainloop_set_session(bool running)
     fsapp_frame_wake();
 }
 
+bool fsemu_mainloop_is_session_running(void)
+{
+    return SDL_GetAtomicInt(&fsemu_mainloop_pacer.session) == FSEMU_MAINLOOP_SESSION_RUNNING;
+}
+
 void fsemu_mainloop_set_paused(bool paused)
 {
     fsemu_video_log("Emulation %s\n", paused ? "paused" : "resumed");

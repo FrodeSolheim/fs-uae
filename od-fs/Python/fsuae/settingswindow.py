@@ -3,7 +3,8 @@ of categories as the configuration window's (configsidebar.py), each showing its
 shows its setting's value, follows it when it changes, and sets it when the user chooses (saved at
 once, by the settings service). The Appearance page chooses light or dark, or the system's; the
 Directories page shows the directories FS-UAE uses and opens them in the platform's file manager;
-the Advanced page shows the settings no other page shows, as keys and values to edit, as FS-UAE
+the Privacy page chooses whether crash reports are sent (in a build that reports crashes); the
+Advanced page shows the settings no other page shows, as keys and values to edit, as FS-UAE
 Launcher's Advanced page did."""
 
 import logging
@@ -15,12 +16,14 @@ import _fsapp
 import fsemu
 from fsapp.surfaceapi.v1 import Keycode, KeyDown, Navigation, NavigationEvent
 from fsgui.button import Button
+from fsgui.checkbox import CheckBox
 from fsgui.choice import Choice
 from fsgui.heading import Heading
 from fsgui.item import Item, same_items
 from fsgui.label import Label
 from fsgui.layout import HorizontalLayout, VerticalLayout
 from fsgui.scrollarea import ScrollArea
+from fsgui.spacer import Spacer
 from fsgui.textfield import TextField
 from fsgui.widget import Widget
 from uae.config.settings import (
@@ -42,6 +45,18 @@ from fsuae.configrows import (
 )
 from fsuae.configsidebar import Category, Sidebar
 from fsuae.configwindow import midi_devices
+from fsuae.crashreporter import is_reporting_build
+from fsuae.crashreportsettings import (
+    CRASH_REPORTS_DOCUMENTATION_URL,
+    CRASH_REPORTS_SETTING,
+    INCLUDE_LOG_NOTE,
+    INCLUDE_LOG_SETTING,
+    INCLUDE_LOG_TEXT,
+    INCLUDE_MEMORY_DUMP_NOTE,
+    INCLUDE_MEMORY_DUMP_SETTING,
+    INCLUDE_MEMORY_DUMP_TEXT,
+    CrashReports,
+)
 from fsuae.gui.theme import (
     APPEARANCE_SETTING,
     APPEARANCE_VARIABLE,
@@ -114,6 +129,43 @@ class SettingChoice(Widget):
         index = self.choice.find_index_by_data(value)
         assert index is not None, value
         self.choice.set_index(index)
+
+
+class SettingCheckBox(CheckBox):
+    """A check box of a global setting that is "1" when ticked and not set otherwise."""
+
+    def __init__(self, settings: SettingsService, key: str, text: str) -> None:
+        super().__init__(text, controlled=True)
+        self.settings = settings
+        self.key = key
+        self.on(self.toggled, self._toggled)
+        self.on(settings.changed, self._changed)
+        self.mark_stale()
+
+    def _toggled(self) -> None:
+        self.settings.set(self.key, "" if self.checked else "1")
+
+    def _changed(self, key: str) -> None:
+        if key == self.key:
+            self.mark_stale()
+
+    def on_refresh(self) -> None:
+        self.set_checked(self.settings.get(self.key) == "1")
+
+
+class IndentedBox(Widget):
+    """A box indented on the left, for rows lined up with the controls beside a page's labels. A
+    horizontal layout with an empty label would not do for wrapped text: it measures its children's
+    heights at its own full width."""
+
+    def __init__(self, indent: float) -> None:
+        super().__init__(padding=(0, 0, 0, indent))
+
+    def calculate_min_height(self, width: float) -> float:
+        return super().calculate_min_height(width - self.padding[3])
+
+    def calculate_min_width(self) -> float:
+        return super().calculate_min_width() + self.padding[3]
 
 
 class Page(Widget):
@@ -265,6 +317,16 @@ DIRECTORIES = (
 DIRECTORY_LABEL_WIDTH = 120
 
 
+def open_directory(path: str) -> None:
+    """Opens the directory in the platform's file manager, made first when it does not exist."""
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError as e:
+        logger.warning("Could not create %s: %s", path, e)
+        return
+    _fsapp.open_url(Path(path).as_uri())
+
+
 class DirectoryRow(Widget):
     """A directory's label, its path, and a button that opens it in the platform's file manager
     (made first when it does not exist yet). Hidden while there is no path."""
@@ -285,12 +347,7 @@ class DirectoryRow(Widget):
         self.set_hidden(not path)
 
     def _open(self) -> None:
-        try:
-            os.makedirs(self.path, exist_ok=True)
-        except OSError as e:
-            logger.warning("Could not create %s: %s", self.path, e)
-            return
-        _fsapp.open_url(Path(self.path).as_uri())
+        open_directory(self.path)
 
 
 class DirectoriesPage(Page):
@@ -321,6 +378,94 @@ class DirectoriesPage(Page):
 
     def on_refresh(self) -> None:
         self.screenshots_row.set_path(self.window.screenshots_dir())
+
+
+def with_crash_reports_value(items: list[Item], value: str) -> list[Item]:
+    """The items, with the value as its item's data when it is one of them in another case (which
+    counts as that one, as get_crash_reports reads it), or as unknown when it is none of them
+    (which counts as Ask)."""
+    if value in [item.data for item in items]:
+        return items
+    try:
+        meaning = CrashReports(value.lower())
+    except ValueError:
+        return [*items, Item(f"{value} (unknown, as Ask)", data=value)]
+    # The Ask item's data is "", as Ask is not written.
+    return [
+        Item(item.text, data=value) if (item.data or CrashReports.ASK) == meaning else item
+        for item in items
+    ]
+
+
+# The Privacy page's label, wider than its text, so that the rows under the choice line up with it.
+PRIVACY_LABEL_WIDTH = 140
+
+
+class PrivacyPage(Page):
+    """What FS-UAE sends. In a build that reports crashes: whether to send crash reports and what
+    they include. In other builds, only that the build sends nothing."""
+
+    id = "privacy"
+    title = "Privacy"
+    keys = (CRASH_REPORTS_SETTING, INCLUDE_LOG_SETTING, INCLUDE_MEMORY_DUMP_SETTING)
+
+    def create_rows(self) -> None:
+        self.crash_reports: SettingChoice | None = None
+        self.include_log: SettingCheckBox | None = None
+        self.include_memory_dump: SettingCheckBox | None = None
+        self.show_folder_button: Button | None = None
+        self.about_button: Button | None = None
+        if not self.window.reporting:
+            self.text = Label(
+                "This build sends no crash reports and makes no network connections.", wrap=True
+            ).fill()
+            return
+        self.text = Label(
+            "When FS-UAE has crashed, it can send a crash report to the developer at the next "
+            "start, to help find the cause.",
+            wrap=True,
+        ).fill()
+        items = [
+            Item("Ask", data=""),
+            Item("Always", data=CrashReports.ALWAYS.value),
+            Item("Never", data=CrashReports.NEVER.value),
+        ]
+        self.crash_reports = SettingChoice(
+            self.settings,
+            CRASH_REPORTS_SETTING,
+            "Send crash reports:",
+            items,
+            label_width=PRIVACY_LABEL_WIDTH,
+            with_missing=with_crash_reports_value,
+        ).fill()
+        # Under the choice, lined up with it (the gap is SettingChoice's).
+        with IndentedBox(PRIVACY_LABEL_WIDTH + 8).fill(), VerticalLayout(gap=4):
+            self.choice_note = Label(
+                "Ask asks after a crash; Always sends without asking; Never does not even "
+                "keep a report. A change from Never takes effect the next time FS-UAE "
+                "starts.",
+                wrap=True,
+                text_color=secondary_text,
+            ).fill()
+            Spacer(height=8)
+            self.include_log = SettingCheckBox(self.settings, INCLUDE_LOG_SETTING, INCLUDE_LOG_TEXT)
+            Label(INCLUDE_LOG_NOTE, wrap=True, text_color=secondary_text).fill()
+            Spacer(height=8)
+            self.include_memory_dump = SettingCheckBox(
+                self.settings, INCLUDE_MEMORY_DUMP_SETTING, INCLUDE_MEMORY_DUMP_TEXT
+            )
+            Label(INCLUDE_MEMORY_DUMP_NOTE, wrap=True, text_color=secondary_text).fill()
+            Spacer(height=8)
+            with HorizontalLayout(gap=8):
+                self.show_folder_button = Button("Show crash reports folder").on_activate(
+                    self._show_folder
+                )
+                self.about_button = Button("About crash reports").on_activate(
+                    lambda: _fsapp.open_url(CRASH_REPORTS_DOCUMENTATION_URL)
+                )
+
+    def _show_folder(self) -> None:
+        open_directory(self.window.crash_reports_dir)
 
 
 # The width of the Advanced page's keys, and of its buttons (Remove and Add, so that the fields
@@ -439,7 +584,13 @@ class AdvancedPage(Page):
         self.message.set_hidden(not text)
 
 
-PAGE_CLASSES: tuple[type[Page], ...] = (AppearancePage, MidiPage, DirectoriesPage, AdvancedPage)
+PAGE_CLASSES: tuple[type[Page], ...] = (
+    AppearancePage,
+    MidiPage,
+    DirectoriesPage,
+    PrivacyPage,
+    AdvancedPage,
+)
 # The keys the pages other than the Advanced page show.
 OTHER_PAGES_KEYS = frozenset(key for page in PAGE_CLASSES for key in page.keys)
 CATEGORIES = [Category(page.id, page.title) for page in PAGE_CLASSES]
@@ -454,12 +605,15 @@ class SettingsWindow(WorkspaceWindow):
     def instance(cls) -> "SettingsWindow":
         """The open settings window, made if there is none."""
         if cls._instance is None:
+            paths = PathService.instance()
             window = cls(
                 SettingsService.instance(),
                 midi_devices(),
-                PathService.instance().directories,
+                paths.directories,
                 midi_devices,
                 fsemu.get_screenshots_dir,
+                reporting=is_reporting_build(),
+                crash_reports_dir=paths.crash_reports_dir,
             )
             window.on_destroy(cls._forget)
             cls._instance = window
@@ -476,11 +630,17 @@ class SettingsWindow(WorkspaceWindow):
         directories: Mapping[str, str],
         list_midi_devices: Callable[[], MidiDevices] | None = None,
         screenshots_dir: Callable[[], str] = lambda: "",
+        *,
+        reporting: bool = False,
+        crash_reports_dir: str = "",
     ) -> None:
         """midi_devices: the host's MIDI devices; list_midi_devices lists them again (Refresh
         devices), and without it they stay as they are. directories: the directories resolved at
-        startup (PathService.directories); screenshots_dir gives where screenshots go."""
+        startup (PathService.directories); screenshots_dir gives where screenshots go. reporting:
+        whether this build reports crashes, which keeps them in crash_reports_dir."""
         self.settings = settings
+        self.reporting = reporting
+        self.crash_reports_dir = crash_reports_dir
         self.midi_devices = midi_devices
         self.directories = directories
         self.screenshots_dir = screenshots_dir

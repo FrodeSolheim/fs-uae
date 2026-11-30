@@ -34,6 +34,10 @@ class Surface:
         """Commits what was drawn in the surface (the whole surface): it shows with the UI frame."""
         self.handle.commit()
 
+    def get_position(self) -> tuple[int, int]:
+        """Where fsgui last placed the surface, in host window pixels."""
+        return self._position
+
     def set_position(self, position: tuple[int, int]) -> None:
         self._position = position
         self.handle.set_position(*position)

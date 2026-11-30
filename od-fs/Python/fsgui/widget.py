@@ -52,11 +52,16 @@ class Widget(WidgetOrLayout):
         padding: PaddingParam = None,
         parent: Optional["Widget"] = None,
         size: SizeParam = None,
+        name: str | None = None,
     ):
+        """A widget in parent (else in the parent being built, ParentStack). name is an optional
+        stable name for tests: the automation channel's widget paths use it (fsgui/_uitree.py)."""
         from .layout import Layout
         from .window import Window
 
         self.style = Style()
+        # The widget's name, or None (see __init__).
+        self.name = name
 
         if font is not None:
             self.font = font
@@ -665,6 +670,22 @@ class Widget(WidgetOrLayout):
         or None."""
         colour = self.style.background_color
         return None if colour is None else resolve_colour(colour, self.theme)
+
+    def get_text_colour(self) -> TColour:
+        """The widget's text colour, as it paints its text (the theme's text, or disabled text)."""
+        theme = self.theme
+        return theme.text if self.enabled else theme.disabled_text
+
+    def describe_text(self) -> str:
+        """The text the widget shows (a label's or button's text, a text field's contents), for
+        descriptions such as the automation channel's UI tree (fsgui/_uitree.py); empty for
+        none."""
+        return ""
+
+    def describe_value(self) -> bool | int | float | None:
+        """The widget's value where its class has one (a check box's checked state, a slider's
+        value, a choice's index), for descriptions as describe_text; None for none."""
+        return None
 
     def on_paint(self):
         background = self.get_background_colour()

@@ -1,5 +1,6 @@
 # Env packages on macOS (read by setup). Everything is built from the env recipes; the system
-# provides none of them.
+# provides none of them. sentry-native is linked only into builds configured with --with-sentry (the
+# official dists).
 #
 # [build]: the packages setup builds (with their dependencies) when run without arguments. The
 # order does not matter: each recipe builds its dependencies first.
@@ -26,6 +27,7 @@ python
 sdl3
 sdl3_image
 sdl3_ttf
+sentry-native
 sqlite
 xz
 zlib

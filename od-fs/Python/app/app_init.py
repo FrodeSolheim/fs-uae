@@ -13,9 +13,10 @@ from fsemu.pause import Pause
 from fsgui.windowmanager import WindowManager
 
 # from fsuae.input.inputdevicewindow import InputDeviceWindow
-from fsuae import hardware, testoptions
+from fsuae import crashreporter, hardware, testoptions
 from fsuae.amigacontext import AmigaContext
 from fsuae.configwindow import ConfigurationWindow
+from fsuae.crashwindow import CrashWindow
 from fsuae.fsuaemainwindow import FSUAEMainWindow
 from fsuae.gui.inputgrabnotification import InputGrabNotification
 from fsuae.gui.notificationservice import NotificationService
@@ -30,6 +31,7 @@ from fsuae.rundirectory import remove_stale_run_dirs
 from fsuae.screenshots import follow_screenshots_output_dir
 from fsuae.servicecontainer import ServiceContainer
 from fsuae.services.pathservice import PathService
+from fsuae.services.reportservice import ReportService
 from fsuae.services.settingsservice import SettingsService
 from fsuae.startconfig import is_emulation_started
 from fsuae.svgicon import SvgIcon
@@ -98,6 +100,15 @@ def app_init() -> None:
         remove_stale_run_dirs(services.path.cache_dir)
     except Exception:
         logger.exception("Could not remove stale run directories")
+
+    # A crash of the session before: its log and its crash report are kept in the crash reports
+    # folder by a worker thread, and the crash window opens when it is done, in a UI frame after
+    # this start-up, so last, over the other windows. A failure there does not stop start-up. In a
+    # reporting build, the reports marked to be sent are then sent by the same thread.
+    report_service = ReportService(
+        services.path, TimerService.get(), services.settings, crashreporter.get_dsn()
+    ).set_instance()
+    report_service.start(CrashWindow.open)
 
     services.rom.scan_kickstart_dirs()
 

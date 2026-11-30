@@ -142,6 +142,11 @@ void fsapp_main_get_window_size_in_pixels(int *width, int *height);
 // event arrives, before routing and the copy for the UI.
 void fsapp_main_convert_event_to_pixels(SDL_Event *event);
 
+// Converts a position in pixels to window coordinates (the inverse of the conversion above), for
+// the host window as it is now: for synthetic mouse events and for warping the pointer. Unchanged
+// before the host window exists. Call on the host window side.
+void fsapp_main_convert_to_window_position(float pixel_x, float pixel_y, float *x, float *y);
+
 extern SDL_Window *g_window;
 extern int g_window_width;
 extern int g_window_height;

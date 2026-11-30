@@ -28,9 +28,10 @@ class Choice(Widget):
         wrap: bool = False,
         controlled: bool = False,
         style: FlatStyle | None = None,
+        name: str | None = None,
     ) -> None:
         """With a style, the choice has the flat look (FlatStyle) instead of the button images."""
-        super().__init__(font=font, parent=parent, size=size)
+        super().__init__(font=font, parent=parent, size=size, name=name)
         self._flat = style
 
         # A controlled choice shows only what the program sets; an uncontrolled one shows the user's
@@ -82,6 +83,13 @@ class Choice(Widget):
                 self._menu.close()
             self._menu = None
         self.refresh()
+
+    def describe_text(self) -> str:
+        # The shown item's text.
+        return self.items[self.index].text if self.index < len(self.items) else ""
+
+    def describe_value(self) -> int:
+        return self.index
 
     # FIXME: Same as ListView?
     def add_item(self, item: Item | str) -> None:

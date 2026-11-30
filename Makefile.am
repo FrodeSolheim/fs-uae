@@ -39,8 +39,8 @@ dist-hook:
 # Directories distributed whole (EXTRA_DIST; add new ones here). In a VPATH build, distdir also
 # copies the build directory's directory of the same name, with its objects, which a build from the
 # tarball would then take for up to date (found through VPATH) and fail to link.
-DIST_SOURCE_DIRS = 86box od-fs/3rdparty/lhafile od-fs/3rdparty/mt32emu od-fs/3rdparty/plutosvg \
-	od-fs/3rdparty/plutovg
+DIST_SOURCE_DIRS = 86box od-fs/3rdparty/cjson od-fs/3rdparty/lhafile od-fs/3rdparty/mt32emu \
+	od-fs/3rdparty/plutosvg od-fs/3rdparty/plutovg
 
 WARNINGS =
 
@@ -68,6 +68,7 @@ CM_CFLAGS += @PNG_CFLAGS@
 CM_CFLAGS += @PYTHON3_CFLAGS@
 CM_CFLAGS += @SDL3_CFLAGS@
 CM_CFLAGS += @SDL3_IMAGE_CFLAGS@
+CM_CFLAGS += @SENTRY_CFLAGS@
 CM_CFLAGS += @X11_CFLAGS@
 CM_CFLAGS += @ZLIB_CFLAGS@
 CM_CFLAGS += @ZSTD_CFLAGS@
@@ -177,6 +178,9 @@ fs_uae_LDADD =
 # AM_LDFLAGS += -rdynamic
 AM_LDFLAGS += @OS_LDFLAGS@
 
+# FS-UAE.pdb with --enable-pdb (configure.ac); only for FS-UAE's executable, not the proxy.
+fs_uae_LDFLAGS = $(AM_LDFLAGS) @PDB_LDFLAGS@
+
 MSGFMT = @MSGFMT@
 ZIP = @ZIP@
 
@@ -222,10 +226,22 @@ fs_uae_SOURCES = \
 	od-fs/fs/trace.h \
 	od-fs/fsapp/fsapp-adornment.cpp \
 	od-fs/fsapp/fsapp-adornment.h \
+	od-fs/fsapp/fsapp-automation-input.cpp \
+	od-fs/fsapp/fsapp-automation-input.h \
+	od-fs/fsapp/fsapp-automation-protocol.cpp \
+	od-fs/fsapp/fsapp-automation-protocol.h \
+	od-fs/fsapp/fsapp-automation-screenshot.cpp \
+	od-fs/fsapp/fsapp-automation-screenshot.h \
+	od-fs/fsapp/fsapp-automation-ui.cpp \
+	od-fs/fsapp/fsapp-automation-ui.h \
+	od-fs/fsapp/fsapp-automation.cpp \
+	od-fs/fsapp/fsapp-automation.h \
 	od-fs/fsapp/fsapp-bitmap.cpp \
 	od-fs/fsapp/fsapp-bitmap.h \
 	od-fs/fsapp/fsapp-channel.cpp \
 	od-fs/fsapp/fsapp-channel.h \
+	od-fs/fsapp/fsapp-clicks.cpp \
+	od-fs/fsapp/fsapp-clicks.h \
 	od-fs/fsapp/fsapp-color.h \
 	od-fs/fsapp/fsapp-compositor.cpp \
 	od-fs/fsapp/fsapp-compositor.h \
@@ -253,6 +269,8 @@ fs_uae_SOURCES = \
 	od-fs/fsapp/fsapp-input.h \
 	od-fs/fsapp/fsapp-instance.cpp \
 	od-fs/fsapp/fsapp-instance.h \
+	od-fs/fsapp/fsapp-keynames.cpp \
+	od-fs/fsapp/fsapp-keynames.h \
 	od-fs/fsapp/fsapp-main.cpp \
 	od-fs/fsapp/fsapp-main.h \
 	od-fs/fsapp/fsapp-mainthread.cpp \
@@ -288,12 +306,16 @@ fs_uae_SOURCES = \
 	od-fs/fsapp/fsapp-streamed.h \
 	od-fs/fsapp/fsapp-surface.cpp \
 	od-fs/fsapp/fsapp-surface.h \
+	od-fs/fsapp/fsapp-synthetic.cpp \
+	od-fs/fsapp/fsapp-synthetic.h \
 	od-fs/fsapp/fsapp-testaids.cpp \
 	od-fs/fsapp/fsapp-testaids.h \
 	od-fs/fsapp/fsapp-testscene.cpp \
 	od-fs/fsapp/fsapp-testscene.h \
 	od-fs/fsapp/fsapp-time.cpp \
 	od-fs/fsapp/fsapp-time.h \
+	od-fs/fsapp/fsapp-uisync.cpp \
+	od-fs/fsapp/fsapp-uisync.h \
 	od-fs/fsapp/fsapp-util.cpp \
 	od-fs/fsapp/fsapp-util.h \
 	od-fs/fsapp/fsapp-window.cpp \
@@ -303,6 +325,8 @@ fs_uae_SOURCES = \
 	od-fs/fsuae/fsuae-bridge.h \
 	od-fs/fsuae/fsuae-buildinfo.cpp \
 	od-fs/fsuae/fsuae-buildinfo.h \
+	od-fs/fsuae/fsuae-crashreporter.cpp \
+	od-fs/fsuae/fsuae-crashreporter.h \
 	od-fs/fsuae/fsuae-directories.c \
 	od-fs/fsuae/fsuae-directories.h \
 	od-fs/fsuae/fsuae-events.cpp \
@@ -327,6 +351,8 @@ fs_uae_SOURCES = \
 	od-fs/fsuae/fsuae-plugins.h \
 	od-fs/fsuae/fsuae-report.cpp \
 	od-fs/fsuae/fsuae-report.h \
+	od-fs/fsuae/fsuae-settings.cpp \
+	od-fs/fsuae/fsuae-settings.h \
 	od-fs/libuae/libuae-config.h \
 	od-fs/libuae/libuae-main.cpp \
 	od-fs/libuae/libuae-main.h \
@@ -1256,6 +1282,8 @@ libfsemu_a_SOURCES = \
 	od-fs/fsemu/fsemu-audiorate.h \
 	od-fs/fsemu/fsemu-audiostrip.cpp \
 	od-fs/fsemu/fsemu-audiostrip.h \
+	od-fs/fsemu/fsemu-automation.cpp \
+	od-fs/fsemu/fsemu-automation.h \
 	od-fs/fsemu/fsemu-axis.h \
 	od-fs/fsemu/fsemu-button.h \
 	od-fs/fsemu/fsemu-common.h \
@@ -2099,6 +2127,21 @@ EXTRA_DIST += od-fs/3rdparty/mt32emu
 
 # --------------------------------------------------------------------------------------------------
 
+# cJSON: JSON requests and replies of the automation channel (od-fs/fsapp/fsapp-automation*.cpp),
+# built as a static library. CJSON_HIDE_SYMBOLS keeps it from exporting its functions on Windows.
+noinst_LIBRARIES += libcjson.a
+# For <cjson/cJSON.h> (od-fs/3rdparty/cjson/include/cjson/cJSON.h)
+AM_CPPFLAGS += -I$(srcdir)/od-fs/3rdparty/cjson/include -DCJSON_HIDE_SYMBOLS
+# cJSON.c includes "cJSON.h", which is in include/cjson/ (the directory holds only that header)
+libcjson_a_CPPFLAGS = -I$(srcdir)/od-fs/3rdparty/cjson/include/cjson -DCJSON_HIDE_SYMBOLS
+libcjson_a_CFLAGS = -std=gnu11
+fs_uae_LDADD += libcjson.a
+libcjson_a_SOURCES = od-fs/3rdparty/cjson/source/cJSON.c
+# The header and license are in the directory (also in DIST_SOURCE_DIRS)
+EXTRA_DIST += od-fs/3rdparty/cjson
+
+# --------------------------------------------------------------------------------------------------
+
 # plutosvg: SVG images (od-fs/fsapp/fsapp-image.cpp), drawn with plutovg, built as a static library
 # with only its own and plutovg's include directories. Linked before libplutovg.a, which it uses.
 noinst_LIBRARIES += libplutosvg.a
@@ -2166,6 +2209,7 @@ fs_uae_LDADD += @PNG_LIBS@
 fs_uae_LDADD += @PYTHON3_LIBS@
 fs_uae_LDADD += @SDL3_IMAGE_LIBS@
 fs_uae_LDADD += @SDL3_LIBS@
+fs_uae_LDADD += @SENTRY_LIBS@
 fs_uae_LDADD += @X11_LIBS@
 fs_uae_LDADD += @ZLIB_LIBS@
 fs_uae_LDADD += @ZSTD_LIBS@
@@ -2274,6 +2318,16 @@ EXTRA_DIST += $(TESTS) $(EXTRA_TESTS) \
 #	share/mime
 
 CLEANFILES = $(BUILT_SOURCES)
+
+# With --with-sentry, sentry-native's helper next to the executable, where FS-UAE runs it from
+# (od-fs/fsuae/fsuae-crashreporter.cpp).
+if WITH_SENTRY
+SENTRY_HELPER = sentry-crash$(EXEEXT)
+endif
+all-local: $(SENTRY_HELPER)
+sentry-crash$(EXEEXT): @SENTRY_CRASH@
+	cp "@SENTRY_CRASH@" $@
+CLEANFILES += $(SENTRY_HELPER)
 
 if CODEGEN
 
@@ -2484,7 +2538,9 @@ EXTRA_DIST += \
 	od-fs/Python/app/testlaunches.py \
 	od-fs/Python/app/uiwindows.py \
 	od-fs/Python/fsapp/__init__.py \
+	od-fs/Python/fsapp/_automation.py \
 	od-fs/Python/fsapp/_frame.py \
+	od-fs/Python/fsapp/_uitree.py \
 	od-fs/Python/fsapp/constants.py \
 	od-fs/Python/fsapp/event.py \
 	od-fs/Python/fsapp/eventname.py \
@@ -2497,6 +2553,7 @@ EXTRA_DIST += \
 	od-fs/Python/fsapp/surfaceapi/_events_v1.py \
 	od-fs/Python/fsapp/surfaceapi/_handover.py \
 	od-fs/Python/fsapp/surfaceapi/_uiframe.py \
+	od-fs/Python/fsapp/surfaceapi/automation.py \
 	od-fs/Python/fsapp/surfaceapi/v1.py \
 	od-fs/Python/fsapp/surfaceevent.py \
 	od-fs/Python/fsapp/systemtheme.py \
@@ -2512,6 +2569,7 @@ EXTRA_DIST += \
 	od-fs/Python/fsemu/pause.py \
 	od-fs/Python/fsgui/__init__.py \
 	od-fs/Python/fsgui/_frame.py \
+	od-fs/Python/fsgui/_uitree.py \
 	od-fs/Python/fsgui/_stale.py \
 	od-fs/Python/fsgui/borderlesswindow.py \
 	od-fs/Python/fsgui/button.py \
@@ -2788,6 +2846,9 @@ install-data-local:
 
 	mkdir -p $(DESTDIR)$(datadir)/@SHARE_DIR_NAME@/python
 	cp -r $(srcdir)/od-fs/Python/* $(DESTDIR)$(datadir)/@SHARE_DIR_NAME@/python
+#	Not a development build's third-party packages (od-fs/Makefile): an installed FS-UAE uses the
+#	system's.
+	rm -rf $(DESTDIR)$(datadir)/@SHARE_DIR_NAME@/python/Packages
 #	The copies get the modes of the source files, which are read-only in a read-only source
 #	directory (as in make distcheck); give them the usual modes for installed data (as with
 #	$(INSTALL_DATA)), so that compileall can write __pycache__ and uninstall can remove them.

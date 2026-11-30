@@ -511,6 +511,11 @@ void fsapp_routing_get_pointer_position(const fsapp_routing_t *routing, double *
     *y = routing->pointer_y;
 }
 
+bool fsapp_routing_is_pointer_inside(const fsapp_routing_t *routing)
+{
+    return routing->pointer_inside;
+}
+
 bool fsapp_routing_is_open_popup(const fsapp_routing_surface_t *surface)
 {
     return surface->popup && surface->visible;

@@ -2,13 +2,16 @@
 """Dist check: checks what someone unpacking a dist sees.
 
 Usage: check.py [--version VERSION] [--origin ORIGIN] [--commit COMMIT] [--signed]
-                <archive or dist directory> <triplet>
+                [--with-sentry] [--symbols SYMBOLS_ARCHIVE] <archive or dist directory> <triplet>
 
 Checks a dist archive (.tar.xz, .zip, or on a Mac .dmg) or dist directory for a triplet, and exits
 with 1 and a list of what is wrong if any check fails. The dist entry script (dist, in this
 directory) runs it on the archive as its last step; it can also be run by hand. Only the Python
 standard library is used, and nothing in the dist is run, so a dist for another platform can be
-checked too. A .dmg is mounted read-only with hdiutil (dmg.py), which only a Mac has.
+checked too. A .dmg is mounted read-only with hdiutil (dmg.py), which only a Mac has. With
+--symbols, the symbols archive made next to the dist (FS-UAE-<version>-<triplet>-symbols.tar.xz,
+with the debug symbols of FS-UAE's executable) is checked against the dist's executable too. With
+--with-sentry, the dist must have the crash reporting SDK's helper (a dist built with the SDK).
 
 Each check is a function in CHECKS. It gets the dist and reports what is wrong with
 Dist.fail(); add new checks there. The Linux library checks share the ELF reading and the exclusion
@@ -17,6 +20,7 @@ files and their code signatures with macho.py (also next to it), without needing
 """
 
 import argparse
+import binascii
 import contextlib
 import hashlib
 import importlib.util
@@ -36,7 +40,8 @@ from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 import dmg
-from linux_libs import ElfError, is_excluded, read_elf
+from codeview import CodeViewError, read_pdb_id, read_pe_codeview
+from linux_libs import ElfError, is_excluded, read_elf, read_elf_sections
 from macho import (
     SLOT_ENTITLEMENTS,
     SLOT_INFO_PLIST,
@@ -56,6 +61,9 @@ MACOS = "macOS"
 
 ARCHIVE_EXTENSIONS = {LINUX: ".tar.xz", WINDOWS: ".zip", MACOS: ".dmg"}
 
+# What the symbols archive next to a dist has after FS-UAE-<version>-<triplet> (every platform).
+SYMBOLS_SUFFIX = "-symbols.tar.xz"
+
 # The directories in od-fs/Resources that FS-UAE uses at run time, which every dist has in its
 # resources directory: fonts and images for the GUI, the files a WHDLoad archive needs (WHDLoad,
 # uae-configuration, SKick) and the icons. The source tarball and "make install" (Makefile.am) have
@@ -66,10 +74,23 @@ RESOURCE_DIRS = ["Fonts", "Images", "WHDLoad", "UAE", "SKick", "src/svg", "svg-c
 # Python/FS-UAE.zip. The env recipe (Linux, macOS) and the MSYS2 snapshot (Windows) pin the version.
 PYTHON_MINOR = 14
 
+# The Python packages every dist bundles in Python/Packages, by the names they are imported by
+# (pyproject.toml's dependencies, installed from uv.lock by python_packages.py next to this script).
+BUNDLED_PACKAGES = ["certifi", "charset_normalizer", "idna", "requests", "truststore", "urllib3"]
+PACKAGES_DIR = "Packages"
+
+# Files of compiled code, which the bundled packages must not have (they are pure Python, and shared
+# by the dists of every platform in one directory).
+EXTENSION_SUFFIXES = (".so", ".pyd", ".dll", ".dylib")
+
 # The .pyc magic number (the first two bytes, little-endian) of each Python 3 minor version, for
 # checking dists that bundle another Python version than the one running this script. Add new
 # versions here (python3.X -c "import importlib.util; print(importlib.util.MAGIC_NUMBER)").
 PYC_MAGIC = {12: 3531, 13: 3571, 14: 3627}
+
+# The flags in a .pyc header (after the magic number, PEP 552) of an unchecked-hash .pyc:
+# hash-based, without checking the source.
+PYC_UNCHECKED_HASH = b"\x01\x00\x00\x00"
 
 # The ELF machine (e_machine) of a Linux dist's executable and libraries, by the CPU part of its
 # triplet, and the other way round for messages.
@@ -114,6 +135,9 @@ MACOS_EXECUTABLE = "FS-UAE.app/Contents/MacOS/FS-UAE"
 # Where standalone.py puts the libraries the app loads, and the app's Info.plist.
 MACOS_FRAMEWORKS = "FS-UAE.app/Contents/Frameworks"
 MACOS_INFO_PLIST = "FS-UAE.app/Contents/Info.plist"
+# The executable's dSYM (in the symbols archive, next to the app) and its DWARF file.
+MACOS_DSYM = "FS-UAE.app.dSYM"
+MACOS_DSYM_DWARF = f"{MACOS_DSYM}/Contents/Resources/DWARF/FS-UAE"
 # The app category in Info.plist: a game, so that macOS 14 and later turn on Game Mode when the
 # app is fullscreen.
 MACOS_APP_CATEGORY = "public.app-category.games"
@@ -144,6 +168,14 @@ PROGRAM_VERSION_PATTERN = rb"FS-UAE version ([\x21-\x7e]+)\0"
 # (g_build_header in od-fs/fsuae/fsuae-buildinfo.cpp), as a C string: the version line, then
 # indented "<name>: <value>" lines.
 BUILD_HEADER_PATTERN = rb"(FS-UAE version [\x21-\x7e]+(?:\n  [\x20-\x7e]+)+)\0"
+
+# The crash reporting SDK's helper (sentry-native's sentry-crash, with .exe on Windows), which dists
+# built with --with-sentry have next to the real executable (Dist.helper).
+HELPER = "sentry-crash"
+# The SDK's module for Windows Error Reporting, which the SDK installs next to the helper. It is
+# for crashes that the SDK's exception filter does not see, once registered in the registry, which
+# FS-UAE does not do, so the dists leave it out.
+WINDOWS_WER_MODULE = "sentry-wer.dll"
 
 # The Portable.ini that a user copies to make a portable directory (see README.txt). FS-UAE takes
 # any Portable.ini, whatever it holds.
@@ -184,10 +216,15 @@ class Dist:
         self.commit: str | None = None
         # Whether the dist must be signed with a Developer ID certificate (macOS).
         self.signed = False
+        # Whether the dist was built with the crash reporting SDK (see check_helper).
+        self.with_sentry = False
         # The Mach-O files in a macOS dist's app (see macos_binaries).
         self._macos_binaries: dict[str, MachO] | None = None
         # The mounted volume of a .dmg (see load_dmg), while the checks run.
         self.dmg_volume: Path | None = None
+        # The files of the symbols archive (--symbols) and its file name (see check_symbols).
+        self.symbols: Dist | None = None
+        self.symbols_name: str | None = None
 
     def fail(self, message: str) -> None:
         self.failures.append(message)
@@ -319,6 +356,12 @@ class Dist:
         return MACOS_EXECUTABLE
 
     @property
+    def helper(self) -> str:
+        """Where the crash reporting SDK's helper is: next to the real executable, where FS-UAE
+        runs it from (od-fs/fsuae/fsuae-crashreporter.cpp)."""
+        return posixpath.join(posixpath.dirname(self.program) or self.libs_dir, helper_name(self))
+
+    @property
     def cpu(self) -> str:
         """The CPU part of the triplet (x86_64, aarch64, ...)."""
         return self.triplet.split("-", 1)[0]
@@ -328,6 +371,10 @@ class Dist:
         if self.os == MACOS:
             return "FS-UAE.app/Contents/Resources"
         return "Resources"
+
+
+def helper_name(dist: Dist) -> str:
+    return HELPER + ".exe" if dist.os == WINDOWS else HELPER
 
 
 def load_directory(path: Path, dist: Dist, root: Path | None = None) -> None:
@@ -522,6 +569,24 @@ def check_layout(dist: Dist) -> None:
             dist.fail(f"{path} is not executable")
 
 
+def check_helper(dist: Dist) -> None:
+    """A dist built with the crash reporting SDK (--with-sentry) has its helper (FS-UAE does not
+    start the SDK without it), and the helper is executable. On Windows, the SDK's module for
+    Windows Error Reporting is not next to it."""
+    path = dist.helper
+    if path not in dist.files:
+        if dist.with_sentry:
+            dist.fail(f"{path} is missing (the dist was built with --with-sentry)")
+        return
+    mode = dist.files[path]
+    if dist.os != WINDOWS and mode is not None and not mode & stat.S_IXUSR:
+        dist.fail(f"{path} is not executable")
+    if dist.os == WINDOWS:
+        wer = posixpath.join(posixpath.dirname(path), WINDOWS_WER_MODULE)
+        if wer in dist.files:
+            dist.fail(f"{wer} is in the dist (FS-UAE does not use it)")
+
+
 def check_readme(dist: Dist) -> None:
     """README.txt has Windows line endings (CRLF) on every line, as assemble.sh makes it with
     unix2dos for every platform, and a macOS dist's has the macOS section."""
@@ -573,13 +638,18 @@ def check_python_version(dist: Dist) -> None:
 
 
 def check_shared_python_dir(dist: Dist) -> None:
-    """The shared Python directory has FS-UAE's own code only: the standard library is in each
-    platform's Python home (Libs/<triplet>), where other platforms' dists in the same directory do
-    not find it."""
+    """The shared Python directory has FS-UAE's own code and the bundled packages (which
+    check_python_packages checks) only: the standard library is in each platform's Python home
+    (Libs/<triplet>), where other platforms' dists in the same directory do not find it."""
     if dist.os == MACOS:
         return  # The app bundle has its own Python directory, which is its Python home.
     fsuae_zip = f"{dist.python_dir}/FS-UAE.zip"
-    platform_files = [path for path in dist.files_in(dist.python_dir) if path != fsuae_zip]
+    packages = f"{dist.python_dir}/{PACKAGES_DIR}/"
+    platform_files = [
+        path
+        for path in dist.files_in(dist.python_dir)
+        if path != fsuae_zip and not path.startswith(packages)
+    ]
     fail_for_files(
         dist,
         f"Platform files in the shared {dist.python_dir} directory (the standard library belongs "
@@ -666,10 +736,11 @@ def expected_rpath(path: str, libs_dir: str) -> str:
 
 
 def check_linux_libraries(dist: Dist) -> None:
-    """Every library the executable, the bundled libraries and the Python extension modules need is
-    bundled in Libs/<triplet> or must come from the user's system (the exclusion list), nothing on
-    the exclusion list is anywhere in the dist, the rpaths find Libs/<triplet> from where each file
-    is, and every ELF file is for the triplet's architecture."""
+    """Every library the executable, the crash reporting SDK's helper, the bundled libraries and the
+    Python extension modules need is bundled in Libs/<triplet> or must come from the user's system
+    (the exclusion list), nothing on the exclusion list is anywhere in the dist, the rpaths find
+    Libs/<triplet> from where each file is, and every ELF file is for the triplet's architecture.
+    Libs/<triplet> has only the bundled libraries and the helper (and the Python home's lib)."""
     if dist.os != LINUX:
         return
     machine = ELF_MACHINES.get(dist.cpu)
@@ -677,9 +748,18 @@ def check_linux_libraries(dist: Dist) -> None:
         dist.fail(f"The ELF machine for {dist.cpu} is not known (add it to ELF_MACHINES)")
     libs_dir = dist.libs_dir
     shared_objects = sorted(path for path in dist.files if is_shared_object(path))
-    bundled = {
-        posixpath.basename(path) for path in shared_objects if posixpath.dirname(path) == libs_dir
-    }
+    bundled_paths = [path for path in shared_objects if posixpath.dirname(path) == libs_dir]
+    bundled = {posixpath.basename(path) for path in bundled_paths}
+    others = [
+        path
+        for path in dist.files
+        if posixpath.dirname(path) == libs_dir and path not in bundled_paths and path != dist.helper
+    ]
+    fail_for_files(
+        dist,
+        f"Files in {libs_dir} that are neither libraries nor the crash reporting SDK's helper",
+        others,
+    )
     for path in shared_objects:
         if is_excluded(posixpath.basename(path)):
             dist.fail(
@@ -687,7 +767,8 @@ def check_linux_libraries(dist: Dist) -> None:
                 "user's system)"
             )
 
-    elf_files = ["FS-UAE"] + shared_objects if "FS-UAE" in dist.files else shared_objects
+    executables = [path for path in ["FS-UAE", dist.helper] if path in dist.files]
+    elf_files = executables + shared_objects
     needed_by: dict[str, list[str]] = {}
     for path in elf_files:
         try:
@@ -875,7 +956,8 @@ def check_macos_signatures(dist: Dist) -> None:
     run it at all), and was not changed after it was signed; the executable's signature seals the
     app's Info.plist and resources (_CodeSignature/CodeResources), which were not changed either.
     With --signed, everything is signed with the same team's Developer ID certificate, and the
-    executable with the hardened runtime, as notarization needs.
+    executable and the crash reporting SDK's helper with the hardened runtime, as notarization
+    needs.
 
     This reads the signatures and compares the hashes in them, as codesign --verify does, but it
     cannot check the certificates (that needs macOS: codesign, spctl); assemble.sh runs codesign
@@ -909,6 +991,11 @@ def check_macos_signatures(dist: Dist) -> None:
         return
     ad_hoc = [path for path, signature in signatures.items() if signature.ad_hoc]
     fail_for_files(dist, "Signed ad hoc, not with a Developer ID certificate", ad_hoc)
+    helper = signatures.get(dist.helper)
+    if helper is not None and not helper.ad_hoc and not helper.runtime:
+        dist.fail(
+            f"{dist.helper} is signed without the hardened runtime (which notarization needs)"
+        )
     if executable is None or executable.ad_hoc:
         return
     if not executable.runtime:
@@ -1017,17 +1104,62 @@ def hidden_part(path: str) -> str | None:
     return None
 
 
+def check_python_zip(dist: Dist, path: str) -> list[str] | None:
+    """What both Python zips (the standard library's and FS-UAE.zip) must be: stored, not compressed
+    (so that the dist archive compresses across the files), with each module byte-compiled for the
+    bundled Python into an unchecked-hash .pyc next to it, where zipimport reads it (assemble.sh
+    says why). Returns the files in the zip, or None if it is not a valid zip file."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(dist.read(path))) as zf:
+            infos = [info for info in zf.infolist() if not info.is_dir()]
+            pycs = {
+                info.filename: zf.read(info)[:8] for info in infos if info.filename.endswith(".pyc")
+            }
+    except zipfile.BadZipFile as e:
+        dist.fail(f"{path} is not a valid zip file: {e}")
+        return None
+    names = [info.filename for info in infos]
+
+    compressed = [info.filename for info in infos if info.compress_type != zipfile.ZIP_STORED]
+    fail_for_files(dist, f"{path}: compressed files (the zip must be stored, zip -0)", compressed)
+    cached = [name for name in names if "__pycache__" in name.split("/")]
+    fail_for_files(dist, f"{path}: files in __pycache__, which zipimport does not read", cached)
+    not_compiled = [n for n in names if n.endswith(".py") and n[:-3] + ".pyc" not in pycs]
+    fail_for_files(dist, f"{path}: not byte-compiled (no .pyc next to the module)", not_compiled)
+
+    minor = dist.python_minor
+    if minor is None:
+        return names  # Reported by check_python_version
+    magic = pyc_magic(minor)
+    if magic is None:
+        dist.fail(f"The .pyc magic number for Python 3.{minor} is not known (add it to PYC_MAGIC)")
+    else:
+        wrong_magic = [name for name, header in pycs.items() if header[:4] != magic]
+        fail_for_files(
+            dist,
+            f"{path}: .pyc files not for the bundled Python 3.{minor} (magic number)",
+            wrong_magic,
+        )
+    not_unchecked = [name for name, header in pycs.items() if header[4:8] != PYC_UNCHECKED_HASH]
+    fail_for_files(dist, f"{path}: .pyc files that are not unchecked-hash ones", not_unchecked)
+    return names
+
+
+def check_stdlib_zip(dist: Dist) -> None:
+    """The standard library zip is stored and byte-compiled (check_python_zip)."""
+    minor = dist.python_minor
+    if minor is None:
+        return  # Reported by check_python_version
+    check_python_zip(dist, f"{dist.python_lib_dir}/python3{minor}.zip")
+
+
 def check_fsuae_zip(dist: Dist) -> None:
-    """Python/FS-UAE.zip has FS-UAE's Python code, byte-compiled for the bundled Python only."""
+    """Python/FS-UAE.zip has FS-UAE's Python code, stored and byte-compiled (check_python_zip)."""
     path = f"{dist.python_dir}/FS-UAE.zip"
     if path not in dist.files:
         return  # Reported by check_layout
-    try:
-        with zipfile.ZipFile(io.BytesIO(dist.read(path))) as zf:
-            names = [name for name in zf.namelist() if not name.endswith("/")]
-            pycs = {name: zf.read(name)[:4] for name in names if name.endswith(".pyc")}
-    except zipfile.BadZipFile as e:
-        dist.fail(f"{path} is not a valid zip file: {e}")
+    names = check_python_zip(dist, path)
+    if names is None:
         return
 
     # Leftovers from the source tree (.mypy_cache, .ruff_cache, editor files, ...).
@@ -1035,32 +1167,238 @@ def check_fsuae_zip(dist: Dist) -> None:
     for name in sorted(hidden):
         dist.fail(f"{path} has hidden files or directories: {name}")
 
-    modules = [name for name in names if name.endswith(".py")]
-    if not modules:
+    if not any(name.endswith(".py") for name in names):
         dist.fail(f"{path} has no Python modules")
+
+
+def check_python_packages(dist: Dist) -> None:
+    """Python/Packages has the bundled packages, pure Python, each module byte-compiled for the
+    bundled Python into an unchecked-hash .pyc in __pycache__ (Python never writes one there then,
+    which in a signed macOS app would break its seal), and each package's .dist-info with its
+    licence."""
+    packages = f"{dist.python_dir}/{PACKAGES_DIR}"
+    files = dist.files_in(packages)
+    for name in BUNDLED_PACKAGES:
+        if f"{packages}/{name}/__init__.py" not in dist.files:
+            dist.fail(f"{packages}/{name} is missing (a package every dist bundles)")
+            continue
+        licences = [
+            path
+            for path in files
+            if re.fullmatch(
+                re.escape(f"{packages}/{name}-") + r"[^/]+\.dist-info/licenses/.+", path
+            )
+        ]
+        if not licences:
+            dist.fail(f"{packages}/{name}: no licence (in its .dist-info/licenses)")
+
+    fail_for_files(
+        dist,
+        f"{packages}: not pure Python (compiled code)",
+        [path for path in files if path.endswith(EXTENSION_SUFFIXES)],
+    )
     minor = dist.python_minor
     if minor is None:
         return  # Reported by check_python_version
-    tag = f"cpython-3{minor}"
     not_compiled = []
-    for module in modules:
-        directory, filename = posixpath.split(module)
-        pyc = posixpath.join(directory, "__pycache__", filename[:-3] + f".{tag}.pyc")
-        if pyc not in pycs:
-            not_compiled.append(module)
-    fail_for_files(dist, f"{path}: not byte-compiled for Python 3.{minor} ({tag})", not_compiled)
-
+    pycs = []
+    for path in files:
+        if path.endswith(".py"):
+            directory, _, module = path.rpartition("/")
+            pyc = f"{directory}/__pycache__/{module[:-3]}.cpython-3{minor}.pyc"
+            if pyc in dist.files:
+                pycs.append(pyc)
+            else:
+                not_compiled.append(path)
+    fail_for_files(dist, f"{packages}: not byte-compiled (no .pyc in __pycache__)", not_compiled)
+    headers = {pyc: dist.read(pyc)[:8] for pyc in pycs}
     magic = pyc_magic(minor)
-    if magic is None:
-        dist.fail(f"The .pyc magic number for Python 3.{minor} is not known (add it to PYC_MAGIC)")
-    other_tag = [name for name in pycs if not name.endswith(f".{tag}.pyc")]
-    fail_for_files(dist, f"{path}: .pyc files not for the bundled Python 3.{minor}", other_tag)
-    wrong_magic = [
-        name
-        for name, header in pycs.items()
-        if name.endswith(f".{tag}.pyc") and magic is not None and header != magic
-    ]
-    fail_for_files(dist, f"{path}: wrong magic number for Python 3.{minor}", wrong_magic)
+    if magic is not None:
+        fail_for_files(
+            dist,
+            f"{packages}: .pyc files not for the bundled Python 3.{minor} (magic number)",
+            [pyc for pyc, header in headers.items() if header[:4] != magic],
+        )
+    fail_for_files(
+        dist,
+        f"{packages}: .pyc files that are not unchecked-hash ones",
+        [pyc for pyc, header in headers.items() if header[4:8] != PYC_UNCHECKED_HASH],
+    )
+
+
+def check_symbols(dist: Dist) -> None:
+    """The symbols archive (--symbols) is named for the dist, FS-UAE-<version>-<triplet>-symbols
+    .tar.xz, and has the debug symbols of the dist's executable and helper (see check_linux_symbols,
+    check_macos_symbols and check_windows_symbols)."""
+    symbols = dist.symbols
+    if symbols is None:
+        return
+    for failure in symbols.failures:
+        dist.fail(f"Symbols archive: {failure}")
+    version = dist.version or dist.archive_version
+    match = re.fullmatch(
+        rf"FS-UAE-({VERSION_PATTERN})-" + re.escape(dist.triplet) + re.escape(SYMBOLS_SUFFIX),
+        dist.symbols_name or "",
+    )
+    if match is None or (version is not None and match.group(1) != version):
+        expected = f"FS-UAE-{version or '<version>'}-{dist.triplet}{SYMBOLS_SUFFIX}"
+        dist.fail(f"Wrong symbols archive name: {dist.symbols_name} (expected {expected})")
+    if dist.os == LINUX:
+        check_linux_symbols(dist, symbols)
+    elif dist.os == MACOS:
+        check_macos_symbols(dist, symbols)
+    elif dist.os == WINDOWS:
+        check_windows_symbols(dist, symbols)
+    else:
+        dist.fail(f"The dist check has no symbols check for {dist.os}")
+
+
+def check_linux_symbols(dist: Dist, symbols: Dist) -> None:
+    """The executable, and the crash reporting SDK's helper when the dist has it, each have a build
+    ID and a debug link, the symbols archive has the debug file the link names at its path relative
+    to the dist (next to the file, where gdb looks for it), with the link's CRC-32, the file's build
+    ID and debug information, and the dist itself does not have it."""
+    for program in [dist.program, dist.helper]:
+        if program in dist.files:
+            check_linux_debug_file(dist, symbols, program)
+
+
+def check_linux_debug_file(dist: Dist, symbols: Dist, program: str) -> None:
+    """The debug file of the ELF file program (see check_linux_symbols)."""
+    try:
+        executable = read_elf_sections(dist.read(program))
+    except ElfError as e:
+        dist.fail(f"{program} is not a valid ELF file: {e}")
+        return
+    if executable.build_id is None:
+        dist.fail(f"{program} has no build ID")
+    link = executable.debuglink
+    if link is None:
+        dist.fail(f"{program} has no debug link (objcopy --add-gnu-debuglink)")
+        return
+    name, crc = link
+    path = posixpath.join(posixpath.dirname(program), name)
+    if path in dist.files:
+        dist.fail(f"{path} is in the dist (it belongs in the symbols archive only)")
+    if path not in symbols.files:
+        dist.fail(f"{path}, which the debug link of {program} names, is not in the symbols archive")
+        return
+    data = symbols.read(path)
+    if binascii.crc32(data) != crc:
+        dist.fail(f"{path} does not have the CRC-32 that the debug link of {program} has")
+    try:
+        debug_file = read_elf_sections(data)
+    except ElfError as e:
+        dist.fail(f"{path} in the symbols archive is not a valid ELF file: {e}")
+        return
+    if debug_file.build_id is None:
+        dist.fail(f"{path} has no build ID")
+    elif executable.build_id is not None and debug_file.build_id != executable.build_id:
+        dist.fail(
+            f"{path} has the build ID {debug_file.build_id.hex()}, but {program} has "
+            f"{executable.build_id.hex()}"
+        )
+    if not debug_file.has_debug_info:
+        dist.fail(f"{path} has no debug information (.debug_info)")
+
+
+def check_macos_symbols(dist: Dist, symbols: Dist) -> None:
+    """The symbols archive has the dSYM of the executable next to the app (FS-UAE.app.dSYM, as
+    dsymutil names it), and the crash reporting SDK's helper's when the dist has it
+    (sentry-crash.dSYM, which the env recipe makes), each with a DWARF file that is for the dist's
+    architecture, has the file's UUID (by which atos, lldb and Spotlight match them) and debug
+    information, and the dist itself does not have them."""
+    if MACOS_DSYM in dist.dirs:
+        dist.fail(f"{MACOS_DSYM} is in the dist (it belongs in the symbols archive only)")
+    binaries = dist.macos_binaries()
+    executables = [(MACOS_EXECUTABLE, MACOS_DSYM_DWARF)]
+    if dist.helper in dist.files:
+        executables.append((dist.helper, f"{HELPER}.dSYM/Contents/Resources/DWARF/{HELPER}"))
+    for program, path in executables:
+        executable = binaries.get(program)
+        if executable is None:
+            continue  # Reported by check_layout or check_macos_binaries
+        check_macos_dsym(dist, symbols, program, executable, path)
+
+
+def check_macos_dsym(dist: Dist, symbols: Dist, program: str, executable: MachO, path: str) -> None:
+    """The DWARF file at path in the symbols archive is the one of program (see
+    check_macos_symbols)."""
+    if executable.uuid is None:
+        dist.fail(f"{program} has no UUID (LC_UUID)")
+    if path not in symbols.files:
+        dist.fail(f"The symbols archive has no {path} (the dSYM of {program})")
+        return
+    try:
+        slices = read_macho(symbols.read(path))
+    except MachOError as e:
+        dist.fail(f"{path} in the symbols archive is not a valid Mach-O file: {e}")
+        return
+    matching = [macho for macho in slices if macho.cpu == dist.cpu]
+    if not matching:
+        cpus = " and ".join(macho.cpu for macho in slices)
+        dist.fail(f"{path} is for {cpus}, not {dist.cpu}")
+        return
+    dwarf = matching[0]
+    if dwarf.uuid is None:
+        dist.fail(f"{path} has no UUID (LC_UUID)")
+    elif executable.uuid is not None and dwarf.uuid != executable.uuid:
+        dist.fail(
+            f"{path} has the UUID {format_uuid(dwarf.uuid)}, but {program} has "
+            f"{format_uuid(executable.uuid)}"
+        )
+    if ("__DWARF", "__debug_info") not in dwarf.sections:
+        dist.fail(f"{path} has no debug information (__DWARF,__debug_info)")
+
+
+def format_uuid(uuid: bytes) -> str:
+    """A UUID as dwarfdump --uuid shows it."""
+    h = uuid.hex().upper()
+    return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
+
+
+def check_windows_symbols(dist: Dist, symbols: Dist) -> None:
+    """The CodeView entry of the executable's debug directory names its PDB by file name only (not
+    a path on the build machine), the symbols archive has that PDB next to the executable's path
+    (where debuggers look for it), with the entry's GUID and age, and the dist itself does not have
+    it. The same for the crash reporting SDK's helper when the dist has it and it names a PDB."""
+    if dist.program not in dist.files:
+        return  # Reported by check_layout
+    check_windows_pdb(dist, symbols, dist.program, required=True)
+    if dist.helper in dist.files:
+        check_windows_pdb(dist, symbols, dist.helper, required=False)
+
+
+def check_windows_pdb(dist: Dist, symbols: Dist, program: str, required: bool) -> None:
+    """The PDB that program names, as check_windows_symbols says. A program that names no PDB fails
+    when it is required to have one."""
+    try:
+        codeview = read_pe_codeview(dist.read(program))
+    except CodeViewError as e:
+        dist.fail(f"{program} is not a valid PE file: {e}")
+        return
+    if codeview is None or not codeview.name:
+        if required:
+            dist.fail(f"{program} names no PDB in its debug directory (link with --pdb)")
+        return
+    if re.search(r"[/\\:]", codeview.name):
+        dist.fail(f"{program} names its PDB by a path, {codeview.name} (expected only a file name)")
+        return
+    path = posixpath.join(posixpath.dirname(program), codeview.name)
+    if path in dist.files:
+        dist.fail(f"{path} is in the dist (it belongs in the symbols archive only)")
+    if path not in symbols.files:
+        dist.fail(
+            f"{path}, which the debug directory of {program} names, is not in the symbols archive"
+        )
+        return
+    try:
+        pdb = read_pdb_id(symbols.read(path))
+    except CodeViewError as e:
+        dist.fail(f"{path} in the symbols archive is not a valid PDB: {e}")
+        return
+    if (pdb.guid, pdb.age) != (codeview.guid, codeview.age):
+        dist.fail(f"{path} has the GUID and age {pdb}, but {program} names {codeview}")
 
 
 def fail_for_files(dist: Dist, message: str, files: list[str]) -> None:
@@ -1078,13 +1416,16 @@ def fail_for_files(dist: Dist, message: str, files: list[str]) -> None:
 CHECKS: list[Callable[[Dist], None]] = [
     check_archive_name,
     check_layout,
+    check_helper,
     check_readme,
     check_portable_ini,
     check_program_version,
     check_build_header,
     check_python_version,
     check_shared_python_dir,
+    check_stdlib_zip,
     check_fsuae_zip,
+    check_python_packages,
     check_purged_modules,
     check_required_modules,
     check_linux_libraries,
@@ -1093,6 +1434,7 @@ CHECKS: list[Callable[[Dist], None]] = [
     check_macos_info_plist,
     check_macos_signatures,
     check_macos_dmg,
+    check_symbols,
 ]
 
 
@@ -1120,6 +1462,18 @@ def main() -> int:
         help="the dist must be signed with a Developer ID certificate (macOS)",
     )
     parser.add_argument(
+        "--with-sentry",
+        action="store_true",
+        help="the dist was built with the crash reporting SDK (configure's --with-sentry), so it "
+        "must have the SDK's helper next to the executable",
+    )
+    parser.add_argument(
+        "--symbols",
+        type=Path,
+        help="the symbols archive made next to the dist (FS-UAE-<version>-<triplet>-symbols"
+        ".tar.xz), checked against the dist's executable",
+    )
+    parser.add_argument(
         "path", type=Path, help="dist archive (.tar.xz, .zip, .dmg on a Mac) or dist directory"
     )
     parser.add_argument("triplet", help="the triplet the dist is for, e.g. x86_64-linux-gnu")
@@ -1133,6 +1487,7 @@ def main() -> int:
     dist.origin = args.origin
     dist.commit = args.commit
     dist.signed = args.signed
+    dist.with_sentry = args.with_sentry
     with contextlib.ExitStack() as stack:
         if args.path.is_dir():
             load_directory(args.path, dist)
@@ -1148,6 +1503,12 @@ def main() -> int:
                 parser.error(f"not a .tar.xz or .zip archive: {args.path}")
         else:
             parser.error(f"no such archive or directory: {args.path}")
+        if args.symbols is not None:
+            if not args.symbols.is_file() or not tarfile.is_tarfile(args.symbols):
+                parser.error(f"not a .tar.xz archive: {args.symbols}")
+            dist.symbols = Dist(args.triplet, os_name)
+            dist.symbols_name = args.symbols.name
+            load_tar(stack.enter_context(tarfile.open(args.symbols)), dist.symbols)
 
         for check in CHECKS:
             check(dist)

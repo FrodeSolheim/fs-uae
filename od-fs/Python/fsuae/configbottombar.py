@@ -50,7 +50,7 @@ class SaveButton(BaseButton):
     """The split button's Save part: no outline on its right, where the menu part's is."""
 
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(name="save")
         self.font = SAVE_FONT
         self.text = "Save"
 
@@ -102,7 +102,7 @@ class StartButton(BaseButton):
     """The window's default button. Disabled while the configuration has a blocking problem."""
 
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(name="start")
         self.font = START_FONT
         self.text = "Start"
         self.tooltip = START_TOOLTIP

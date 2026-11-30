@@ -9,6 +9,9 @@ artifact of a run: a directory per artifact, named for the artifact. The release
 
 - the dist archive of each platform, FS-UAE-<version>-<triplet>.<extension>, from the artifact of
   the same name (as the jobs of .github/workflows/dist.yml name them);
+- the symbols archive of each platform in SYMBOLS_TRIPLETS,
+  FS-UAE-<version>-<triplet>-symbols.tar.xz (the debug symbols of FS-UAE's executable, made next to
+  the dist), from the artifact of the same name;
 - the source tarball, fs-uae-<version>.tar.gz (make dist names it for the version configure has,
   which for a tag is the dist version too), from the artifact named "source"
   (.github/workflows/source.yml).
@@ -20,7 +23,8 @@ jobs. A missing release file is an error, so that a release never lacks a platfo
 
 With --dev, the files are those of the dev pre-release, which every push to main replaces: the
 archives under names without the version, FS-UAE-dev-<triplet>.<extension>, so that links to them
-always give the latest build, and no source tarball (see dev_release.py). SHA256SUMS then starts
+always give the latest build, and no source tarball or symbols archives (see dev_release.py; the
+symbols of dev builds are kept as the workflow run's artifacts). SHA256SUMS then starts
 with a comment line, "# FS-UAE <version>", which sha256sum -c skips.
 
 Used by the release and dev pre-release jobs of the dist workflow; the version is the dist version
@@ -34,7 +38,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from check import ARCHIVE_EXTENSIONS, os_for_triplet
+from check import ARCHIVE_EXTENSIONS, SYMBOLS_SUFFIX, os_for_triplet
 
 # The platforms a release has a dist for.
 TRIPLETS = [
@@ -43,6 +47,14 @@ TRIPLETS = [
     "x86_64-w64-mingw32",
     "arm64-apple-darwin",
     "x86_64-apple-darwin",
+]
+# The platforms whose dists have a symbols archive next to them (assemble.sh makes it).
+SYMBOLS_TRIPLETS = [
+    "x86_64-linux-gnu",
+    "aarch64-linux-gnu",
+    "arm64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-w64-mingw32",
 ]
 SOURCE_ARTIFACT = "source"
 CHECKSUMS = "SHA256SUMS"
@@ -69,6 +81,9 @@ def release_files(version: str, dev: bool = False) -> dict[str, tuple[str, str]]
         name = f"FS-UAE-{DEV_NAME}-{triplet}{extension}" if dev else artifact
         files[name] = (artifact, artifact)
     if not dev:
+        for triplet in SYMBOLS_TRIPLETS:
+            symbols = f"FS-UAE-{version}-{triplet}{SYMBOLS_SUFFIX}"
+            files[symbols] = (symbols, symbols)
         tarball = f"fs-uae-{version}.tar.gz"
         files[tarball] = (SOURCE_ARTIFACT, tarball)
     return files

@@ -186,6 +186,11 @@ static inline fsemu_video_frame_t *fsemu_video_alloc_frame(void)
 
 void fsemu_video_finalize_and_free_frame(fsemu_video_frame_t *frame);
 
+// The frame number (fsemu_frame_get_emulated_frame_number) of the emulated frame whose picture the
+// emulation surface shows in the frame being drawn, or -1 while it shows none (no picture yet, or
+// dropped when the session stopped, or the surface is not in the frame). Drawing side.
+int64_t fsemu_video_get_shown_emulated_frame_number(void);
+
 // The emulated frame whose lines a picture posted now has, which the client tags it with
 // (frame->number): the frame being emulated (fsemu_frame_number_began) for a picture posted while
 // that frame's lines are drawn, in slices up to the last one at the end of its lines, or with

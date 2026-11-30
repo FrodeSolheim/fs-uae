@@ -11,7 +11,7 @@ make -C od-fs dist-linux-x86_64    # x86_64, cross-compiled on an aarch64 host
 od-fs/build/linux/docker-run bash  # a shell in the container
 ```
 
-The make targets run the dist entry script (`od-fs/build/dist/dist <triplet>`) with `docker-run`. The first run builds the image, and the env prefix with SDL3 and Python (`.build/env/<triplet>`); later runs reuse both. A cross-compiled dist also sets up the host's own prefix first, whose Python is the build Python.
+The make targets run the dist entry script (`od-fs/build/dist/dist <triplet>`) with `docker-run`. The first run builds the image, and the env prefix with SDL3, Python and sentry-native (`.build/env/<triplet>`); later runs reuse both. A cross-compiled dist also sets up the host's own prefix first, whose Python is the build Python.
 
 ## Files
 
@@ -33,6 +33,7 @@ The make targets run the dist entry script (`od-fs/build/dist/dist <triplet>`) w
 | `FSUAE_LINUX_DOCKER_ARGS` | - | Extra arguments for `docker run`. |
 | `FSUAE_DIST_BUILD`, `FSUAE_ENV_DIR` | `.build`, `.build/env` | Passed on, and mounted when outside the project (see `od-fs/build/dist/common.sh` and `od-fs/build/env/scripts/paths.sh`). |
 | `FSUAE_DIST_ORIGIN`, `FSUAE_DIST_ENVIRONMENT` | - | Passed on (see `od-fs/build/dist/common.sh`). |
+| `FSUAE_DIST_SENTRY`, `FSUAE_DIST_SENTRY_DSN` | - | Passed on (see `od-fs/build/dist/common.sh`). |
 
 ## Without Docker
 

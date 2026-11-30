@@ -98,8 +98,9 @@ fsapp_instance_result_t fsapp_instance_acquire_lock(const char *app_name)
         return FSAPP_INSTANCE_ERROR;
     }
 
-    // Create/open the lock file
-    g_lock_fd = open(g_lock_path, O_CREAT | O_WRONLY, 0600);
+    // Create/open the lock file. Not inherited by child processes, which can outlive this one and
+    // would hold the lock until they end (a flock belongs to the open file, which they share).
+    g_lock_fd = open(g_lock_path, O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
     if (g_lock_fd == -1) {
         free(g_lock_path);
         g_lock_path = NULL;

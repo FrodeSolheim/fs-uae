@@ -59,6 +59,10 @@ class DecorationWindow(Window):
         """The window's opacity, from 0 to 1 (as by default)."""
         self._surface.handle.set_opacity(opacity)
 
+    def widget_at(self, x: float, y: float) -> str | None:
+        """None: the window ignores pointer input, so no widget of it takes a press."""
+        return None
+
     def _handle_surface_event(self, event: SurfaceEvent) -> None:
         if isinstance(event, Configure):
             super()._handle_surface_event(event)

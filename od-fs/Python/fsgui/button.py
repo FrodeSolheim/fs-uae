@@ -2,7 +2,7 @@ from typing import Any, Callable, Self
 
 from .font import Font
 from .theme import FlatStyle
-from .types import Size
+from .types import Size, TColour
 from .widget import Widget
 
 
@@ -13,10 +13,13 @@ class BaseButton(Widget):
         on_activate: Any = None,
         parent: Widget | None = None,
         size: Size | None = None,
+        name: str | None = None,
     ) -> None:
-        super().__init__(parent=parent, size=size)
+        super().__init__(parent=parent, size=size, name=name)
         self._pressed = False
         self._hover = False
+        # The text the button shows (empty for a button that shows none).
+        self.text = ""
 
         self.__on_activate = on_activate
 
@@ -56,6 +59,9 @@ class BaseButton(Widget):
     def pressed(self) -> bool:
         return self.is_mouse_pressed()
 
+    def describe_text(self) -> str:
+        return self.text
+
     # def on_left_release(self):
     #     self._pressed = False
 
@@ -75,11 +81,12 @@ class Button(BaseButton):
         font: Font | None = None,
         style: FlatStyle | None = None,
         padding: float | None = None,
+        name: str | None = None,
     ) -> None:
         """With a style, the button has the flat look (FlatStyle) instead of the button images.
         padding is the space beside the text (by default the theme's control_padding, when the
         button is made)."""
-        super().__init__(on_activate=on_activate, parent=parent, size=size)
+        super().__init__(on_activate=on_activate, parent=parent, size=size, name=name)
         if font is not None:
             self.font = font
         self._flat = style
@@ -108,6 +115,11 @@ class Button(BaseButton):
 
     # def get_text(self) -> str:
     #     return self.text
+
+    def get_text_colour(self) -> TColour:
+        if self._flat is not None:
+            return self.theme.flat_text_colour(self._flat, self.enabled)
+        return super().get_text_colour()
 
     def on_paint(self) -> None:
         dc = self.create_dc()

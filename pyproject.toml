@@ -3,6 +3,17 @@ name = "FS-UAE"
 version = "0.0.0"
 # Minimum Python version: see docs/adr/0002-python-3-12-baseline.md
 requires-python = ">=3.12"
+# The Python packages FS-UAE uses at run time: the HTTPS helper's (fsapp/https.py). Pinned, and
+# pure Python: the dist build installs these versions from uv.lock into each dist's Python/Packages
+# (od-fs/build/dist/python_packages.py). Their licences are listed in od-fs/3rdparty/README.md.
+dependencies = [
+    "certifi==2026.11.20",
+    "charset-normalizer==3.5.3",
+    "idna==3.20",
+    "requests==2.34.2",
+    "truststore==0.10.5",
+    "urllib3==2.8.0",
+]
 
 [tool.mypy]
 python_version = "3.12"
@@ -50,6 +61,7 @@ module = [
     "app.uiwindows",
     "dev_layout",
     "dev_release",
+    "fsapp.https",
     "fsapp.log",
     "fsapp.surfaceapi.*",
     "fsapp_driver",
@@ -64,12 +76,18 @@ module = [
     "fsgui.resources",
     "fsgui.scale",
     "fsuae.configrows",
+    "fsuae.crashreporter",
+    "fsuae.crashreportsettings",
+    "fsuae.crashupload",
+    "fsuae.envelopes",
+    "fsuae.files",
     "fsuae.gui.inputgrabnotification",
     "fsuae.hardware",
     "fsuae.launches",
     "fsuae.messages",
     "fsuae.portdevices",
     "fsuae.rundirectory",
+    "fsuae.services.reportservice",
     "fsuae.services.settingsservice",
     "fsuae.settingswindow",
     "fsuae.startconfig",
@@ -87,6 +105,8 @@ module = [
     "test_commands",
     "test_compositor",
     "test_configuration",
+    "test_crash_report_settings",
+    "test_crash_window",
     "test_current_launch",
     "test_dev_layout",
     "test_dev_release",
@@ -94,11 +114,13 @@ module = [
     "test_drop_runs",
     "test_dropped_archives",
     "test_edits",
+    "test_envelopes",
     "test_export",
     "test_files",
     "test_floppies",
     "test_floppies_tab",
     "test_floppies_tab_runs",
+    "test_https",
     "test_image",
     "test_imports",
     "test_launches",
@@ -120,6 +142,7 @@ module = [
     "test_refresh",
     "test_report",
     "test_report_routing",
+    "test_reports",
     "test_routing",
     "test_rows",
     "test_rows_in_window",
@@ -140,6 +163,7 @@ module = [
     "test_trace_summary",
     "test_uae_file",
     "test_ui_windows",
+    "test_upload",
     "test_vendoring",
     "test_window_state",
     "tiers",
@@ -206,6 +230,7 @@ line-length = 100
 # Run with the macOS system Python (3.9) before the dist's env prefix is set up, an exception to
 # docs/adr/0002-python-3-12-baseline.md (see the script's docstring).
 "od-fs/build/dist/version.py" = "py39"
+"od-fs/build/dist/upload_symbols.py" = "py39"
 
 [tool.ruff.lint]
 # Enable Pyflakes (`F`) and a subset of the pycodestyle (`E`)  codes by default.
@@ -238,4 +263,5 @@ ignore = []
 dev = [
     "mypy==2.4.1",
     "ruff==0.17.4",
+    "types-requests==2.33.0.20261030",
 ]

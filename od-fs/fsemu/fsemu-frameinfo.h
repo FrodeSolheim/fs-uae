@@ -80,6 +80,11 @@ typedef struct {
     bool session_start;
     bool timeline_reset;
 
+    // The frame's frame number (fsemu_frame_get_emulated_frame_number), written at its start: the
+    // frame shown at a swap can be told from it. A frame used up by a pause has the number of the
+    // frame that runs after it.
+    int64_t emulated_frame_number;
+
 } fsemu_frameinfo_t;
 
 extern fsemu_frameinfo_t fsemu_frameinfo[FSEMU_FRAMEINFO_COUNT];

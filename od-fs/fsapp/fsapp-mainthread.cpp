@@ -13,6 +13,9 @@
 #include <vector>
 
 #include "fsapp-adornment.h"
+#include "fsapp-automation-screenshot.h"
+#include "fsapp-automation-ui.h"
+#include "fsapp-automation.h"
 #include "fsapp-bitmap.h"
 #include "fsapp-compositor.h"
 #include "fsapp-drop.h"
@@ -183,6 +186,9 @@ static struct {
     bool gl_grab_quits;
     int64_t gl_grab_quit_idle_ns;
     SDL_TimerID gl_grab_quit_timer;
+    // The automation screenshots taken so far: the number of the last one taken
+    // (fsapp-automation-screenshot.h).
+    int64_t screenshots_taken;
 } drawing;
 
 // Drawing without a pacer (on demand, see fsapp-mainthread.h).
@@ -515,6 +521,10 @@ static void trace_window_event(const SDL_Event *event)
 
 static void handle_event(SDL_Event *event)
 {
+    // The automation channel's requests and markers go nowhere else.
+    if (fsapp_automation_handle_event(event)) {
+        return;
+    }
     if (FS_IsTraceEnabled()) {
         trace_input_event(event);
         trace_window_event(event);
@@ -972,6 +982,7 @@ static void frame_write_snapshot(const fsapp_snapshot_t *untaken)
     fsapp_adornment_write_snapshot(&fsapp_mainthread.snapshot.adornments,
                                    untaken ? &untaken->adornments : NULL);
     fsapp_mainthread.snapshot.pacer = fsapp_mainthread.pacer;
+    fsapp_mainthread.snapshot.screenshots = fsapp_automation_screenshot_get_requested();
 }
 
 // The drawing side takes the snapshot (in one-thread mode), with copies of the surface layout and
@@ -1275,12 +1286,12 @@ static void gl_grab_maybe(int64_t swap_number)
     }
 }
 
-// Writes the GL grab of the back buffer (w x h pixels) for the swap, with its alpha as drawn (the
-// window is opaque, so alpha below 255 in a grab is a fault worth seeing).
-static void gl_grab_write(int64_t swap_number, int w, int h)
+// Reads the back buffer (w x h pixels) as RGBA rows from the top, with its alpha as drawn, for the
+// GL grab and the automation channel's screenshots. Free the pixels with SDL_free.
+static uint8_t *gl_grab_read(int w, int h)
 {
-    uint8_t *pixels = (uint8_t *)malloc((size_t)w * h * 4);
-    uint8_t *flipped = (uint8_t *)malloc((size_t)w * h * 4);
+    uint8_t *pixels = (uint8_t *)SDL_malloc((size_t)w * h * 4);
+    uint8_t *flipped = (uint8_t *)SDL_malloc((size_t)w * h * 4);
     // The pack state in full, whatever was set before.
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glPixelStorei(GL_PACK_ROW_LENGTH, 0);
@@ -1291,12 +1302,42 @@ static void gl_grab_write(int64_t swap_number, int w, int h)
     for (int y = 0; y < h; y++) {
         memcpy(flipped + (size_t)y * w * 4, pixels + (size_t)(h - 1 - y) * w * 4, (size_t)w * 4);
     }
+    SDL_free(pixels);
+    return flipped;
+}
+
+// Writes the GL grab of the back buffer (w x h pixels) for the swap, with its alpha as drawn (the
+// window is opaque, so alpha below 255 in a grab is a fault worth seeing).
+static void gl_grab_write(int64_t swap_number, int w, int h)
+{
+    uint8_t *rgba = gl_grab_read(w, h);
     char path[1024];
     snprintf(path, sizeof(path), "%s/GLGrab_%05d.png", drawing.gl_grab_dir, (int)swap_number);
-    int err = fsapp_bitmap_save_png_file_from_rgba_data(path, flipped, w, h);
+    int err = fsapp_bitmap_save_png_file_from_rgba_data(path, rgba, w, h);
     SDL_Log("GL grab: %dx%d -> %s (result %d, glGetError %d)", w, h, path, err, (int)glGetError());
-    free(pixels);
-    free(flipped);
+    SDL_free(rgba);
+}
+
+// The automation channel's screenshots (fsapp-automation-screenshot.h): those requested up to the
+// snapshot this frame was drawn from, which have not been taken yet, are taken from the back buffer
+// just before the swap.
+static void frame_take_screenshots(int64_t swap_number)
+{
+    int64_t requested = drawing.taken.snapshot.screenshots;
+    if (requested <= drawing.screenshots_taken) {
+        return;
+    }
+    int w = drawing.taken.snapshot.window.pixel_width;
+    int h = drawing.taken.snapshot.window.pixel_height;
+    if (w <= 0 || h <= 0) {
+        // REVIEW: Not expected once the drawing side draws; the screenshots stay queued until a
+        // swap with a size, or are cancelled when the main loop ends.
+        return;
+    }
+    drawing.screenshots_taken = requested;
+    uint8_t *rgba = gl_grab_read(w, h);
+    fsapp_automation_screenshot_on_swap(requested, swap_number, rgba, w, h);
+    SDL_free(rgba);
 }
 
 // The swap interval belongs to whoever paces: the pacer's own while one is set, else 1.
@@ -1335,6 +1376,7 @@ static void frame_swap(fsapp_frame_record_t *record)
     set_swap_interval(swap_interval);
     record->swap_number = ++drawing.swap_number;
     gl_grab_maybe(record->swap_number);
+    frame_take_screenshots(record->swap_number);
     // Feedback on when this swap is shown, where the windowing system has it (Wayland, X11; on
     // macOS only the display's refreshes are reported).
     fsapp_presentation_request(drawing.taken.snapshot.window.sdl_window, record->swap_number);
@@ -1656,6 +1698,11 @@ static void fsapp_mainthread_draw_frame(void)
 
     record.phase_ns[FSAPP_FRAME_PHASE_SWAP] = (int64_t)SDL_GetTicksNS();
     frame_swap(&record);
+    if (drawing.taken.snapshot.layout.takes_record) {
+        // The UI frame whose record this swap shows, for the automation channel's ui.sync.
+        fsapp_automation_ui_on_record_shown(drawing.taken.snapshot.layout.ui_frame,
+                                            record.swap_number);
+    }
 
     // After the swap: the host vertical blank and the UI frame lag complete the frame's record,
     // then the pacer's swapped hook, or pacing without a pacer.
@@ -1936,6 +1983,8 @@ void fsapp_mainthread_run(fsapp_mainthread_quit_requested_t quit_requested)
     fsapp_mainthread.log_frame_records = log_frame_records ? SDL_atoi(log_frame_records) : 0;
     fsapp_testaids_init();
     frame_wake_init();
+    // Requests are dispatched from now on (with the channel on).
+    fsapp_automation_start();
     // The mode is decided before the host window is created (fsapp-main.cpp), or here at the
     // latest, and recorded at the start of the trace.
     bool render_thread = fsapp_mainthread_has_render_thread();
@@ -1949,7 +1998,11 @@ void fsapp_mainthread_run(fsapp_mainthread_quit_requested_t quit_requested)
     while (!fsapp_mainthread.quit_requested()) {
         fsapp_mainthread_frame();
     }
+    fsapp_automation_stop();
     render_thread_stop();
+    // After the drawing side's last swap: the ui.* commands still waiting are cancelled.
+    fsapp_automation_ui_stop();
+    fsapp_automation_screenshot_stop();
     // The drawing side has ended (the render thread has, or it ran on this thread).
     fsapp_presentation_quit();
     fsapp_testaids_quit();

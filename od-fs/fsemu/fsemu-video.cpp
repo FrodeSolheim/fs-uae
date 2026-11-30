@@ -174,6 +174,10 @@ static struct {
     bool has_content;
     SDL_Rect source;
     double pixel_aspect_ratio;
+    // The frame number (fsemu_frame_get_emulated_frame_number) of the emulated frame whose picture
+    // the content is, from its frame's info when it was committed (the info ring is overwritten
+    // later, also by frames used up by a pause).
+    int64_t emulated_frame_number;
     // The picture rectangle last given to fsapp (the surface's pixels).
     SDL_Rect picture;
     // The emulation surface's rectangle (pixels) as last seen by the drawing hook (surface_known),
@@ -332,6 +336,7 @@ static void fsemu_video_take_in_slice(fsemu_video_frame_t *frame)
     fsemu_video_stream.source = source;
     fsemu_video_stream.pixel_aspect_ratio = frame->pixel_aspect_ratio;
     fsemu_video_stream.has_content = true;
+    fsemu_video_stream.emulated_frame_number = FSEMU_FRAMEINFO(frame->number).emulated_frame_number;
     fsemu_video_stream.picture = fsemu_video_fit_picture();
     fsemu_video_update_shown();
     fsapp_surface_commit_streamed_frame(surface, &source, &fsemu_video_stream.picture);
@@ -402,6 +407,15 @@ void fsemu_video_update_picture(bool session_stopped)
     }
     fsemu_video_update_shown();
     fsemu_frame_number_rendered = fsemu_frame_number_rendering;
+}
+
+int64_t fsemu_video_get_shown_emulated_frame_number(void)
+{
+    // REVIEW: A picture only counts as shown while the emulation surface is in the frame drawn.
+    if (!fsemu_video_stream.has_content || !fsemu_video_stream.surface_visible) {
+        return -1;
+    }
+    return fsemu_video_stream.emulated_frame_number;
 }
 
 void fsemu_video_take_frame(void)

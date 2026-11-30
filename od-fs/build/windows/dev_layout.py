@@ -9,7 +9,10 @@ shell) and by od-fs/build/windows/crossbuild/build for a cross-build, so that bo
 same way. In Libs/x86_64-w64-mingw32/ it puts:
 
 - FS-UAE.exe: the build directory's fs-uae.exe.
-- The MinGW DLLs that it and Python's extension modules need (copy-windows-dlls.py).
+- sentry-crash.exe, the crash reporting SDK's helper, in a build configured with --with-sentry
+  (make copies it into the build directory), where FS-UAE runs it from, as in a dist. One left
+  from an earlier build with the SDK is removed.
+- The MinGW DLLs that they and Python's extension modules need (copy-windows-dlls.py).
 - FS-UAE._pth: the MinGW prefix's lib/python3.X and lib/python3.X/lib-dynload as absolute Windows
   paths, one per line (no "import site"), where Python finds its standard library. With a ._pth
   file next to the executable, these are all of sys.path that does not come from FS-UAE itself.
@@ -45,6 +48,7 @@ from pathlib import Path
 from types import ModuleType
 
 TRIPLET = "x86_64-w64-mingw32"
+HELPER = "sentry-crash.exe"
 HERE = Path(__file__).resolve().parent
 
 
@@ -136,7 +140,14 @@ def lay_out(prefix: str, build_dir: Path, od_fs_dir: Path | None, wine: bool) ->
 
     exe = libs_dir / "FS-UAE.exe"
     shutil.copy2(build_dir / "fs-uae.exe", exe)
-    copy_windows_dlls.copy_dlls(prefix, str(libs_dir), [str(exe)])
+    executables = [str(exe)]
+    helper = libs_dir / HELPER
+    if (build_dir / HELPER).exists():
+        shutil.copy2(build_dir / HELPER, helper)
+        executables.append(str(helper))
+    elif helper.exists():
+        helper.unlink()
+    copy_windows_dlls.copy_dlls(prefix, str(libs_dir), executables)
 
     imports = copy_windows_dlls.dependencies(copy_windows_dlls.find_objdump(), str(exe))
     # Joined with "/", which cygpath and Windows take too (MinGW's Python in MSYS2 gets the prefix

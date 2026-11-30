@@ -29,11 +29,21 @@ const char *fsuae_path_get_plugins_dir(void);
 // The zip file with FS-UAE's byte-compiled Python code (in a dist), in the Python code folder.
 const char *fsuae_path_get_python_zip(void);
 
+// The folder with the third-party Python packages (in a dist), in the Python code folder.
+const char *fsuae_path_get_python_packages_dir(void);
+
 // The application's folder, where side-by-side plugins are looked for: the executable's folder, and
 // on macOS, in an app bundle, the folder that contains the bundle.
 const char *fsuae_path_get_application_dir(void);
 
 const char *fsuae_path_get_fs_uae_dat(void);
+
+// The path of a helper program that runs beside FS-UAE (the crash reporting SDK's sentry-crash),
+// next to the real executable: in an app bundle in Contents/MacOS; in a Linux dist in
+// Libs/<triplet>, when it is there; otherwise in the executable's folder (a development build,
+// where make copies it next to fs-uae, and Windows, whose executable is in Libs/<triplet>). Needs
+// no fsuae_path_init. Free with SDL_free.
+char *fsuae_path_get_helper_path(const char *name);
 
 #ifdef __cplusplus
 }

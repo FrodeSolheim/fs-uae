@@ -8,7 +8,8 @@
  * the conversions below. SDL gives the host window's size and mouse positions in window coordinates
  * (pixels on Windows, X11 and KMSDRM, points on macOS and Wayland). fsapp converts them to pixels
  * when an event arrives, and converts back only in its host window operations (creating the
- * window, its hit test), with these functions.
+ * window, its hit test, the position to warp the pointer back to when the input grab ends) and for
+ * synthetic mouse events (the automation channel's), with these functions.
  *
  * The density is taken per axis from the window's two sizes, not from SDL_GetWindowPixelDensity,
  * which is one ratio of rounded sizes. Positions become pixels as floats, not rounded; lengths
@@ -53,6 +54,13 @@ typedef struct fsapp_pixels_sizes {
 // along an axis where either is 0 or less.
 void fsapp_pixels_convert_from_window_position(const fsapp_pixels_sizes_t *sizes, float x, float y,
                                                float *pixel_x, float *pixel_y);
+
+// Converts a position in pixels back to window coordinates (a mouse position for SDL, such as the
+// automation channel's, which are in pixels), the inverse of
+// fsapp_pixels_convert_from_window_position: divided by the same density per axis, as floats, not
+// rounded.
+void fsapp_pixels_convert_to_window_position(const fsapp_pixels_sizes_t *sizes, float pixel_x,
+                                             float pixel_y, float *x, float *y);
 
 // Converts a length (a width or a height) in pixels to window coordinates at a density (a predicted
 // density before the window exists; 1 when 0 or less), rounded, and at least 1 when the length is

@@ -1910,6 +1910,10 @@ static struct {
     // g_slot's records taken in that it waits for.
     bool waits_for_taken_in;
     uint64_t wait_for;
+    // The current (or last) UI frame's number, and the number of the UI frame that handed over the
+    // latest record (fsapp_surface_get_ui_frame).
+    uint64_t ui_frame;
+    uint64_t record_ui_frame;
 } g_ui;
 
 // The pending slot, and what the UI thread waits for, under the record's lock. The lock is held
@@ -1924,6 +1928,8 @@ static struct {
     std::vector<raise_request> raise_requests;
     std::vector<fsapp_surface_t *> focus_requests;
     bool pending;
+    // The number of the UI frame that handed over the pending record.
+    uint64_t ui_frame;
     // Whether a UI frame runs (from fsapp_surface_wait_for_next_ui_frame to
     // fsapp_surface_end_ui_frame, the UI thread's sleep after the wait included), and on which
     // thread.
@@ -1959,6 +1965,8 @@ static struct {
     // Whether a record changed the layout since the flat list was built.
     bool layout_changed;
     bool taken_first;
+    // The number of the UI frame that handed over the record taken last.
+    uint64_t record_ui_frame;
     // The stacking unit's input and output (fsapp-stacking.h), and the flat list.
     std::vector<fsapp_stacking_surface_t> stacking;
     std::vector<fsapp_stacking_entry_t> order;
@@ -2080,6 +2088,7 @@ bool fsapp_surface_end_ui_frame(void)
         g_slot.raise_requests.swap(raise_requests);
         g_slot.focus_requests.swap(focus_requests);
         g_slot.pending = true;
+        g_slot.ui_frame = g_ui.ui_frame;
         g_slot.handed += 1;
         g_ui.waits_for_taken_in = true;
         g_ui.wait_for = g_slot.handed;
@@ -2089,6 +2098,7 @@ bool fsapp_surface_end_ui_frame(void)
         return false;
     }
     g_ui.handed_first = true;
+    g_ui.record_ui_frame = g_ui.ui_frame;
     // A record makes a frame needed.
     fsapp_frame_wake();
     return true;
@@ -2109,7 +2119,20 @@ bool fsapp_surface_wait_for_next_ui_frame(void)
         g_slot.ui_frame_thread = SDL_GetCurrentThreadID();
     }
     SDL_UnlockMutex(g_slot.mutex);
+    if (!stopped) {
+        g_ui.ui_frame += 1;
+    }
     return !stopped;
+}
+
+uint64_t fsapp_surface_get_ui_frame(void)
+{
+    return g_ui.ui_frame;
+}
+
+uint64_t fsapp_surface_get_record_ui_frame(void)
+{
+    return g_ui.record_ui_frame;
 }
 
 void fsapp_surface_stop_ui_frames(void)
@@ -2467,6 +2490,18 @@ static const fsapp_surface_t *find_routed_surface(const void *surface)
     return NULL;
 }
 
+bool fsapp_surface_get_applied_role(const void *surface, fsapp_stacking_role_t *role,
+                                    const void **parent)
+{
+    const fsapp_surface_t *routed = find_routed_surface(surface);
+    if (routed == NULL) {
+        return false;
+    }
+    *role = routed->applied.state.role;
+    *parent = has_parent_role(routed->applied.state.role) ? routed->applied.state.parent : NULL;
+    return true;
+}
+
 fsapp_surface_pointer_shape_t fsapp_surface_get_pointer_shape(const void *surface)
 {
     const fsapp_surface_t *routed = find_routed_surface(surface);
@@ -2529,6 +2564,7 @@ void fsapp_surface_write_snapshot(fsapp_snapshot_layout_t *layout,
         g_host.raise_requests.swap(g_slot.raise_requests);
         g_host.focus_requests.swap(g_slot.focus_requests);
         g_slot.pending = false;
+        g_host.record_ui_frame = g_slot.ui_frame;
         taken = true;
     }
     SDL_UnlockMutex(g_slot.mutex);
@@ -2592,6 +2628,7 @@ void fsapp_surface_write_snapshot(fsapp_snapshot_layout_t *layout,
     }
 
     layout->takes_record = taken || carried;
+    layout->ui_frame = taken ? g_host.record_ui_frame : carried ? untaken->ui_frame : 0;
     layout->surfaces = g_host.flat.data();
     layout->surface_count = (int)g_host.flat.size();
     layout->contents = g_host.contents.data();

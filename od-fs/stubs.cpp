@@ -20,6 +20,9 @@
 #include "scsidev.h"
 #include "uae.h"
 #include "xwin.h"
+#include "custom.h"
+
+#include "fsuae-crashreporter.h"
 
 void gui_lock (void)
 {
@@ -120,8 +123,30 @@ void filesys_addexternals(void) {
     LOG_STUB("");
 }
 
+// The crash reporter's tags for the session that starts (fsuae-crashreporter.h): the model (the
+// chipset_compatible setting, named as cfgfile.cpp's cscompa does), CPU, chipset and the JIT.
+static void set_crash_reporter_tags(void)
+{
+	static const char *models[] = {
+		"-", "Generic", "CDTV", "CDTV-CR", "CD32", "A500", "A500+", "A600", "A1000", "A1200",
+		"A2000", "A3000", "A3000T", "A4000", "A4000T", "Velvet", "Casablanca", "DraCo"
+	};
+	int compatible = currprefs.cs_compatible;
+	const char *model = compatible >= 0 && compatible < (int)(sizeof(models) / sizeof(models[0]))
+		? models[compatible] : "?";
+	char cpu[16];
+	snprintf(cpu, sizeof(cpu), "%d", currprefs.cpu_model);
+	unsigned int mask = currprefs.chipset_mask;
+	const char *chipset = (mask & CSMASK_AGA) ? "AGA"
+		: (mask & CSMASK_ECS_AGNUS) && (mask & CSMASK_ECS_DENISE) ? "ECS"
+		: (mask & CSMASK_ECS_AGNUS) ? "ECS Agnus"
+		: (mask & CSMASK_ECS_DENISE) ? "ECS Denise" : "OCS";
+	fsuae_crashreporter_on_session_started(model, cpu, chipset, currprefs.cachesize > 0);
+}
+
 void target_run (void) {
     LOG_STUB("");
+	set_crash_reporter_tags();
 #if 0
 	shellexecute (currprefs.win32_commandpathstart);
 #endif

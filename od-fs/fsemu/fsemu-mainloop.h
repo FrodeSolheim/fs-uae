@@ -66,6 +66,10 @@ void fsemu_mainloop_on_no_session_coming(void);
 void fsemu_mainloop_set_session(bool running);
 void fsemu_mainloop_set_paused(bool paused);
 
+// Whether the emulation thread's session runs (from its first emulated frame until it ends), as
+// fsemu_mainloop_set_session last said. Any thread.
+bool fsemu_mainloop_is_session_running(void);
+
 // The emulation's decision whether to follow the host vertical blank with vsync on has changed
 // (fsemu_frame_is_following_host_vertical_blank): tells fsapp, so that the main loop's pacer
 // follows the host vertical blank (fsapp finds it with a glFinish() after the swap) only while the

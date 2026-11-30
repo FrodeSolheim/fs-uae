@@ -33,6 +33,7 @@ static struct {
     char *resources_dir;
     char *plugins_dir;
     char *python_zip;
+    char *python_packages_dir;
     char *application_dir;
 } module;
 
@@ -159,6 +160,7 @@ void fsuae_path_init(void)
     init_system_install_layout(base_path);
 #endif
     module.python_zip = FS_JoinPath(module.python_dir, "FS-UAE.zip");
+    module.python_packages_dir = FS_JoinPath(module.python_dir, "Packages");
     init_application_dir(base_path);
 
     SDL_Log("Layout: %s", module.layout_name);
@@ -199,12 +201,41 @@ const char *fsuae_path_get_python_zip(void)
     return module.python_zip;
 }
 
+const char *fsuae_path_get_python_packages_dir(void)
+{
+    return module.python_packages_dir;
+}
+
 const char *fsuae_path_get_application_dir(void)
 {
     return module.application_dir;
 }
 
 // -------------------------------------------------------------------------------------------------
+
+char *fsuae_path_get_helper_path(const char *name)
+{
+    const char *base_path = SDL_GetBasePath();
+    if (base_path == NULL) {
+        base_path = "./";
+    }
+#ifdef MACOS
+    if (in_app_bundle(base_path)) {
+        char *contents = FS_GetParentPath(base_path);
+        char *path = FS_JoinPath(contents, "MacOS", name);
+        SDL_free(contents);
+        return path;
+    }
+#endif
+#if defined(DIST_LAYOUT) && !defined(_WIN32)
+    char *path = FS_JoinPath(base_path, "Libs", HOST_TRIPLET, name);
+    if (FS_IsFile(path)) {
+        return path;
+    }
+    SDL_free(path);
+#endif
+    return FS_JoinPath(base_path, name);
+}
 
 const char *fsuae_path_get_fs_uae_dat(void)
 {

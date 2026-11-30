@@ -15,6 +15,7 @@
 
 #include "fs/log.h"
 #include "fs/thread.h"
+#include "fsapp-automation.h"
 #include "fsapp-channel.h"
 #include "fsapp-instance.h"
 #include "fsapp-main.h"
@@ -23,6 +24,7 @@
 #include "fs/trace.h"
 #include "fsuae-bridge.h"
 #include "fsuae-buildinfo.h"
+#include "fsuae-crashreporter.h"
 #include "fsuae-extras.h"
 #include "fsuae-hardware.h"
 #include "fsuae-init.h"
@@ -252,6 +254,30 @@ static bool stop_emulation_thread(void)
     return stopped;
 }
 
+// The automation channel's status field session (fsapp-automation.h): none before an emulation
+// thread is started, starting until its session's first emulated frame, running from then on,
+// and stopping once FS-UAE quits or the emulation has ended.
+// REVIEW: The launch states (preparing, finishing) are the UI thread's; this is the C side's view,
+// which is what v1's status needs.
+static void add_session_status(fsapp_automation_reply_t *reply, void *data)
+{
+    (void)data;
+    SDL_LockMutex(g_emulation_thread_mutex);
+    bool started = g_emulation_thread != NULL;
+    SDL_UnlockMutex(g_emulation_thread_mutex);
+    const char *session = "none";
+    if (started) {
+        if (fsuae_mainthread_is_quitting() || SDL_GetAtomicInt(&g_emulation_thread_done)) {
+            session = "stopping";
+        } else if (fsemu_mainloop_is_session_running()) {
+            session = "running";
+        } else {
+            session = "starting";
+        }
+    }
+    fsapp_automation_reply_add_string(reply, "session", session);
+}
+
 // -------------------------------------------------------------------------------------------------
 
 // Python callable set with _fsuae_main.set_exit_handler (a new reference), or NULL.
@@ -383,6 +409,15 @@ static PyObject *fsuae_main_python_get_directories(PyObject *self, PyObject *arg
         ok = add_path_to_dict(dict, fsuae_directories_get_key((fsuae_directories_known_dir_t)i),
                               result->known_dirs[i]);
     }
+    // The log's files, when there are.
+    const char *log_file = FS_GetLogFilePath();
+    const char *previous_log_file = FS_GetPreviousLogFilePath();
+    if (ok && log_file != NULL) {
+        ok = add_path_to_dict(dict, "log_file", log_file);
+    }
+    if (ok && previous_log_file != NULL) {
+        ok = add_path_to_dict(dict, "previous_log_file", previous_log_file);
+    }
     if (!ok) {
         Py_DECREF(dict);
         return NULL;
@@ -413,7 +448,8 @@ static PyMethodDef fsuae_main_python_methods[] = {
      "The path of the first ROM found by WinUAE ROM ID, or an empty string."},
     {"get_directories", fsuae_main_python_get_directories, METH_VARARGS,
      "The directories resolved at startup: data_dir (the folder Paths.ini is in), paths_ini, "
-     "base_dir, settings_file and every known directory by its Paths.ini key, absolute."},
+     "base_dir, settings_file and every known directory by its Paths.ini key, absolute; and "
+     "log_file and previous_log_file (fs/log.h) when there are."},
     {"take_report_and_events", fsuae_report_python_take, METH_VARARGS,
      "The newest report of the options the session runs with, not taken before, or None, and "
      "the session's events not taken before, in session order."},
@@ -432,8 +468,10 @@ static PyModuleDef fsuae_main_python_module = {PyModuleDef_HEAD_INIT,
 static PyObject *fsuae_main_python_initfunc(void)
 {
     PyObject *module = PyModule_Create(&fsuae_main_python_module);
+    const char *dsn = fsuae_crashreporter_get_dsn();
     if (module != NULL &&
-        PyModule_AddStringConstant(module, "REPORT_EVENT", FSUAE_REPORT_EVENT) < 0) {
+        (PyModule_AddStringConstant(module, "REPORT_EVENT", FSUAE_REPORT_EVENT) < 0 ||
+         PyModule_AddStringConstant(module, "CRASH_REPORTS_DSN", dsn ? dsn : "") < 0)) {
         Py_DECREF(module);
         return NULL;
     }
@@ -574,6 +612,9 @@ static int run_fs_uae(int argc, char *argv[])
     // reach fsapp, which passes them on here.
     fsapp_main_set_quit_function(fsuae_mainthread_quit);
 
+    // The session's state in the automation channel's status replies.
+    fsapp_automation_add_status_fields(add_session_status, NULL);
+
     // The GL grab, for headless runs and tests: FSUAE_GL_GRAB_FRAMES lists the swaps (numbers,
     // separated by commas) whose window content is written as GLGrab_<swap>.png to
     // FSEMU_SCREENSHOTS_DIR (see fsapp_mainthread_set_gl_grab). Set before the UI thread starts, so
@@ -632,10 +673,19 @@ int main(int argc, char *argv[])
     FS_InitLog();
     FS_StartLogWriter();
 
+    // The automation channel (FSUAE_AUTOMATION), before anything is logged and before the modules
+    // register their commands: with it on, the log lines on stdout follow FSUAE_AUTOMATION_LOG
+    // from the first.
+    fsapp_automation_init();
+
     // First in the log, and so at the top of the log file.
     fsuae_buildinfo_log_header();
 
     int result = run_fs_uae(argc, argv);
+
+    // The automation channel's commands still pending are cancelled, now that the threads that
+    // would reply have ended.
+    fsapp_automation_quit();
 
     // Last, after the other threads (and the timing trace's writer) have ended.
     FS_QuitLog();

@@ -4,10 +4,13 @@
 # and runs the dist check on the archive, and the Linux x86_64 and the macOS dists are smoke-tested
 # (od-fs/build/dist/smoke.py). The archives are kept as artifacts, named for the dist version
 # (FS-UAE-<version>-dev.<date>T<time>+g<hash>-<triplet>, or FS-UAE-<version>-<triplet> for a
-# v<version> tag; see od-fs/build/dist/version.py). For v* tags, the release job then makes a draft
-# GitHub Release with the archives, the source tarball (source.yml) and SHA256SUMS. For pushes to
-# main of FrodeSolheim/fs-uae, the dev-release job replaces the files of the rolling "dev"
-# pre-release with the archives.
+# v<version> tag; see od-fs/build/dist/version.py), and so are the symbols archives next to them
+# (FS-UAE-<version>-<triplet>-symbols.tar.xz, with the debug symbols of FS-UAE's executable; the
+# Linux, macOS and Windows dists have them). For v* tags, the release job then makes a draft
+# GitHub Release with the archives, the symbols archives, the source tarball (source.yml) and
+# SHA256SUMS. For pushes to main of FrodeSolheim/fs-uae, the dev-release job replaces the files of
+# the rolling "dev" pre-release with the archives (the symbols stay with the run, as artifacts).
+# The official dists, made with the crash reporting SDK, also upload their debug files to Sentry.
 #
 # The Linux dists are made directly on ubuntu-24.04 (x86_64) and ubuntu-24.04-arm (aarch64)
 # runners, without Docker, with the packages of the Linux dist image (od-fs/build/linux), and the
@@ -55,6 +58,17 @@ env:
       github.repository, github.run_id,
       github.event_name == 'pull_request'
         && format(', pull request {0}', github.event.pull_request.number) || '') }}
+  # Official dists (as for the origin above) are made with the crash reporting SDK and its helper
+  # (FSUAE_DIST_SENTRY, see od-fs/build/dist/dist), and with the DSN their crash reports are for,
+  # from the repository variable SENTRY_DSN (see od-fs/Docs/Development/Releasing.md): a DSN is not
+  # secret (it is in the executable), but forks', pull requests' and other builds have none, so
+  # that they cannot report to the project. They have no SDK at all.
+  FSUAE_DIST_SENTRY: >-
+    ${{ github.repository == 'FrodeSolheim/fs-uae' && github.event_name != 'pull_request'
+      && '1' || '0' }}
+  FSUAE_DIST_SENTRY_DSN: >-
+    ${{ github.repository == 'FrodeSolheim/fs-uae' && github.event_name != 'pull_request'
+      && vars.SENTRY_DSN || '' }}
 
 jobs:
   linux:
@@ -102,9 +116,9 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
               $tools $libraries
 
-      # The env prefix (SDL3, SDL3_image, SDL3_ttf and Python, built by the env system for the
-      # dist), rebuilt only when the env system, its recipes or the packages it builds against
-      # change. Saved right after it is set up, so that a failing build does not throw it away.
+      # The env prefix (SDL3, SDL3_image, SDL3_ttf, Python and sentry-native, built by the env
+      # system for the dist), rebuilt only when the env system, its recipes or the packages it builds
+      # against change. Saved right after it is set up, so that a failing build does not throw it away.
       - name: Restore the env prefix
         id: env-prefix
         uses: actions/cache/restore@v6
@@ -136,12 +150,19 @@ jobs:
       - name: Make the dist
         run: od-fs/build/dist/dist "$TRIPLET"
 
+      # The dist's archive, and its symbols archive (on the platforms that have one).
       - name: Find the archive
         id: archive
         run: |
           archive="$(cat "$FSUAE_DIST_BUILD/build/$TRIPLET/dist-archive.txt")"
           echo "path=$archive" >> "$GITHUB_OUTPUT"
           echo "name=$(basename "$archive")" >> "$GITHUB_OUTPUT"
+          symbols_txt="$FSUAE_DIST_BUILD/build/$TRIPLET/dist-symbols.txt"
+          if [ -f "$symbols_txt" ]; then
+              symbols="$(cat "$symbols_txt")"
+              echo "symbols-path=$symbols" >> "$GITHUB_OUTPUT"
+              echo "symbols-name=$(basename "$symbols")" >> "$GITHUB_OUTPUT"
+          fi
 
       # v5: the newest major version act's artifact server (act 0.2.97) can take uploads from; v6
       # and v7 use a newer protocol. On GitHub, any version works.
@@ -152,6 +173,29 @@ jobs:
           path: ${{ steps.archive.outputs.path }}
           if-no-files-found: error
           compression-level: 0
+
+      # An artifact of its own (named for the file, as the archive's), which the release job puts
+      # in a draft release; the dev pre-release leaves it out. Already compressed with xz.
+      - name: Keep the symbols
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.archive.outputs.symbols-name }}
+          path: ${{ steps.archive.outputs.symbols-path }}
+          if-no-files-found: error
+          compression-level: 0
+
+      # The dist's debug files (the symbols archive's, and the dist's executable and helper, which
+      # have the unwind information the debug files lack) to Sentry, for the dists made with
+      # the crash reporting SDK, so that their crash reports get function names and lines. See
+      # od-fs/build/dist/upload_symbols.py and od-fs/Docs/Development/Releasing.md (without the
+      # secret it warns and uploads nothing). A failed upload does not fail the job, so that it
+      # does not hold up a release: upload them by hand from the archives (Releasing.md).
+      - name: Upload the symbols to Sentry
+        if: env.FSUAE_DIST_SENTRY == '1'
+        continue-on-error: true
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: python3 od-fs/build/dist/upload_symbols.py "$TRIPLET"
 
       # Starts the dist headless with the built-in AROS ROM, with the libraries it needs from the
       # system (as smoke.py's docstring lists them). Its output goes in the runner's temporary
@@ -204,9 +248,9 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
               $packages
 
-      # quasi-msys2 with the MSYS2 packages of the snapshot, libmpeg2 and PortMidi (cross-compiled
-      # with the Clang above) and the build Python (made by crossbuild/dist), rebuilt only when what
-      # they are made from changes. The downloaded package files (cache) are left out: they are only needed to install
+      # quasi-msys2 with the MSYS2 packages of the snapshot, libmpeg2, PortMidi and sentry-native
+      # (cross-compiled with the Clang above) and the build Python (made by crossbuild/dist), rebuilt
+      # only when what they are made from changes. The downloaded package files (cache) are left out: they are only needed to install
       # the packages again. Saved right after it is set up, as in the Linux job.
       - name: Restore quasi-msys2
         id: quasi-msys2
@@ -241,12 +285,19 @@ jobs:
       - name: Make the dist
         run: od-fs/build/windows/crossbuild/dist
 
+      # See the Linux job.
       - name: Find the archive
         id: archive
         run: |
           archive="$(cat "$FSUAE_DIST_BUILD/build/$TRIPLET/dist-archive.txt")"
           echo "path=$archive" >> "$GITHUB_OUTPUT"
           echo "name=$(basename "$archive")" >> "$GITHUB_OUTPUT"
+          symbols_txt="$FSUAE_DIST_BUILD/build/$TRIPLET/dist-symbols.txt"
+          if [ -f "$symbols_txt" ]; then
+              symbols="$(cat "$symbols_txt")"
+              echo "symbols-path=$symbols" >> "$GITHUB_OUTPUT"
+              echo "symbols-name=$(basename "$symbols")" >> "$GITHUB_OUTPUT"
+          fi
 
       # See the Linux job.
       - name: Keep the archive
@@ -256,6 +307,23 @@ jobs:
           path: ${{ steps.archive.outputs.path }}
           if-no-files-found: error
           compression-level: 0
+
+      # See the Linux job.
+      - name: Keep the symbols
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.archive.outputs.symbols-name }}
+          path: ${{ steps.archive.outputs.symbols-path }}
+          if-no-files-found: error
+          compression-level: 0
+
+      # See the Linux job.
+      - name: Upload the symbols to Sentry
+        if: env.FSUAE_DIST_SENTRY == '1'
+        continue-on-error: true
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: python3 od-fs/build/dist/upload_symbols.py "$TRIPLET"
 
   macos:
     name: macOS ${{ matrix.triplet }} on ${{ matrix.runner }}
@@ -276,9 +344,9 @@ jobs:
           # Disabled while GitHub has Intel runners, which are much faster: x86_64 on an arm64
           # runner, with the env prefix built under Rosetta (about 2 hours from a cold cache) and
           # FS-UAE cross-compiled, as with make dist-macos-x86_64 on an arm64 Mac. Its cache is
-          # separate (the key has the runner), and its archive is kept with "rosetta-" in front of
-          # its name and left out of the release and the dev pre-release. Enabled, its failure
-          # alone also stops those jobs.
+          # separate (the key has the runner), and its archive and symbols are kept with "rosetta-"
+          # in front of their names and left out of the release and the dev pre-release. Enabled,
+          # its failure alone also stops those jobs.
           # - triplet: x86_64-apple-darwin
           #   arch: x86_64
           #   runner: macos-15
@@ -424,12 +492,19 @@ jobs:
           path: ${{ env.FSUAE_DIST_BUILD }}/dist/${{ matrix.triplet }}/notarization-log.json
           if-no-files-found: ignore
 
+      # See the Linux job.
       - name: Find the archive
         id: archive
         run: |
           archive="$(cat "$FSUAE_DIST_BUILD/build/$TRIPLET/dist-archive.txt")"
           echo "path=$archive" >> "$GITHUB_OUTPUT"
           echo "name=$(basename "$archive")" >> "$GITHUB_OUTPUT"
+          symbols_txt="$FSUAE_DIST_BUILD/build/$TRIPLET/dist-symbols.txt"
+          if [ -f "$symbols_txt" ]; then
+              symbols="$(cat "$symbols_txt")"
+              echo "symbols-path=$symbols" >> "$GITHUB_OUTPUT"
+              echo "symbols-name=$(basename "$symbols")" >> "$GITHUB_OUTPUT"
+          fi
 
       # See the Linux job.
       - name: Keep the archive
@@ -439,6 +514,23 @@ jobs:
           path: ${{ steps.archive.outputs.path }}
           if-no-files-found: error
           compression-level: 0
+
+      # The dSYM, see the Linux job; with the prefix too, as the archive.
+      - name: Keep the symbols
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ matrix.artifact-prefix }}${{ steps.archive.outputs.symbols-name }}
+          path: ${{ steps.archive.outputs.symbols-path }}
+          if-no-files-found: error
+          compression-level: 0
+
+      # See the Linux job.
+      - name: Upload the symbols to Sentry
+        if: env.FSUAE_DIST_SENTRY == '1'
+        continue-on-error: true
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: python3 od-fs/build/dist/upload_symbols.py "$TRIPLET"
 
       # Copies the app off the .dmg and starts it with the built-in AROS ROM, as the Linux job's
       # smoke test does, but with macOS's own video driver (SDL's offscreen driver has no OpenGL
@@ -505,8 +597,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/artifacts
 
-      # The archive of each platform and the source tarball, with SHA256SUMS. The x86_64 .dmg made
-      # under Rosetta (the artifact named rosetta-FS-UAE-..., when it is made) is left out.
+      # The archive of each platform, the symbols archives and the source tarball, with SHA256SUMS.
+      # The x86_64 .dmg made under Rosetta and its symbols (the artifacts named rosetta-FS-UAE-...,
+      # when they are made) are left out.
       - name: Gather the release files
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -572,8 +665,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/artifacts
 
-      # The archive of each platform (not an x86_64 .dmg made under Rosetta) under its name in the
-      # pre-release, with SHA256SUMS.
+      # The archive of each platform (not an x86_64 .dmg made under Rosetta, nor the symbols
+      # archives) under its name in the pre-release, with SHA256SUMS.
       - name: Gather the files
         env:
           VERSION: ${{ steps.version.outputs.version }}

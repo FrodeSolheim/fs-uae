@@ -554,6 +554,15 @@ bool fsapp_surface_wait_for_next_ui_frame(void);
 // Any thread: ends the UI thread's wait for good, so that it can end.
 void fsapp_surface_stop_ui_frames(void);
 
+// The UI thread: the current UI frame's number (UI frames are numbered from 1, counted when
+// fsapp_surface_wait_for_next_ui_frame starts one; the last one's between UI frames, 0 before the
+// first), and the number of the UI frame that handed over the latest record (0 before the first).
+// Each record carries its UI frame's number to the snapshot that takes it in
+// (fsapp_snapshot_layout_t.ui_frame), so that the drawing side can tell which UI frame's record a
+// swap shows (the automation channel's ui.sync, fsapp-automation-ui.h).
+uint64_t fsapp_surface_get_ui_frame(void);
+uint64_t fsapp_surface_get_record_ui_frame(void);
+
 // The host window side: whether a record has been handed over and not taken yet (it makes a frame
 // needed), and whether the first record has been taken (before then, no frame is drawn).
 bool fsapp_surface_has_pending_record(void);
@@ -585,6 +594,11 @@ const fsapp_routing_surface_t *fsapp_surface_get_routing_surfaces(int *count);
 // in it.
 void fsapp_surface_get_relative_position(const void *surface, double x, double y, float *relative_x,
                                          float *relative_y);
+
+// The host window side: an applied surface's role and, for a child or popup, its parent (else
+// NULL), as of the last record applied. Returns false for a surface not in routing's list.
+bool fsapp_surface_get_applied_role(const void *surface, fsapp_stacking_role_t *role,
+                                    const void **parent);
 
 // The host window side: an applied surface's pointer shape (fsapp_surface_set_pointer_shape), or
 // the default for a surface not in routing's list.

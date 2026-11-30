@@ -16,7 +16,7 @@ from .drawingcontext import DrawingContext, pop_clip
 from .internal.api import get_api
 from .scale import get_scale, rect_to_pixels, to_pixels
 from .signal import Signal
-from .types import Size
+from .types import Size, TColour
 from .widget import Widget
 
 # The caret blinks every BLINK_INTERVAL seconds, and stays on after BLINK_COUNT blinks (10 seconds)
@@ -107,8 +107,9 @@ class TextField(Widget):
         placeholder: str = "",
         parent: Widget | None = None,
         size: Size | None = None,
+        name: str | None = None,
     ):
-        super().__init__(parent=parent, size=size)
+        super().__init__(parent=parent, size=size, name=name)
         self._text = text
         self._editable = editable
         self._controlled = controlled
@@ -154,6 +155,13 @@ class TextField(Widget):
     def get_text(self) -> str:
         """The field's value (not what is being typed: edit_text)."""
         return self._text
+
+    def describe_text(self) -> str:
+        # What it shows: the text being edited while it has focus.
+        return self.edit_text
+
+    def get_text_colour(self) -> TColour:
+        return self.theme.field_text_colour(self.enabled)
 
     @property
     def edit_text(self) -> str:

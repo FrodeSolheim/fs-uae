@@ -1,12 +1,13 @@
 """The start zoom: when the user starts a configuration with Start in the default front end, the
 emulator window gets a title bar and borders, its client area at 1x in the middle of the host window
-above the dock (as the configuration window is), and zooms as a whole to where the picture is shown
-(app/startzoomplan.py). The emulation surface keeps filling the host window, with the picture where
-fsemu fits it, and is drawn through a drawn rectangle that maps that target onto the client area,
-clipped to it, in each UI frame. The emulator window's sidebars, in the bars around the target, fade
-in over the motion, over the front end and in front of the decorations, which zoom in under them;
-the decorations fade out after the motion and are then destroyed, and the backdrop, opaque behind
-the picture for the rest of the session, replaces the sidebars."""
+between the title bar's space (in fullscreen) and the dock (as the configuration window is), and
+zooms as a whole to where the picture is shown (app/startzoomplan.py). The emulation surface keeps
+filling the host window, with the picture where fsemu fits it, and is drawn through a drawn
+rectangle that maps that target onto the client area, clipped to it, in each UI frame. The emulator
+window's sidebars, in the bars around the target, fade in over the motion, over the front end and in
+front of the decorations, which zoom in under them; the decorations fade out after the motion and
+are then destroyed, and the backdrop, opaque behind the picture for the rest of the session,
+replaces the sidebars."""
 
 import logging
 import os
@@ -20,6 +21,7 @@ from fsgui.easing import ease_in_out_cubic
 from fsgui.scale import get_scale, to_pixels
 from fsgui.signal import Signal
 from fsgui.types import PixelRect
+from fsgui.windowmanager import get_client_origin
 from fsuae import launches
 from fsuae.emulatorwindow import EmulatorWindow
 from uae.config.settings import VideoStandard
@@ -101,6 +103,7 @@ class StartZoom:
             ease_in_out_cubic,
             self._hold,
             to_pixels(DOCK_HEIGHT, get_scale()),
+            self._reserved_top(host),
         )
         self._on_end = on_end
         start = self._course.client_rect()
@@ -137,6 +140,11 @@ class StartZoom:
         if self.is_running():
             self._window.lower()
 
+    def _reserved_top(self, host: PixelRect) -> int:
+        """The host rectangle's top pixels above the client area (the title bar's space, which the
+        emulator window covers in fullscreen)."""
+        return max(to_pixels(get_client_origin()[1], get_scale()) - host[1], 0)
+
     def _target(self, host: PixelRect) -> PixelRect:
         return fsemu.fit_picture(host, self._crop, startzoomplan.pixel_aspect_ratio(self._ntsc))
 
@@ -158,7 +166,7 @@ class StartZoom:
         if course is None:
             return
         host = self._window.fill_rect()
-        course.replan(host, self._target(host))
+        course.replan(host, self._target(host), self._reserved_top(host))
         client = course.client_rect()
         logger.info("Start zoom: planned again for the host window's %s, now at %s", host, client)
         self._place(course)

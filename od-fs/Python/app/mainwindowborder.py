@@ -85,9 +85,9 @@ class MainWindowBorder:
 
     @property
     def top(self) -> int:
-        if self._fullscreen:
-            return 0
-        if self._maximized:
+        # In fullscreen, the title bar keeps its space although it is shown only at times, so that
+        # it does not cover the windows when it shows.
+        if self._fullscreen or self._maximized:
             return scaled(TITLE_BAR_HEIGHT)
         return scaled(TITLE_BAR_HEIGHT) + self.outline + self._inner_top
 
@@ -124,16 +124,10 @@ class MainWindowBorder:
         self.right_border.set_visible(show_border)
         self.bottom_border.set_visible(show_border)
 
-        # When we're not in fullscreen, there is not resizing the hidden borders. Also, the
-        # size calculations could end up in negative values to use non-zeroed border values.
-
-        if fullscreen:
-            return
-
         scale = get_scale()
         top = self.top
 
-        if maximized:
+        if fullscreen or maximized:
             self.title_bar.set_position((0, -top / scale))
             self.title_bar.set_size((size[0] / scale, top / scale))
             return

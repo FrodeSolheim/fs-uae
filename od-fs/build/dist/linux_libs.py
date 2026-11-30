@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The libraries a Linux dist bundles, and the ELF reading the dist check shares.
+"""The libraries a Linux dist bundles, and the ELF reading the dist check shares (with the build
+ID and debug link that its symbols check reads).
 
 Usage: linux_libs.py --search-dir DIR [--search-dir DIR ...] <dest dir> <binary>...
 
@@ -82,6 +83,8 @@ DT_NEEDED = 1
 DT_RPATH = 15
 DT_RUNPATH = 29
 SHT_DYNAMIC = 6
+SHT_NOBITS = 8
+NT_GNU_BUILD_ID = 3
 
 
 class ElfError(Exception):
@@ -171,6 +174,101 @@ def read_dynamic(machine: int, entries: list[tuple[int, int]], strtab: bytes) ->
         ":".join(runpaths) if runpaths else None,
         ":".join(rpaths) if rpaths else None,
     )
+
+
+class ElfSection:
+    def __init__(self, kind: int, data: bytes) -> None:
+        # The section type (sh_type: SHT_NOBITS for one that takes no room in the file, ...).
+        self.kind = kind
+        self.data = data
+
+
+class ElfSections:
+    """The named sections of an ELF file, and what the debug symbols are found by: the build ID and
+    the debug link."""
+
+    def __init__(self, sections: dict[str, ElfSection], byte_order: str) -> None:
+        self.sections = sections
+        self._byte_order = byte_order
+
+    @property
+    def build_id(self) -> bytes | None:
+        """The GNU build ID (the NT_GNU_BUILD_ID note in .note.gnu.build-id), which a debug file
+        made with objcopy --only-keep-debug has too."""
+        section = self.sections.get(".note.gnu.build-id")
+        if section is None or section.kind == SHT_NOBITS:
+            return None
+        data = section.data
+        offset = 0
+        while offset + 12 <= len(data):
+            namesz, descsz, kind = struct.unpack_from(self._byte_order + "III", data, offset)
+            name_offset = offset + 12
+            desc_offset = name_offset + ((namesz + 3) & ~3)
+            if data[name_offset : name_offset + namesz] == b"GNU\0" and kind == NT_GNU_BUILD_ID:
+                return data[desc_offset : desc_offset + descsz]
+            offset = desc_offset + ((descsz + 3) & ~3)
+        return None
+
+    @property
+    def debuglink(self) -> tuple[str, int] | None:
+        """The debug link (.gnu_debuglink, added with objcopy --add-gnu-debuglink): the debug file's
+        name, which debuggers look for next to the file, and the debug file's CRC-32."""
+        section = self.sections.get(".gnu_debuglink")
+        if section is None or section.kind == SHT_NOBITS:
+            return None
+        data = section.data
+        end = data.find(b"\0")
+        if end < 0:
+            return None
+        crc_offset = (end + 4) & ~3
+        if crc_offset + 4 > len(data):
+            return None
+        crc = struct.unpack_from(self._byte_order + "I", data, crc_offset)[0]
+        return data[:end].decode("utf-8", "replace"), crc
+
+    @property
+    def has_debug_info(self) -> bool:
+        """Whether the file has DWARF debug information (.debug_info, compressed or not)."""
+        section = self.sections.get(".debug_info")
+        return section is not None and section.kind != SHT_NOBITS and bool(section.data)
+
+
+def read_elf_sections(data: bytes) -> ElfSections:
+    """Reads the named sections of an ELF file (any class, byte order or architecture). Raises
+    ElfError if data is not an ELF file or its section headers are malformed."""
+    if data[:4] != b"\x7fELF":
+        raise ElfError("not an ELF file")
+    elf_class, byte_order = data[4], data[5]
+    if elf_class not in (1, 2) or byte_order not in (1, 2):
+        raise ElfError("unknown ELF class or byte order")
+    end = "<" if byte_order == 1 else ">"
+    try:
+        if elf_class == 2:
+            shoff = struct.unpack_from(end + "Q", data, 40)[0]
+            shentsize, shnum, shstrndx = struct.unpack_from(end + "HHH", data, 58)
+            section_format = end + "IIQQQQIIQQ"
+        else:
+            shoff = struct.unpack_from(end + "I", data, 32)[0]
+            shentsize, shnum, shstrndx = struct.unpack_from(end + "HHH", data, 46)
+            section_format = end + "IIIIIIIIII"
+        # (name offset, type, file offset, size) of each section.
+        headers = []
+        for i in range(shnum):
+            fields = struct.unpack_from(section_format, data, shoff + i * shentsize)
+            headers.append((fields[0], fields[1], fields[4], fields[5]))
+        _, _, names_offset, names_size = headers[shstrndx]
+        names = data[names_offset : names_offset + names_size]
+        sections = {}
+        for name_offset, kind, offset, size in headers[1:]:
+            name_end = names.find(b"\0", name_offset)
+            if name_end < 0:
+                raise ElfError("section name outside the section name table")
+            name = names[name_offset:name_end].decode("utf-8", "replace")
+            contents = b"" if kind == SHT_NOBITS else data[offset : offset + size]
+            sections[name] = ElfSection(kind, contents)
+    except (struct.error, IndexError) as e:
+        raise ElfError(f"truncated or malformed ELF file ({e})") from e
+    return ElfSections(sections, end)
 
 
 # --------------------------------------------------------------------------------------------------

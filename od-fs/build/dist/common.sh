@@ -17,6 +17,14 @@
 #                      configure.ac): "Unofficial build" by default; the dist workflow sets the
 #                      official origin in FrodeSolheim/fs-uae (.github/workflows/dist.yml).
 #
+#   FSUAE_DIST_SENTRY  1 to make the dist with the crash reporting SDK (sentry-native, configure's
+#                      --with-sentry) and its helper, 0 (the default) without; the dist workflow
+#                      sets it for official builds only. See dist.
+#
+#   FSUAE_DIST_SENTRY_DSN  The DSN the crash reports of a dist made with the SDK are for
+#                          (configure's --with-sentry-dsn); without it, FS-UAE does not start the
+#                          SDK.
+#
 #   FSUAE_DIST_ENVIRONMENT  What the dist is made in, as the program's build header shows it
 #                           (FSUAE_BUILD_ENVIRONMENT in configure.ac); by default, from
 #                           build_environment.

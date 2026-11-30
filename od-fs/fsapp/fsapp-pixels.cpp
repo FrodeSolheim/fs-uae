@@ -23,6 +23,13 @@ void fsapp_pixels_convert_from_window_position(const fsapp_pixels_sizes_t *sizes
     *pixel_y = (float)(y * get_axis_density(sizes->height, sizes->pixel_height));
 }
 
+void fsapp_pixels_convert_to_window_position(const fsapp_pixels_sizes_t *sizes, float pixel_x,
+                                             float pixel_y, float *x, float *y)
+{
+    *x = (float)(pixel_x / get_axis_density(sizes->width, sizes->pixel_width));
+    *y = (float)(pixel_y / get_axis_density(sizes->height, sizes->pixel_height));
+}
+
 // REVIEW: Rounded to the nearest. With a density measured from rounded sizes (Wayland's 1001/667
 // for 1.5), a length other than the window's own can come back one window coordinate off from the
 // one SDL would turn into that many pixels. Check on GNOME Wayland at 125 % and 150 % that the

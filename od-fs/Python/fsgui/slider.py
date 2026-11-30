@@ -50,6 +50,9 @@ class BaseSlider(Widget):
         # FIXME:
         return 260
 
+    def describe_value(self) -> int:
+        return self.value
+
     def on_change(self) -> None:
         """Event handler for value being changed."""
         pass

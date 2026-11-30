@@ -1,14 +1,15 @@
 #!/bin/sh
 #
 # Makes or updates the thin development app bundle od-fs/FS-UAE.app on macOS, for running the
-# development build as an app (make -C od-fs runs it for the dev build). Only the executable is
-# copied (from od-fs/fs-uae); the rest is linked: Info.plist from the build directory (configure
-# makes it), the icon, the Python code and every folder in od-fs/Resources (Fonts, Images, WHDLoad,
-# ..., directly in Contents/Resources, where the macOS dist has them) from the source tree, and the
-# env prefix's Python standard library (.build/env/<triplet>/lib/python3.X, see
-# od-fs/build/env/scripts/paths.sh, the prefix od-fs/configure builds against) as
-# Contents/Resources/Python/lib/python3.X, where a dist has its own. The links are made again on every run, so they follow a prefix that has moved
-# (such as the old od-fs/build/env/_prefix).
+# development build as an app (make -C od-fs runs it for the dev build). Only the executable and
+# the crash reporting SDK's helper (if the build has it) are copied (from od-fs); the rest is
+# linked: Info.plist from the build directory (configure makes it), the icon, the Python code and
+# every folder in od-fs/Resources (Fonts, Images, WHDLoad, ..., directly in Contents/Resources,
+# where the macOS dist has them) from the source tree, and the env prefix's Python standard library
+# (.build/env/<triplet>/lib/python3.X, see od-fs/build/env/scripts/paths.sh, the prefix
+# od-fs/configure builds against) as Contents/Resources/Python/lib/python3.X, where a dist has its
+# own. The links are made again on every run, so they follow a prefix that has moved (such as the
+# old od-fs/build/env/_prefix).
 #
 # Usage: macos-thin-app.sh <build directory>
 
@@ -95,4 +96,10 @@ else
 fi
 
 cp "$OD_FS_DIR/fs-uae" "$CONTENTS/MacOS/FS-UAE"
+# The crash reporting SDK's helper (a build with --with-sentry), next to the executable.
+if [ -f "$OD_FS_DIR/sentry-crash" ]; then
+    cp "$OD_FS_DIR/sentry-crash" "$CONTENTS/MacOS/sentry-crash"
+else
+    rm -f "$CONTENTS/MacOS/sentry-crash"
+fi
 echo "Updated $APP"

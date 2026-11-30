@@ -19,8 +19,9 @@ class CheckBox(Widget):
         size: Size | None = None,
         wrap: bool = False,
         controlled: bool = False,
+        name: str | None = None,
     ) -> None:
-        super().__init__(font=font, parent=parent, size=size)
+        super().__init__(font=font, parent=parent, size=size, name=name)
         self.text = text
         # A controlled (or bound) box shows only what the program sets; an uncontrolled one toggles
         # itself before emitting.
@@ -56,6 +57,12 @@ class CheckBox(Widget):
     @property
     def checked(self) -> bool:
         return self.checked_state.value
+
+    def describe_text(self) -> str:
+        return self.text
+
+    def describe_value(self) -> bool:
+        return self.checked
 
     def bind_checked(self, state: Var[bool]) -> Self:
         self.checked_state.bind(state)

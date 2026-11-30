@@ -2,8 +2,9 @@
 #
 # Makes a complete dist for a triplet (default: the host's) in the current environment: configures
 # FS-UAE for the dist layout and builds it (build.sh), assembles the dist and writes its archive
-# (assemble.sh), and runs the dist check (check.py) on the archive. A failed check removes the
-# archive and fails the dist; the dist directory is kept for inspection. The dist's version comes
+# (assemble.sh), and runs the dist check (check.py) on the archive, and on the symbols archive next to
+# it when the platform has one. A failed check removes the archives and fails the dist; the dist
+# directory is kept for inspection. The dist's version comes
 # from configure.ac and git (version.py): a tag build (a commit tagged v<version>) is named
 # FS-UAE-<version>-<triplet>, other builds FS-UAE-<version>-dev.<date>T<time>+g<hash>-<triplet>.
 #
@@ -67,6 +68,38 @@ echo "Origin: $FSUAE_DIST_ORIGIN"
 echo "Commit: $FSUAE_DIST_COMMIT"
 echo "Build environment: $FSUAE_DIST_ENVIRONMENT"
 
+# The crash reporting SDK (sentry-native, see Distributions.md): FSUAE_DIST_SENTRY=1 builds the dist
+# with it (configure's --with-sentry, from the env prefix, or for Windows the MinGW prefix, see
+# build.sh), and with its helper next
+# to the executable (assemble.sh), which the dist check then requires; FSUAE_DIST_SENTRY_DSN is the
+# DSN its reports are for. FS-UAE does not start the SDK in a build without a DSN. The dist workflow
+# sets both for official builds only (.github/workflows/dist.yml); other dists have no SDK.
+FSUAE_DIST_SENTRY="${FSUAE_DIST_SENTRY:-0}"
+case "$FSUAE_DIST_SENTRY" in
+    0)
+        if [ -n "$FSUAE_DIST_SENTRY_DSN" ]; then
+            echo "Error: FSUAE_DIST_SENTRY_DSN is set, but FSUAE_DIST_SENTRY is not 1" >&2
+            exit 2
+        fi
+        echo "Crash reporting SDK: no"
+        ;;
+    1)
+        if [ -n "$FSUAE_DIST_SENTRY_DSN" ]; then
+            echo "Crash reporting SDK: yes, with a DSN"
+        else
+            echo "Warning: the dist is made with the crash reporting SDK, but without a DSN" \
+                "(FSUAE_DIST_SENTRY_DSN), so FS-UAE will not start it" >&2
+            github_warning "The dist is made with the crash reporting SDK, but without a DSN," \
+                "so FS-UAE will not start it"
+        fi
+        ;;
+    *)
+        echo "Error: FSUAE_DIST_SENTRY must be 0 or 1, not $FSUAE_DIST_SENTRY" >&2
+        exit 2
+        ;;
+esac
+export FSUAE_DIST_SENTRY FSUAE_DIST_SENTRY_DSN
+
 # macOS dists get all their libraries and Python from the env prefix (the [build] packages in
 # od-fs/build/env/macos.txt), which is set up (or reused) under "arch" for the dist's architecture:
 # on an arm64 Mac, the x86_64 prefix is built under Rosetta (arch -x86_64), which is easier than
@@ -104,13 +137,13 @@ if [ "$HOST_TRIPLET" != "$(host_triplet)" ] && [ -z "$CC" ] &&
     exit 1
 fi
 
-# Linux dists get SDL3, SDL3_image, SDL3_ttf and Python from the env prefix (the [build] packages in
-# od-fs/build/env/linux.txt), and everything else from the system. Set up the prefix for the triplet
-# (.build/env/<triplet>, see od-fs/build/env/scripts/paths.sh); packages already there are reused.
-# For another triplet than the host's, setup --host builds them with the cross compiler, and with
-# the host's own prefix's Python as the build Python (see od-fs/build/env/setup).
-# The build runs with the prefix (its "run" script), and assemble.sh bundles from it
-# (BUILD_ENV_PREFIX). In cross mode, python3 in the run script is the build Python, which
+# Linux dists get SDL3, SDL3_image, SDL3_ttf, Python (and sentry-native, with FSUAE_DIST_SENTRY=1)
+# from the env prefix (the [build] packages in od-fs/build/env/linux.txt), and everything else from
+# the system. Set up the prefix for the triplet (.build/env/<triplet>, see
+# od-fs/build/env/scripts/paths.sh); packages already there are reused. For another triplet than the
+# host's, setup --host builds them with the cross compiler, and with the host's own prefix's Python
+# as the build Python (see od-fs/build/env/setup). The build runs with the prefix (its "run"
+# script), and assemble.sh bundles from it (BUILD_ENV_PREFIX). In cross mode, python3 in the run script is the build Python, which
 # byte-compiles the dist's Python code and runs the dist check.
 BUILD_RUN=""
 case "$HOST_TRIPLET" in
@@ -192,13 +225,23 @@ SIGNING="$(cat "$BUILD_DIR/dist-signing.txt")"
 if [ "$SIGNING" = signed ]; then
     set -- --signed
 fi
+# The crash reporting SDK's helper, which a dist made with the SDK must have.
+if [ "$FSUAE_DIST_SENTRY" = 1 ]; then
+    set -- "$@" --with-sentry
+fi
+# The symbols archive, checked against the dist's executable.
+SYMBOLS=""
+if [ -f "$BUILD_DIR/dist-symbols.txt" ]; then
+    SYMBOLS="$(cat "$BUILD_DIR/dist-symbols.txt")"
+    set -- "$@" --symbols "$SYMBOLS"
+fi
 
 echo
 echo "Checking $ARCHIVE..."
 if ! dist_check --version "$FSUAE_DIST_VERSION" --origin "$FSUAE_DIST_ORIGIN" \
     --commit "$FSUAE_DIST_COMMIT" "$@" "$ARCHIVE" "$HOST_TRIPLET"; then
-    rm -f "$ARCHIVE"
-    echo "Error: the dist check failed; removed $ARCHIVE" >&2
+    rm -f "$ARCHIVE" ${SYMBOLS:+"$SYMBOLS"}
+    echo "Error: the dist check failed; removed $ARCHIVE${SYMBOLS:+ and $SYMBOLS}" >&2
     echo "The dist directory is $DIST_BUILD_DIR/dist/$HOST_TRIPLET" >&2
     exit 1
 fi

@@ -1,4 +1,5 @@
-"""Python's output in the log: the logging module's records, sys.stdout and sys.stderr.
+"""Python's output in the log: the logging module's records, sys.stdout and sys.stderr, and the
+exceptions that nothing caught.
 
 Everything goes through _fsapp.log(priority, text), which logs the text with SDL's logging, so that
 Python's lines take the same way into the log as the C side's (fs/log.h), with their thread's name
@@ -15,6 +16,7 @@ import os
 import sys
 import threading
 import traceback
+import types
 
 import _fsapp
 
@@ -93,14 +95,64 @@ class LogStream(io.TextIOBase):
                 _fsapp.log(self._priority, partial)
 
 
+def log_exception(
+    header: str,
+    exc_type: type[BaseException],
+    exc_value: BaseException | None,
+    exc_traceback: types.TracebackType | None,
+) -> None:
+    """Logs an exception that nothing caught at priority error: the header line (if any) and the
+    traceback, in one call, so that its lines stay together."""
+    text = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback)).rstrip("\n")
+    _fsapp.log(_fsapp.LOG_PRIORITY_ERROR, f"{header}\n{text}" if header else text)
+
+
+def excepthook(
+    exc_type: type[BaseException],
+    exc_value: BaseException,
+    exc_traceback: types.TracebackType | None,
+) -> None:
+    log_exception("", exc_type, exc_value, exc_traceback)
+
+
+def threading_excepthook(args: threading.ExceptHookArgs) -> None:
+    # Silent about SystemExit, as threading's own hook.
+    if args.exc_type is SystemExit:
+        return
+    name = args.thread.name if args.thread is not None else threading.get_ident()
+    header = f"Exception in thread {name}:"
+    log_exception(header, args.exc_type, args.exc_value, args.exc_traceback)
+
+
+def unraisablehook(unraisable: "sys.UnraisableHookArgs") -> None:
+    # The header line as Python's own hook writes it.
+    header = unraisable.err_msg or "Exception ignored in"
+    if unraisable.object is not None:
+        try:
+            header += f": {unraisable.object!r}"
+        except Exception:
+            header += ": <object repr() failed>"
+    else:
+        header += ":"
+    log_exception(header, unraisable.exc_type, unraisable.exc_value, unraisable.exc_traceback)
+
+
 def install() -> None:
     """Sends Python's output to the log: sys.stdout at priority info, sys.stderr at priority warn,
-    and the logging module's records through the root logger's handler (at level info)."""
+    the logging module's records through the root logger's handler (at level info), and the
+    exceptions that nothing caught (sys.excepthook, threading.excepthook, sys.unraisablehook) at
+    priority error. An exception that ends the UI thread does not reach these hooks: fsapp's C side
+    logs it and shows the error (fsapp-pythonthread.cpp)."""
     sys.stdout = LogStream(_fsapp.LOG_PRIORITY_INFO, "<stdout>")
     sys.stderr = LogStream(_fsapp.LOG_PRIORITY_WARN, "<stderr>")
     root = logging.getLogger()
     root.addHandler(LogHandler())
     root.setLevel(logging.INFO)
+    # faulthandler stays off: on Windows its vectored exception handler would report every fault
+    # that the JIT handles itself, in normal runs.
+    sys.excepthook = excepthook
+    threading.excepthook = threading_excepthook
+    sys.unraisablehook = unraisablehook
 
 
 def print_test_traceback_maybe() -> None:
@@ -112,3 +164,28 @@ def print_test_traceback_maybe() -> None:
         raise RuntimeError("A test traceback (FSAPP_TEST_PYTHON_TRACEBACK)")
     except RuntimeError:
         traceback.print_exc()
+
+
+class _RaisesInDel:
+    def __del__(self) -> None:
+        raise RuntimeError("A test unraisable exception (FSAPP_TEST_PYTHON_EXCEPTIONS)")
+
+
+def _raise_in_thread() -> None:
+    raise RuntimeError("A test exception in a thread (FSAPP_TEST_PYTHON_EXCEPTIONS)")
+
+
+def raise_test_exceptions_maybe() -> None:
+    """A test hook: with FSAPP_TEST_PYTHON_EXCEPTIONS=1, gives an exception to sys.excepthook (as
+    PyErr_Print does), ends a thread with one and raises an unraisable one in __del__ (the log test
+    checks that each is in the log once)."""
+    if os.environ.get("FSAPP_TEST_PYTHON_EXCEPTIONS") != "1":
+        return
+    try:
+        raise RuntimeError("A test uncaught exception (FSAPP_TEST_PYTHON_EXCEPTIONS)")
+    except RuntimeError:
+        sys.excepthook(*sys.exc_info())
+    thread = threading.Thread(target=_raise_in_thread, name="fsapp-test-exception")
+    thread.start()
+    thread.join()
+    _RaisesInDel()

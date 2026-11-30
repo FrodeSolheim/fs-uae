@@ -14,6 +14,7 @@ When adding or updating a library here:
 
 | Directory | Project | Version | License | Used for | Local changes |
 | --- | --- | --- | --- | --- | --- |
+| `cjson/` | [cJSON](https://github.com/DaveGamble/cJSON) | 1.7.19 | MIT | JSON requests and replies of the automation channel (`od-fs/fsapp/fsapp-automation.cpp`, `fsapp-automation-protocol.cpp` and `fsapp-automation-ui.cpp`) | Only `LICENSE`, `README.md`, `cJSON.c` (in `source/`) and `cJSON.h` (in `include/cjson/`, where cJSON's install puts it, for `#include <cjson/cJSON.h>` with `-I od-fs/3rdparty/cjson/include`) are kept; `cJSON_Utils`, the tests, fuzzing and build files are left out. The files themselves are unchanged: `libcjson.a` is built with `-I od-fs/3rdparty/cjson/include/cjson`, for `cJSON.c`'s `#include "cJSON.h"`, and with `CJSON_HIDE_SYMBOLS` (also for the code that uses it), so that it exports nothing on Windows. |
 | `gamemode/` | [GameMode](https://github.com/FeralInteractive/gamemode) (client header only) | Unknown | BSD-3-Clause | Requesting GameMode on Linux (`od-fs/fsemu/fsemu-gamemode.cpp`) | Unknown |
 | `inih/` | [inih](https://github.com/benhoyt/inih) | Unknown | BSD-3-Clause | INI files (`od-fs/fsemu/fsemu-inifile.cpp`) | Unknown |
 | `lhafile/` | lhafile, updated from the [original project](http://trac.neotitans.net/wiki/lhafile) (see its `README.md`) | Unknown | BSD-3-Clause | `lzhlib.c`, the C part of the `lhafile` Python package in `od-fs/Python/lhafile` | Python 3 support and other fixes (see its `README.md`) |
@@ -22,6 +23,34 @@ When adding or updating a library here:
 | `mt32emu/` | [Munt](https://github.com/munt/munt) (libmt32emu) | 2.7.2 | LGPL-2.1-or-later | Roland MT-32 emulation | `include/mt32emu.h` makes `<mt32emu.h>` available with `-I od-fs/3rdparty/mt32emu/include`, as Munt's install does. `include/mt32emu/config.h` is pre-generated (Munt's build generates it from `src/config.h.in`), and `src/mt32emu.h` and `src/globals.h` include it from there. Other changes unknown. |
 | `plutosvg/` | [plutosvg](https://github.com/sammycage/plutosvg) | 0.0.8 | MIT | SVG images (`od-fs/fsapp/fsapp-image.cpp`), drawn with `plutovg/` (the version plutosvg's release pins) | Only `LICENSE`, `README.md`, `plutosvg.c` (in `source/`) and `plutosvg.h` (in `include/`, the header alone, as plutosvg's install has it in `include/plutosvg/`) are kept; `plutosvg-ft.h` (FreeType's SVG hooks), the build files, examples and the plutovg submodule are left out. Built as `libplutosvg.a` with `PLUTOSVG_BUILD_STATIC`, without `PLUTOSVG_HAS_FREETYPE`. |
 | `plutovg/` | [plutovg](https://github.com/sammycage/plutovg) | 1.3.3 | MIT; the rasteriser and stroker (`source/plutovg-ft-*`) are derived from FreeType under the FreeType License (`source/FTL.TXT`) | Antialiased paths in surfaces' buffers (`od-fs/fsapp/fsapp-path.cpp`): circles, lines and strokes at float positions and widths; and plutosvg's drawing | Only `include/`, `source/`, `LICENSE` and `README.md` are kept (not the CMake and Meson files, examples or `smiley.png`). Built as `libplutovg.a` with `PLUTOVG_BUILD_STATIC`; without `HAVE_THREADS_H`, so its font cache has no mutex (FS-UAE draws no text with plutovg). |
+
+## Built by the build environment
+
+Libraries that are not in this directory, but are built from source by the build environment and
+linked into FS-UAE statically, with what they compile in. Builds that use them include their code.
+
+| Library | Version | License | Used for | Compiled in |
+| --- | --- | --- | --- | --- |
+| [sentry-native](https://github.com/getsentry/sentry-native) (env recipe `od-fs/build/env/packages/sentry-native`; for Windows `od-fs/build/windows/extra-libs.sh`) | 0.17.7 | MIT | Crash reports, only in builds configured with `--with-sentry` (`od-fs/fsuae/fsuae-crashreporter.cpp`); its helper `sentry-crash` is next to the executable | libunwind (Linux only, MIT), jsmn (MIT), mpack (MIT), stb_sprintf (MIT or public domain) |
+
+## Python packages
+
+Third-party Python packages that the dists bundle in `Python/Packages/`, pure Python, unchanged.
+They are not in this directory: they are the dependencies in `pyproject.toml`, pinned in `uv.lock`,
+and `od-fs/build/dist/python_packages.py` installs them from their wheels, with their licences in
+their `.dist-info` folders. When adding or updating one, pin it in `pyproject.toml` (`uv add`, then
+`==` the version), update the table below and the list of bundled packages in
+`od-fs/build/dist/check.py` and `od-fs/build/module_order.py`. A package without a pure-Python wheel
+(`py3-none-any`) cannot be added this way.
+
+| Package | Project | Version | License | Used for |
+| --- | --- | --- | --- | --- |
+| `requests` | [Requests](https://github.com/psf/requests) | 2.34.2 | Apache-2.0 | The HTTPS client (`od-fs/Python/fsapp/https.py`) |
+| `urllib3` | [urllib3](https://github.com/urllib3/urllib3) | 2.8.0 | MIT | Requests' HTTP connections; the helper's retries |
+| `idna` | [idna](https://github.com/kjd/idna) | 3.20 | BSD-3-Clause | Requests' internationalized domain names |
+| `charset_normalizer` | [charset_normalizer](https://github.com/jawah/charset_normalizer) | 3.5.3 | MIT | Requests' guess of a text answer's encoding (its pure-Python wheel) |
+| `certifi` | [certifi](https://github.com/certifi/python-certifi) | 2026.11.20 | MPL-2.0 | CA certificates where the system has no CA file (and Requests' default) |
+| `truststore` | [truststore](https://github.com/sethmlarson/truststore) | 0.10.5 | MIT | Verifying servers with the operating system's certificates |
 
 ## Builtin and system libraries
 

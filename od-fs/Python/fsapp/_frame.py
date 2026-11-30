@@ -1,10 +1,11 @@
 import ctypes
 import logging
+from functools import partial
 
 import _fsapp
 import sdl3
 
-from fsapp import surfaceevent
+from fsapp import _automation, surfaceevent
 from fsapp.event import FSAppEvent
 from fsapp.eventname import EventName
 from fsapp.eventservice import EventService
@@ -120,16 +121,26 @@ def frame() -> int | None:
 
     Runs the due timers, then the app events, the callbacks of the shortcuts pressed, the surface
     events (fsapp.surfaceevent), the copied SDL events (hotplug and user events), the surface API
-    objects' UI frame callbacks (fsgui's frame among them), and then the timers that have become
-    due meanwhile (such as one due at once, set by an event handler), so that they run in the UI
-    frame of what set them, before fsapp ends the UI frame and collects its record. Returns the next
-    timer's time on the clock (SDL's, in microseconds), or None, so that the UI thread's sleep ends
-    then.
+    objects' UI frame callbacks (fsgui's frame among them), the automation channel's ui.* commands
+    (fsapp._automation, taken first so that they come after the events before them), and then the
+    timers that have become due meanwhile (such as one due at once, set by an event handler), so
+    that they run in the UI frame of what set them, before fsapp ends the UI frame and collects its
+    record. Returns the next timer's time on the clock (SDL's, in microseconds), or None, so that
+    the UI thread's sleep ends then.
     """
     timer_service = TimerService.get()
+    # The automation channel's ui.* commands, taken before the UI frame's events are (the events
+    # before a command were queued before it), and handled after fsgui's frame has run.
+    commands = _automation.take()
     # Each step in a try of its own, so that an exception in one (such as in an event's delivery)
     # does not skip the others: the UI frame callbacks run every UI frame.
-    for step in (timer_service.run_due, frame2, _uiframe.run, timer_service.run_due):
+    for step in (
+        timer_service.run_due,
+        frame2,
+        _uiframe.run,
+        partial(_automation.handle, commands),
+        timer_service.run_due,
+    ):
         try:
             step()
         except Exception:

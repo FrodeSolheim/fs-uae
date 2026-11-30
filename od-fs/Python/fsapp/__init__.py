@@ -1,7 +1,7 @@
 import logging
 import os
 
-from fsapp.log import print_test_traceback_maybe
+from fsapp.log import print_test_traceback_maybe, raise_test_exceptions_maybe
 from fsapp.main import init_fsapp_main
 
 logger = logging.getLogger(__name__)
@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 def fsapp_init():
     print("fsapp.fsapp_init")
     print_test_traceback_maybe()
+    raise_test_exceptions_maybe()
 
     init_fsapp_main()
 

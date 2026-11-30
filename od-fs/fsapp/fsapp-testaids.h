@@ -40,9 +40,10 @@ void fsapp_testaids_init(void);
 // by + (B, Return, Right, F12, Application for the Menu key; Mod for the shortcut modifier, Left
 // Alt or Left GUI on macOS), pressed in order and released in reverse order, such as Mod+B; or
 // "down <key>" or "up <key>", a press or a release alone, so that keys can be held across items.
-// Each event has the modifiers the sequence holds down, as a keyboard's has. An item can also be
-// "drop <path>" (FSAPP_TEST_INPUT=4000:drop /path/to/Game.lha): a file dropped on the host window,
-// an SDL_EVENT_DROP_FILE with the path and the host window's ID (fsapp_testaids_set_host_window_id;
+// Each event has the modifiers the sequence holds down, as a keyboard's has. The key and text
+// events are built as the automation channel's are (fsapp-synthetic.h). An item can also be "drop
+// <path>" (FSAPP_TEST_INPUT=4000:drop /path/to/Game.lha): a file dropped on the host window, an
+// SDL_EVENT_DROP_FILE with the path and the host window's ID (fsapp_synthetic_set_host_window_id;
 // 0 before the window exists), logged ("Test input: drop <path>"); the path cannot have a comma.
 // "drag <x> <y>" drags a file to a position in window coordinates (SDL_EVENT_DROP_POSITION, after
 // SDL_EVENT_DROP_BEGIN when the drag starts), "dragend" ends the drag without a drop
@@ -58,10 +59,6 @@ void fsapp_testaids_init(void);
 // Turned on by fsapp_testaids_init; fsapp_testaids_quit stops it, called when the main loop has
 // ended.
 void fsapp_testaids_quit(void);
-
-// Gives the test input the host window's ID (an SDL_WindowID), for its drop events. Called on the
-// main thread when the host window has been made, before or after fsapp_testaids_init.
-void fsapp_testaids_set_host_window_id(uint32_t window_id);
 
 // The simulated display (FSAPP_SIMULATED_DISPLAY_HZ, such as 50 or 59.94), a developer and test
 // aid for headless runs, where the swap returns at once (Mesa llvmpipe, SDL's offscreen driver): it

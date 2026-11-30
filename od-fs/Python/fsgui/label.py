@@ -1,7 +1,7 @@
 from .font import Font
 from .scale import fitting_pixels, get_scale, units_from_pixel_size
 from .theme import ThemeColour, resolve_colour
-from .types import Size
+from .types import Size, TColour
 from .widget import Widget
 
 
@@ -17,11 +17,12 @@ class Label(Widget):
         text_color: ThemeColour | None = None,
         upper: bool = False,
         elide: bool = False,
+        name: str | None = None,
     ):
         """With upper, the text is shown in capitals (the text itself is kept, for translation).
         With elide, the label is on one line as wide as it is laid out (no minimum width), its text
         cut short with an ellipsis when it is wider."""
-        super().__init__(font=font, parent=parent, size=size)
+        super().__init__(font=font, parent=parent, size=size, name=name)
         self._text = text
         self.wrap = wrap
         self._elide = elide
@@ -82,6 +83,14 @@ class Label(Widget):
 
     def get_text(self) -> str:
         return self._text
+
+    def describe_text(self) -> str:
+        return self._text
+
+    def get_text_colour(self) -> TColour:
+        if self._text_color is not None:
+            return resolve_colour(self._text_color, self.theme)
+        return super().get_text_colour()
 
     def on_paint(self):
         dc = self.create_dc()

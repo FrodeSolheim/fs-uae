@@ -21,6 +21,9 @@
 
 #include <vector>
 
+#include "fsapp-automation-input.h"
+#include "fsapp-automation-screenshot.h"
+#include "fsapp-automation-ui.h"
 #include "fsapp-channel.h"
 #include "fsapp-events.h"
 #include "fsapp-font.h"
@@ -35,6 +38,7 @@
 #include "fsapp-pythonthread.h"
 #include "fsapp-shortcuts.h"
 #include "fsapp-surface.h"
+#include "fsapp-synthetic.h"
 #include "fsapp-testaids.h"
 #include "fsapp-time.h"
 #include "fsapp-window.h"
@@ -895,6 +899,9 @@ bool fsapp_main_init(int argc, char *argv[], int *error)
     init_system_theme();
 
     // Init fsapp modules
+    fsapp_automation_input_init();
+    fsapp_automation_ui_init();
+    fsapp_automation_screenshot_init();
     fsapp_channel_init();
     fsapp_events_init();
 
@@ -935,6 +942,19 @@ void fsapp_main_get_window_size_in_pixels(int *width, int *height)
 {
     FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE();
     SDL_GetWindowSizeInPixels(g_window, width, height);
+}
+
+void fsapp_main_convert_to_window_position(float pixel_x, float pixel_y, float *x, float *y)
+{
+    FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE();
+    if (g_window == NULL) {
+        *x = pixel_x;
+        *y = pixel_y;
+        return;
+    }
+    fsapp_pixels_sizes_t sizes;
+    get_pixels_sizes(g_window, &sizes);
+    fsapp_pixels_convert_to_window_position(&sizes, pixel_x, pixel_y, x, y);
 }
 
 void fsapp_main_convert_event_to_pixels(SDL_Event *event)
@@ -1393,7 +1413,7 @@ static void create_window(fsapp_window_t *window)
 
     g_fsapp_window = window;
     g_window = window->window;
-    fsapp_testaids_set_host_window_id(SDL_GetWindowID(g_window));
+    fsapp_synthetic_set_host_window_id(SDL_GetWindowID(g_window));
 
     SDL_GetWindowSize(window->window, &g_window_width, &g_window_height);
     window->width = g_window_width;

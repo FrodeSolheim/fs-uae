@@ -76,14 +76,21 @@ class StartZoomPlan:
 
 
 def plan(
-    host: PixelRect, target: PixelRect, height_1x: float, frame: Frame, bottom: int = 0
+    host: PixelRect,
+    target: PixelRect,
+    height_1x: float,
+    frame: Frame,
+    bottom: int = 0,
+    top: int = 0,
 ) -> StartZoomPlan:
     """The plan for a zoom to the target (fsemu's fit for the host rectangle). The client area
     starts at the target's aspect with a height of height_1x (the fixed crop's height times the
     display scale), or at the largest size at which the decorated window fits in the host
-    rectangle above its bottom pixels (the dock's), with the decorated window centred there."""
+    rectangle below its top pixels (the title bar's, in fullscreen) and above its bottom pixels
+    (the dock's), with the decorated window centred there."""
     hx, hy, hw, hh = host
-    hh = max(hh - bottom, 0)
+    hy += top
+    hh = max(hh - top - bottom, 0)
     _, _, tw, th = target
     left, top, right, bottom = frame
     scale = min(height_1x / th, (hw - left - right) / tw, (hh - top - bottom) / th)
@@ -110,6 +117,7 @@ class Course:
         ease: Callable[[float], float],
         hold: float = 0.0,
         bottom: int = 0,
+        top: int = 0,
     ) -> None:
         self._height_1x = height_1x
         self._bottom = bottom
@@ -121,14 +129,14 @@ class Course:
         self._last_step: float | None = None
         # The linear progress at the last step.
         self._progress = 0.0
-        self.plan = plan(host, target, height_1x, frame, bottom)
+        self.plan = plan(host, target, height_1x, frame, bottom, top)
 
     @property
     def done(self) -> bool:
         return self._progress >= 1.0
 
-    def replan(self, host: PixelRect, target: PixelRect) -> None:
-        self.plan = plan(host, target, self._height_1x, self._frame, self._bottom)
+    def replan(self, host: PixelRect, target: PixelRect, top: int = 0) -> None:
+        self.plan = plan(host, target, self._height_1x, self._frame, self._bottom, top)
 
     def step(self, now: float) -> None:
         """Advances the progress to the clock's now (the first step starts the clock)."""

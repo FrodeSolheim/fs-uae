@@ -21,6 +21,7 @@
 #include "fs/path.h"
 #include "fsemu-application.h"
 #include "fsemu-audio.h"
+#include "fsemu-automation.h"
 #include "fsemu-frame.h"
 #include "fsemu-input.h"
 #include "fsemu-inputdevice.h"
@@ -28,6 +29,7 @@
 #include "fsemu-mainloop.h"
 #include "fsemu-option.h"
 #include "fsemu-python.h"
+#include "fsuae-crashreporter.h"
 #include "fsuae-directories.h"
 #include "fsuae-main.h"
 #include "fsuae-path.h"
@@ -285,6 +287,12 @@ static bool init_python(int argc, char *argv[])
     PyObject *sys_path = PySys_GetObject("path");
     PyObject *str_object;
 
+    // The third-party packages (in a dist), after FS-UAE's own code (inserted before them below).
+    const char *python_packages_dir = fsuae_path_get_python_packages_dir();
+    SDL_Log("Adding directory to python sys.path: %s", python_packages_dir);
+    str_object = PyUnicode_FromString(python_packages_dir);
+    PyList_Insert(sys_path, 0, str_object);
+
     const char *python_zip = fsuae_path_get_python_zip();
     SDL_Log("Adding zip file to python sys.path: %s", python_zip);
     // FIXME: This only works when the (glib) locale is UTF-8!?!
@@ -396,6 +404,9 @@ static void init_fsemu(void)
 
     // The emulation surface, and fsemu's hooks and pacer for fsapp's main loop.
     fsemu_mainloop_init();
+
+    // fsemu's automation commands (pause, run, wait.frame, ...), with the channel on.
+    fsemu_automation_init();
 }
 
 // Sets the error code, when the caller asked for one, and returns false.
@@ -426,6 +437,9 @@ bool fsuae_init(int argc, char *argv[], int *error)
     if (!create_dirs(true)) {
         return fail_init(error, 1);
     }
+    // The crash reporter's signal handlers come after the log's (FS_InitLog) and before the JIT's
+    // (installed when the emulation starts), so that a crash reaches all three in the right order.
+    fsuae_crashreporter_init(g_cache_dir, g_directories.settings_file);
 
     // Where FS-UAE's own files are (the layout it was built for), and stop now if they are not
     // there.

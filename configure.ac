@@ -602,6 +602,88 @@ AM_CONDITIONAL([LINUX], [test x$OS_NAME = xlinux])
 AM_CONDITIONAL([MACOS], [test x$OS_NAME = xmacos])
 AM_CONDITIONAL([WINDOWS], [test x$OS_NAME = xwindows])
 
+# A PDB for FS-UAE's executable (Windows, Clang and LLD): the code is compiled with CodeView debug
+# information, and the executable is linked with FS-UAE.pdb next to it in the build directory. The
+# executable names the PDB by its file name only, not by a path on the build machine. The dist build
+# (od-fs/build/dist/build.sh) turns it on; the PDB goes into the dist's symbols archive.
+# The debug information is line tables (functions, lines and inlined calls, what looking up an
+# address needs), not variables and types: with emulated TLS (-femulated-tls, which the cross-build
+# uses), Clang's CodeView records of thread-local variables name symbols that do not exist, and the
+# link fails.
+
+AC_ARG_ENABLE([pdb], [AS_HELP_STRING([--enable-pdb],
+    [Windows: link FS-UAE.pdb, with CodeView line tables (Clang and LLD)])])
+PDB_LDFLAGS=""
+AS_IF([test "x$enable_pdb" = xyes], [
+    AS_IF([test x$OS_NAME != xwindows], [AC_MSG_ERROR([--enable-pdb is for Windows only])])
+    CFLAGS="$CFLAGS -gline-tables-only -gcodeview"
+    CXXFLAGS="$CXXFLAGS -gline-tables-only -gcodeview"
+    PDB_LDFLAGS="-Wl,--pdb=FS-UAE.pdb -Wl,-Xlink=-pdbaltpath:%_PDB%"
+])
+AC_SUBST([PDB_LDFLAGS])
+
+# Crash reports: sentry-native (static, native backend, no transport; the env recipe
+# od-fs/build/env/packages/sentry-native) from the prefix DIR, with its helper DIR/bin/sentry-crash,
+# which make copies next to the executable. Off by default; od-fs/configure turns a --with-sentry
+# without DIR into --with-sentry=<the env prefix>. The SDK is started only in a build with a DSN
+# (--with-sentry-dsn), which only the official dist runs give; see od-fs/fsuae/fsuae-crashreporter.h.
+# The libraries are linked by path, so that the prefix's other libraries are not linked instead of
+# the system's.
+AC_ARG_WITH([sentry], [AS_HELP_STRING([--with-sentry=DIR],
+    [crash reports with sentry-native, installed in the prefix DIR])])
+AC_ARG_WITH([sentry-dsn], [AS_HELP_STRING([--with-sentry-dsn=DSN],
+    [the DSN crash reports are for (with --with-sentry)])])
+SENTRY_CFLAGS=""
+SENTRY_LIBS=""
+SENTRY_CRASH=""
+AS_CASE([$with_sentry],
+[no | ""], [
+    AS_IF([test -n "$with_sentry_dsn" && test "x$with_sentry_dsn" != xno],
+        [AC_MSG_ERROR([--with-sentry-dsn needs --with-sentry])])
+],
+[yes], [AC_MSG_ERROR([--with-sentry needs the prefix sentry-native is installed in:
+    --with-sentry=DIR (od-fs/configure gives the env prefix)])],
+[
+    AC_MSG_CHECKING([for sentry-native in $with_sentry])
+    SENTRY_CRASH="$with_sentry/bin/sentry-crash$EXEEXT"
+    AS_CASE([$OS_NAME],
+    [linux], [SENTRY_LIBS="$with_sentry/lib/libsentry.a $with_sentry/lib/libunwind.a -ldl -lrt -lpthread"],
+    [windows], [SENTRY_LIBS="$with_sentry/lib/libsentry.a -ldbghelp -lshlwapi -lversion -lsynchronization -lgdi32 -luser32"],
+    [SENTRY_LIBS="$with_sentry/lib/libsentry.a"])
+    AS_IF([test ! -f "$with_sentry/include/sentry.h" || test ! -f "$with_sentry/lib/libsentry.a" ||
+            test ! -f "$SENTRY_CRASH"], [
+        AC_MSG_RESULT([no])
+        AC_MSG_ERROR([sentry-native is not in $with_sentry (include/sentry.h, lib/libsentry.a and
+    bin/sentry-crash$EXEEXT); build it with od-fs/build/env/setup sentry-native])
+    ])
+    SENTRY_CFLAGS="-I$with_sentry/include -DSENTRY_BUILD_STATIC"
+    sentry_save_CPPFLAGS="$CPPFLAGS"
+    sentry_save_LIBS="$LIBS"
+    CPPFLAGS="$CPPFLAGS $SENTRY_CFLAGS"
+    LIBS="$SENTRY_LIBS $LIBS"
+    AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <sentry.h>]],
+        [[sentry_options_free(sentry_options_new());]])],
+        [AC_MSG_RESULT([yes])],
+        [AC_MSG_RESULT([no])
+         AC_MSG_ERROR([cannot link with sentry-native in $with_sentry (see config.log)])])
+    CPPFLAGS="$sentry_save_CPPFLAGS"
+    LIBS="$sentry_save_LIBS"
+    AC_DEFINE([FSUAE_WITH_SENTRY], [1], [Define to 1 for crash reports with sentry-native])
+    AS_CASE([$with_sentry_dsn],
+    [no | ""], [AC_MSG_WARN([no DSN (--with-sentry-dsn): the build does not start sentry-native])],
+    [http://*@*/* | https://*@*/*], [
+        AS_CASE([$with_sentry_dsn], [*[[!A-Za-z0-9:/@.+_-]]*],
+            [AC_MSG_ERROR([the DSN may only have the characters A-Za-z0-9:/@.+_-])])
+        AC_DEFINE_UNQUOTED([FSUAE_SENTRY_DSN], ["$with_sentry_dsn"],
+            [The DSN crash reports are for])
+    ],
+    [AC_MSG_ERROR([--with-sentry-dsn is not a DSN (http(s)://<key>@<host>/<project>)])])
+])
+AM_CONDITIONAL([WITH_SENTRY], [test -n "$SENTRY_CRASH"])
+AC_SUBST([SENTRY_CFLAGS])
+AC_SUBST([SENTRY_LIBS])
+AC_SUBST([SENTRY_CRASH])
+
 # Native packet networking for A2065 and uaenet.device (optional, auto-detected).
 # Windows: od-win32/win32_uaenet.cpp loads Npcap (wpcap.dll/packet.dll) at
 # runtime, so only the Npcap SDK headers are needed at build time.
@@ -1090,6 +1172,7 @@ echo "  OPENGL_CFLAGS:     $OPENGL_CFLAGS"
 echo "  OPENGL_LIBS:       $OPENGL_LIBS"
 echo "  OS_CPPFLAGS:       $OS_CPPFLAGS"
 echo "  OS_LDFLAGS:        $OS_LDFLAGS"
+echo "  PDB_LDFLAGS:       $PDB_LDFLAGS"
 echo "  SDL3_CFLAGS:       $SDL3_CFLAGS"
 echo "  SDL3_LIBS:         $SDL3_LIBS"
 echo ""

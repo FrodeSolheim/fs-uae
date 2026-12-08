@@ -3,10 +3,10 @@ of categories as the configuration window's (configsidebar.py), each showing its
 shows its setting's value, follows it when it changes, and sets it when the user chooses (saved at
 once, by the settings service). The Appearance page chooses light or dark, or the system's; the
 Folders page shows the base directory and changes it for the next start (in Paths.ini), and shows
-the directories FS-UAE uses and opens them in the platform's file manager;
-the Privacy page chooses whether crash reports are sent (in a build that reports crashes); the
-Advanced page shows the settings no other page shows (nor another window: the ROM manager's
-scanned folders), as keys and values to edit, as FS-UAE Launcher's Advanced page did."""
+the directories FS-UAE uses and opens them in the platform's file manager; the Crash reports page,
+only in a build that reports crashes, chooses whether they are sent and what they include; the
+Advanced page shows the settings no other page shows (nor another window: the ROM manager's scanned
+folders), as keys and values to edit, as FS-UAE Launcher's Advanced page did."""
 
 import logging
 import os
@@ -165,21 +165,6 @@ class SettingCheckBox(CheckBox):
 
     def on_refresh(self) -> None:
         self.set_checked(self.settings.get(self.key) == "1")
-
-
-class IndentedBox(Widget):
-    """A box indented on the left, for rows lined up with the controls beside a page's labels. A
-    horizontal layout with an empty label would not do for wrapped text: it measures its children's
-    heights at its own full width."""
-
-    def __init__(self, indent: float) -> None:
-        super().__init__(padding=(0, 0, 0, indent))
-
-    def calculate_min_height(self, width: float) -> float:
-        return super().calculate_min_height(width - self.padding[3])
-
-    def calculate_min_width(self) -> float:
-        return super().calculate_min_width() + self.padding[3]
 
 
 class Page(Widget):
@@ -508,29 +493,20 @@ def with_crash_reports_value(items: list[Item], value: str) -> list[Item]:
     ]
 
 
-# The Privacy page's label, wider than its text, so that the rows under the choice line up with it.
-PRIVACY_LABEL_WIDTH = 140
+# The Crash reports page's label, wider than its text, as the MIDI page's.
+CRASH_REPORTS_LABEL_WIDTH = 140
 
 
-class PrivacyPage(Page):
-    """What FS-UAE sends. In a build that reports crashes: whether to send crash reports and what
-    they include. In other builds, only that the build sends nothing."""
+class CrashReportsPage(Page):
+    """Whether to send crash reports and what they include, and the crash reports folder; only in a
+    build that reports crashes. The rows under the choice start at the page's left edge, as its
+    text does, not indented under the choice."""
 
-    id = "privacy"
-    title = "Privacy"
+    id = "crash-reports"
+    title = "Crash reports"
     keys = (CRASH_REPORTS_SETTING, INCLUDE_LOG_SETTING, INCLUDE_MEMORY_DUMP_SETTING)
 
     def create_rows(self) -> None:
-        self.crash_reports: SettingChoice | None = None
-        self.include_log: SettingCheckBox | None = None
-        self.include_memory_dump: SettingCheckBox | None = None
-        self.show_folder_button: Button | None = None
-        self.about_button: Button | None = None
-        if not self.window.reporting:
-            self.text = Label(
-                "This build sends no crash reports and makes no network connections.", wrap=True
-            ).fill()
-            return
         self.text = Label(
             "When FS-UAE has crashed, it can send a crash report to the developer at the next "
             "start, to help find the cause.",
@@ -546,34 +522,34 @@ class PrivacyPage(Page):
             CRASH_REPORTS_SETTING,
             "Send crash reports:",
             items,
-            label_width=PRIVACY_LABEL_WIDTH,
+            label_width=CRASH_REPORTS_LABEL_WIDTH,
             with_missing=with_crash_reports_value,
         ).fill()
-        # Under the choice, lined up with it (the gap is SettingChoice's).
-        with IndentedBox(PRIVACY_LABEL_WIDTH + 8).fill(), VerticalLayout(gap=4):
-            self.choice_note = Label(
-                "Ask asks after a crash; Always sends without asking; Never does not even "
-                "keep a report. A change from Never takes effect the next time FS-UAE "
-                "starts.",
-                wrap=True,
-                text_color=secondary_text,
-            ).fill()
-            Spacer(height=8)
+        self.choice_note = Label(
+            "Ask asks after a crash; Always sends without asking; Never does not even keep a "
+            "report. A change from Never takes effect the next time FS-UAE starts.",
+            wrap=True,
+            text_color=secondary_text,
+        ).fill()
+        # Each check box with its note under it, closer than the page's rows.
+        Spacer(height=8)
+        with Widget().fill(), VerticalLayout(gap=4):
             self.include_log = SettingCheckBox(self.settings, INCLUDE_LOG_SETTING, INCLUDE_LOG_TEXT)
             Label(INCLUDE_LOG_NOTE, wrap=True, text_color=secondary_text).fill()
-            Spacer(height=8)
+        Spacer(height=8)
+        with Widget().fill(), VerticalLayout(gap=4):
             self.include_memory_dump = SettingCheckBox(
                 self.settings, INCLUDE_MEMORY_DUMP_SETTING, INCLUDE_MEMORY_DUMP_TEXT
             )
             Label(INCLUDE_MEMORY_DUMP_NOTE, wrap=True, text_color=secondary_text).fill()
-            Spacer(height=8)
-            with HorizontalLayout(gap=8):
-                self.show_folder_button = Button("Show crash reports folder").on_activate(
-                    self._show_folder
-                )
-                self.about_button = Button("About crash reports").on_activate(
-                    lambda: _fsapp.open_url(CRASH_REPORTS_DOCUMENTATION_URL)
-                )
+        Spacer(height=8)
+        with HorizontalLayout(gap=8):
+            self.show_folder_button = Button("Show crash reports folder").on_activate(
+                self._show_folder
+            )
+            self.about_button = Button("About crash reports").on_activate(
+                lambda: _fsapp.open_url(CRASH_REPORTS_DOCUMENTATION_URL)
+            )
 
     def _show_folder(self) -> None:
         open_directory(self.window.crash_reports_dir)
@@ -644,8 +620,10 @@ class AdvancedPage(Page):
         self.mark_stale()
 
     def shown_keys(self) -> list[str]:
-        """The keys the page shows: those set that no other page or window shows."""
-        return [key for key in self.settings.keys() if key not in SHOWN_ELSEWHERE_KEYS]
+        """The keys the page shows: those set that no other page of the window, nor another window,
+        shows (in a build without crash reporting, the crash reports' settings too)."""
+        shown_elsewhere = shown_elsewhere_keys(self.window.page_classes)
+        return [key for key in self.settings.keys() if key not in shown_elsewhere]
 
     def on_refresh(self) -> None:
         keys = self.shown_keys()
@@ -686,7 +664,7 @@ class AdvancedPage(Page):
             )
         if key.startswith("__"):
             return f"{key} cannot be a key: keys that start with __ are not saved."
-        for page_class in PAGE_CLASSES:
+        for page_class in self.window.page_classes:
             if key in page_class.keys:
                 return f"{key} is set on the {page_class.title} page."
         return ""
@@ -696,19 +674,17 @@ class AdvancedPage(Page):
         self.message.set_hidden(not text)
 
 
-PAGE_CLASSES: tuple[type[Page], ...] = (
-    AppearancePage,
-    MidiPage,
-    DirectoriesPage,
-    PrivacyPage,
-    AdvancedPage,
-)
-# The keys the pages other than the Advanced page show, and the keys other windows show (the ROM
-# manager's scanned folders).
-SHOWN_ELSEWHERE_KEYS = frozenset(key for page in PAGE_CLASSES for key in page.keys) | {
-    ROM_FOLDERS_SETTING
-}
-CATEGORIES = [Category(page.id, page.title) for page in PAGE_CLASSES]
+def page_classes(*, reporting: bool) -> tuple[type[Page], ...]:
+    """The settings window's pages, in the sidebar's order: the Crash reports page only in a build
+    that reports crashes."""
+    crash_reports: tuple[type[Page], ...] = (CrashReportsPage,) if reporting else ()
+    return (AppearancePage, MidiPage, DirectoriesPage, *crash_reports, AdvancedPage)
+
+
+def shown_elsewhere_keys(pages: Sequence[type[Page]]) -> frozenset[str]:
+    """The keys the pages show (the Advanced page has none of its own), and the keys other windows
+    show (the ROM manager's scanned folders)."""
+    return frozenset(key for page in pages for key in page.keys) | {ROM_FOLDERS_SETTING}
 
 
 class SettingsWindow(WorkspaceWindow):
@@ -754,11 +730,13 @@ class SettingsWindow(WorkspaceWindow):
         """midi_devices: the host's MIDI devices; list_midi_devices lists them again (Refresh
         devices), and without it they stay as they are. directories and rom_dirs: the directories
         and the ROM search list resolved at startup (PathService.directories and rom_dirs);
-        screenshots_dir gives where screenshots go. reporting: whether this build reports crashes,
-        which keeps them in crash_reports_dir."""
+        screenshots_dir gives where screenshots go. reporting: whether this build reports crashes
+        (which keeps them in crash_reports_dir), and so has the Crash reports page."""
         self.settings = settings
         self.reporting = reporting
         self.crash_reports_dir = crash_reports_dir
+        self.page_classes = page_classes(reporting=reporting)
+        self.categories = [Category(page.id, page.title) for page in self.page_classes]
         self.midi_devices = midi_devices
         self.directories = directories
         self.rom_dirs = list(rom_dirs)
@@ -769,12 +747,12 @@ class SettingsWindow(WorkspaceWindow):
         self.move((200, 80))
 
         HorizontalLayout()
-        self.sidebar = Sidebar(CATEGORIES).fill()
+        self.sidebar = Sidebar(self.categories).fill()
         self.content_area = ScrollArea(padding=CONTENT_PADDING).expand().fill()
         with self.content_area:
             content = Widget()
         with content, VerticalLayout():
-            self.pages = [page_class(self) for page_class in PAGE_CLASSES]
+            self.pages = [page_class(self) for page_class in self.page_classes]
             for page in self.pages:
                 page.fill()
         self.on(self.sidebar.selected, self._select_page)

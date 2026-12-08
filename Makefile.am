@@ -2307,7 +2307,7 @@ endif
 
 EXTRA_DIST += $(TESTS) $(EXTRA_TESTS) \
 	$(fsuae_data_files) \
-	od-fs/ChangeLog \
+	od-fs/CHANGELOG.md \
 	od-fs/3rdparty/README.md \
 	od-fs/3rdparty/gamemode/LICENSE.txt \
 	od-fs/3rdparty/inih/ini.c \

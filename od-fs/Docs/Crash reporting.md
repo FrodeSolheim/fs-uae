@@ -25,7 +25,7 @@ The window shows the result. If the server accepts a report, you’ll see its ID
 
 ## Settings
 
-Open **Settings → Privacy** to check whether your build can send crash reports. Official releases and official development builds can offer this feature when a reporting destination is configured. Standard builds from source, forks and Linux distributions have reporting turned off. If reporting is unavailable, the Privacy page says so. Crash detection through the log works in every build.
+Builds that can send crash reports have a **Crash reports** page in **Settings**. Official releases and official development builds can offer this feature when a reporting destination is configured. Standard builds from source, forks and Linux distributions have reporting turned off, and have no Crash reports page. Crash detection through the log works in every build.
 
 Under **Send crash reports**, choose how FS-UAE should handle reports at startup.
 
@@ -49,11 +49,11 @@ Sentry stores reports in the European Union and deletes them after 30 days. The 
 
 ### Asking for a report to be deleted
 
-If you’d like a report deleted before the 30 days are up, send its report ID to the developer. If you’ve closed the crash window, open **Settings → Privacy → Show crash reports folder** and look in `Sent.txt`. It lists the time and ID of the last 100 reports sent from this installation.
+If you’d like a report deleted before the 30 days are up, send its report ID to the developer. If you’ve closed the crash window, open **Settings → Crash reports → Show crash reports folder** and look in `Sent.txt`. It lists the time and ID of the last 100 reports sent from this installation.
 
 ## The files in the crash reports folder
 
-In builds with crash reporting, choose **Settings → Privacy → Show crash reports folder** to open the folder. In any build, you can find the `Crash reports` folder in the [logs folder](Folders.md#logs).
+In builds with crash reporting, choose **Settings → Crash reports → Show crash reports folder** to open the folder. In any build, you can find the `Crash reports` folder in the [logs folder](Folders.md#logs).
 
 FS-UAE names each crash’s files with the date and time and adds the report ID when available. Files with the same name before the extension belong to the same crash.
 

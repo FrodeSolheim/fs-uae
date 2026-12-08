@@ -12,22 +12,23 @@
  *
  * - The client state is what its client (the UI thread) has set: its buffer, size, position, role
  *   and parent, band, key target, visibility, translucent flag, opacity, drawn and clip rectangles,
- *   fill colour, focusable flag, text input flag and area, pointer shape and scale support, its
- *   event handler, and the damage committed since the last UI frame ended. The setters below write
- *   it. Only the UI thread reads and writes it (or the main thread before the UI thread is
- *   started, when the program sets up its surfaces).
+ *   shadow, fill colour, focusable flag, text input flag and area, pointer shape and scale
+ *   support, its event handler, and the damage committed since the last UI frame ended. The
+ *   setters below write it. Only the UI thread reads and writes it (or the main thread before the
+ *   UI thread is started, when the program sets up its surfaces).
  * - The applied state is what the main loop's host window side has applied from the records: the
  *   live surfaces that the flat list is built from. Only the host window side reads and writes it.
  *
  * A UI frame is one run of the UI thread's work (the program's frame function). Everything it
  * changes reaches the compositor through one record: at the end of each UI frame, fsapp collects
  * the surfaces created and changed in it, with their new client state and, for those committed,
- * their content (buffer, size and damaged rectangles), and the raise, lower and focus requests made
- * in it (fsapp_surface_raise, fsapp_surface_lower, fsapp_surface_request_focus), and hands the
- * record over in a pending slot under a short lock (never held while drawing, uploading or running
- * Python), waking the main loop. A UI frame that changed nothing hands over nothing (except the
- * first UI frame, which always does). Setters that set the value a surface already has change
- * nothing. The UI frame's end is fsapp's: the client calls nothing to end it.
+ * their content (buffer, size and damaged rectangles), the raise, lower and focus requests made in
+ * it (fsapp_surface_raise, fsapp_surface_lower, fsapp_surface_request_focus), and the changes made
+ * in it to the adornments attached to surfaces (fsapp-adornment.h), and hands the record over in a
+ * pending slot under a short lock (never held while drawing, uploading or running Python), waking
+ * the main loop. A UI frame that changed nothing hands over nothing (except the first UI frame,
+ * which always does). Setters that set the value a surface already has change nothing. The UI
+ * frame's end is fsapp's: the client calls nothing to end it.
  *
  * At most one record is in flight: the UI thread starts its next UI frame only once its last
  * record has been taken in. The host window side takes the pending record when it writes the
@@ -120,6 +121,8 @@ typedef enum fsapp_surface_pointer_shape {
     FSAPP_SURFACE_POINTER_COUNT,
 } fsapp_surface_pointer_shape_t;
 
+// A surface's shadow, fsapp_surface_shadow_t, is in fsapp-snapshot.h: the snapshot carries it too.
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -161,6 +164,9 @@ typedef struct fsapp_surface_state {
     // (fsapp_surface_set_clip_rectangle).
     bool has_clip_rectangle;
     SDL_FRect clip_rectangle;
+    // Its shadow, in its buffer pixels, when has_shadow (fsapp_surface_set_shadow).
+    bool has_shadow;
+    fsapp_surface_shadow_t shadow;
     // The fill colour of a surface with streamed content (fsapp_surface_set_fill_color).
     SDL_Color fill_color;
     // Whether it is filled while it has no content (fsapp_surface_set_filled_while_empty).
@@ -442,6 +448,19 @@ void fsapp_surface_set_clip_rectangle(fsapp_surface_t *surface, const SDL_FRect 
 // state. For tests.
 bool fsapp_surface_get_clip_rectangle(const fsapp_surface_t *surface, SDL_FRect *rectangle);
 
+// The surface's shadow (fsapp_surface_shadow_t, in its buffer pixels), or with NULL none, as by
+// default; at most one. The host window side draws it behind the surface (and behind what is
+// attached to it), in front of what is behind the surface, only outside the surface's box and
+// only while the surface is drawn: it moves, raises and hides with the surface, in the same swap,
+// its alpha is multiplied by the surface's opacity, it is cast from the surface's drawn rectangle
+// (its offset, blur and corner radius scaled as the surface is there) and cut to its clip
+// rectangle. It takes no input and is not hit tested. A negative blur or corner radius is taken
+// as 0. Called as fsapp_surface_set_role.
+void fsapp_surface_set_shadow(fsapp_surface_t *surface, const fsapp_surface_shadow_t *shadow);
+
+// Whether a shadow is set, and which (fsapp_surface_set_shadow), in the client state. For tests.
+bool fsapp_surface_get_shadow(const fsapp_surface_t *surface, fsapp_surface_shadow_t *shadow);
+
 // Unstable: the fill colour of a surface with streamed content (the emulation surface), with which
 // it is filled while it has no content when it is filled while empty. Its alpha is ignored (the
 // fill is opaque). Black by default. Called as fsapp_surface_set_role.
@@ -550,6 +569,10 @@ bool fsapp_surface_end_ui_frame(void);
 // handed over nothing). From then until fsapp_surface_end_ui_frame, the UI thread is inside a UI
 // frame. Returns false when the UI frames are stopped (fsapp_surface_stop_ui_frames).
 bool fsapp_surface_wait_for_next_ui_frame(void);
+
+// Whether the calling thread is the UI thread inside a UI frame (from
+// fsapp_surface_wait_for_next_ui_frame to fsapp_surface_end_ui_frame).
+bool fsapp_surface_is_in_ui_frame(void);
 
 // Any thread: ends the UI thread's wait for good, so that it can end.
 void fsapp_surface_stop_ui_frames(void);

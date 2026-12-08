@@ -14,10 +14,15 @@
  *   there is none. It is opaque whatever its translucent flag. Other surfaces with streamed content
  *   are left out.
  * - It draws only its picture: what is behind it shows in its bars (the rest of its rectangle).
- * - Adornments are inserted into the list: one attached to a surface directly in front of that
- *   surface and behind every surface in front of it, one in front of everything in front of every
- *   surface. Several on the same place keep the order they were created in, later ones in front.
- *   One attached to a surface that is not in the list (or is left out) is left out.
+ * - Adornments are inserted into the list: one attached in front of a surface directly in front of
+ *   that surface and behind every surface in front of it, one attached behind a surface directly
+ *   behind that surface and in front of every surface behind it, one in front of everything in
+ *   front of every surface. Several on the same place keep the order they were created in, later
+ *   ones in front. One attached to a surface that is not in the list (or is left out) is left out.
+ * - A surface's shadow is inserted into the list directly behind its surface and the adornments
+ *   attached behind it (and so behind those attached in front of it too), in front of every
+ *   surface behind it; it is always translucent. The shadow of a surface that is not in the list
+ *   (or is left out) is left out.
  * - Entries with an empty rectangle (a width or height of 0 or less) are left out.
  * - Every entry left gets a place of its own, counted from the front: the frontmost has place 0,
  *   the one behind it place 1 and so on. The drawing side turns the place into a depth value that
@@ -93,16 +98,22 @@ typedef struct fsapp_frame_plan_surface {
     bool has_content;
     // For the emulation surface: whether its rectangle is filled while it has no content.
     bool filled_while_empty;
+    // Whether it has a shadow, and the pixels the shadow is drawn in (the drawing side works out
+    // what it draws there).
+    bool has_shadow;
+    fsapp_frame_plan_rectangle_t shadow;
 } fsapp_frame_plan_surface_t;
 
 // An adornment.
 typedef struct fsapp_frame_plan_adornment {
     // Identifies the adornment; the plan never dereferences it.
     const void *id;
-    // The id of the surface it is attached in front of, or NULL for in front of everything.
+    // The id of the surface it is attached to, or NULL for in front of everything.
     const void *surface;
     fsapp_frame_plan_rectangle_t rectangle;
     bool translucent;
+    // Attached behind its surface, else in front of it.
+    bool behind;
 } fsapp_frame_plan_adornment_t;
 
 typedef struct fsapp_frame_plan_input {
@@ -126,12 +137,15 @@ typedef enum fsapp_frame_plan_entry_kind {
     FSAPP_FRAME_PLAN_ADORNMENT,
     // The emulation surface's fill: its rectangle in its fill colour (step 1 only).
     FSAPP_FRAME_PLAN_FILL,
+    // A surface's shadow, in its shadow rectangle (steps 2 and 5 only).
+    FSAPP_FRAME_PLAN_SHADOW,
 } fsapp_frame_plan_entry_kind_t;
 
 // Something to draw.
 typedef struct fsapp_frame_plan_entry {
     fsapp_frame_plan_entry_kind_t kind;
-    // The index in the input's surfaces (for a surface or a fill) or adornments, and its id.
+    // The index in the input's surfaces (for a surface, a fill or a shadow) or adornments, and its
+    // id (a shadow has its surface's).
     int index;
     const void *id;
     fsapp_frame_plan_rectangle_t rectangle;
@@ -199,6 +213,14 @@ typedef struct fsapp_frame_plan_placement {
     fsapp_frame_plan_area_t clip;
 } fsapp_frame_plan_placement_t;
 
+// The index of the surface with the id among the surfaces (count of them), or -1.
+int fsapp_frame_plan_find_surface(const fsapp_frame_plan_surface_t *surfaces, int count,
+                                  const void *id);
+
+// The first pixel whose centre is at or after an edge in pixels (GL's rule for a rectangle's
+// edges), as fsapp_frame_plan_place_part rounds.
+int fsapp_frame_plan_round_edge(double edge);
+
 // Places part of a surface as it is drawn: the part (in pixels where the surface would be at its
 // rectangle: the rectangle itself, or its picture) is cut to the surface's rectangle, mapped onto
 // the drawn rectangle, cut to the clip, and rounded to the pixels whose centres it covers, as GL
@@ -211,6 +233,16 @@ bool fsapp_frame_plan_place_part(const fsapp_frame_plan_placement_t *placement,
                                  const fsapp_frame_plan_source_t *source,
                                  fsapp_frame_plan_rectangle_t *pixels,
                                  fsapp_frame_plan_source_t *pixels_source);
+
+// Places an adornment attached to a surface as the surface is drawn: as
+// fsapp_frame_plan_place_part, but the part (the adornment's rectangle, in pixels where it would be
+// with the surface at its rectangle) is not cut to the surface's rectangle first, so that it may
+// lie outside it.
+bool fsapp_frame_plan_place_attached(const fsapp_frame_plan_placement_t *placement,
+                                     const fsapp_frame_plan_rectangle_t *part,
+                                     const fsapp_frame_plan_source_t *source,
+                                     fsapp_frame_plan_rectangle_t *pixels,
+                                     fsapp_frame_plan_source_t *pixels_source);
 
 // A size in pixels or texels.
 typedef struct fsapp_frame_plan_size {

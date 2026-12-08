@@ -40,13 +40,15 @@ from fsuae.configrows import EJECT_ICON, FloppyRow, RowWindow, SettingRow, WideL
 from fsuae.configsidebar import find_image
 from fsuae.gui.theme import (
     accent_foreground,
-    divider,
+    flat_outline,
     fsuae_theme,
     primary_text,
     secondary_text,
     tertiary_text,
 )
 from fsuae.input.autodevices import auto_devices
+from fsuae.rp9.paths import media_name, split_package_path
+from fsuae.startfolders import FileKind, remember, start_folder
 
 logger = logging.getLogger(__name__)
 
@@ -59,8 +61,8 @@ CARD_RADIUS = 2
 DASH = 4
 DASH_GAP = 3
 
-CONTROL_STYLE = FlatStyle(disabled_opacity=0.5)
-SEGMENT_STYLE = FlatStyle(disabled_opacity=0.5, separator=divider)
+CONTROL_STYLE = FlatStyle(disabled_opacity=0.5, gradient=True)
+SEGMENT_STYLE = FlatStyle(disabled_opacity=0.5, separator=flat_outline, gradient=True)
 
 REGULAR_FONT = Font("UI", 13)
 EMPHASIS_FONT = Font("UI", 13, Font.SEMI_BOLD)
@@ -75,17 +77,15 @@ INSERT_PADDING = 12
 
 PORT_LABEL_WIDTH = 112
 PORT_LABEL_GAP = 4
-SEGMENT_SIZE = 32
+# What is connected to the port, before its name.
+PORT_ICON_SIZE = 28
+SEGMENT_WIDTH = 40
 ARROW_ICON = "Summary/arrow-left.svg"
 ARROW_SIZE = (22, 12)
 DEVICE_MIN_WIDTH = 120
 
 FLOPPY_FILE_TYPE = ("Floppy images", "adf;adz;dms;ipf;scp;fdi;hfe;zip")
 CD_FILE_TYPE = ("CD images", "iso;cue;chd;ccd;nrg;mds")
-
-# The folder of the last image inserted into a drive of each kind ("floppy", "cd") from the
-# Summary page, where its file dialog starts.
-_last_directories: dict[str, str] = {}
 
 
 class SvgIcon(Widget):
@@ -98,8 +98,15 @@ class SvgIcon(Widget):
         self._icon_size = size
         self._colour = colour
         self.accessible_name = ""
-        # The rendered icon, per pixel size and tint.
-        self._images: dict[tuple[tuple[int, int], TColour | None], Image] = {}
+        # The rendered icon, per image, pixel size and tint.
+        self._images: dict[tuple[str, tuple[int, int], TColour | None], Image] = {}
+
+    def set_image(self, name: str) -> None:
+        """Shows another SVG image, at the same size."""
+        path = find_image(name)
+        if path != self._path:
+            self._path = path
+            self.refresh()
 
     def calculate_min_width(self) -> float:
         return self._icon_size[0]
@@ -111,12 +118,13 @@ class SvgIcon(Widget):
         scale = get_scale()
         pixels = (round(self._icon_size[0] * scale), round(self._icon_size[1] * scale))
         colour = None if self._colour is None else resolve_colour(self._colour, self.theme)
-        image = self._images.get((pixels, colour))
+        key = (self._path, pixels, colour)
+        image = self._images.get(key)
         if image is None:
             image = Image.from_svg(self._path, pixels)
             if colour is not None:
                 image = image.tint(*colour)
-            self._images[(pixels, colour)] = image
+            self._images[key] = image
         dc = self.create_dc()
         dc.draw_image(
             image, ((self.width - pixels[0] / scale) / 2, (self.height - pixels[1] / scale) / 2)
@@ -129,7 +137,7 @@ def paint_card(widget: Widget, fill: TColour, outline: TColour, dashed: bool) ->
     dc = widget.create_dc()
     if not dashed and fill == fsuae_theme(widget.theme).card_background:
         widget.theme.paint_flat_box(
-            dc, widget.size, FlatStyle(outline=outline), enabled=widget.enabled
+            dc, widget.size, FlatStyle(outline=outline, background=fill), enabled=widget.enabled
         )
         return
     width, height = widget.size
@@ -183,7 +191,7 @@ class DriveCard(Card):
     is dashed (a file can be dropped here); filled, solid; while a file is dragged over it, dashed
     in the accent colour, and it says what a drop does."""
 
-    kind = ""
+    kind: FileKind
     empty_text = ""
     file_type: tuple[str, str] = ("", "")
 
@@ -224,25 +232,25 @@ class DriveCard(Card):
         raise NotImplementedError
 
     def _insert_clicked(self) -> None:
-        picker = self.picker()
+        self.window.choose_file(
+            self.picker(),
+            kind=self.kind,
+            file_type=self.file_type,
+            directory=start_folder(self.kind, near=self._image_folder()),
+        )
 
-        def answer(path: str) -> None:
-            _last_directories[self.kind] = os.path.dirname(path)
-            picker(path)
-
-        self.window.choose_file(answer, file_type=self.file_type, directory=self._directory())
-
-    def _directory(self) -> str | None:
-        """Where Insert…'s file dialog starts: the folder of the last image inserted into a drive
-        of this kind, else of the drive's image."""
-        directory = _last_directories.get(self.kind)
-        if directory is None and self._path:
-            path = self._path
-            base = self.window.base_directory()
-            if not os.path.isabs(path) and base is not None:
-                path = os.path.join(base, path)
-            directory = os.path.dirname(path)
-        return directory or None
+    def _image_folder(self) -> str | None:
+        """The folder of the drive's image (of its package, for a package path), or None."""
+        if not self._path:
+            return None
+        path = self._path
+        base = self.window.base_directory()
+        split = split_package_path(path, base)
+        if split is not None:
+            path = split.package
+        elif not os.path.isabs(path) and base is not None:
+            path = os.path.join(base, path)
+        return os.path.dirname(path) or None
 
     def accepts_file_drops(self) -> bool:
         return self.insert_button.enabled
@@ -257,7 +265,7 @@ class DriveCard(Card):
 
     def on_file_drop(self, path: str) -> bool:
         logger.info("%s: %s dropped", self.drive_name, path)
-        _last_directories[self.kind] = os.path.dirname(path)
+        remember(self.kind, path)
         self.insert(path)
         return True
 
@@ -277,7 +285,8 @@ class DriveCard(Card):
             text = f"Release to insert into {self.drive_name}"
             font, colour = EMPHASIS_FONT, accent_foreground
         elif self._path:
-            text, font, colour = os.path.basename(self._path), EMPHASIS_FONT, primary_text
+            text = media_name(self._path, self.window.base_directory())
+            font, colour = EMPHASIS_FONT, primary_text
         elif self._status:
             # While live: "Ejecting", or why the drive takes no image.
             text, font, colour = self._status, REGULAR_FONT, secondary_text
@@ -296,15 +305,14 @@ class DriveCard(Card):
         elif self._path:
             paint_card(self, theme.card_background, theme.divider, dashed=False)
         else:
-            # A drop target's outline: a flat control's outline colour.
-            paint_card(self, theme.card_background, theme.flat_outline, dashed=True)
+            paint_card(self, theme.card_background, theme.drop_target_outline, dashed=True)
 
 
 class FloppyCard(DriveCard, FloppyRow):
     """A floppy drive's card (DF0, DF1)."""
 
-    kind = "floppy"
-    empty_text = "No disk — drop an ADF file"
+    kind = FileKind.FLOPPY
+    empty_text = "No disk – drop an ADF file"
     file_type = FLOPPY_FILE_TYPE
 
     def __init__(self, config: Configuration, window: RowWindow, drive: int) -> None:
@@ -324,13 +332,17 @@ class FloppyCard(DriveCard, FloppyRow):
     def picker(self) -> Callable[[str], None]:
         return FloppyRow.picker(self)
 
+    def _insert_clicked(self) -> None:
+        # The swap list's disks first, when it has any.
+        FloppyRow.offer_insert(self, self.insert_button, lambda: DriveCard._insert_clicked(self))
+
 
 class CDCard(DriveCard):
     """A CD-ROM drive's card (CD0, on the CD models). The session cannot change discs yet, so the
     card is greyed out while the configuration runs."""
 
-    kind = "cd"
-    empty_text = "No disc — drop a CD image"
+    kind = FileKind.CD
+    empty_text = "No disc – drop a CD image"
     file_type = CD_FILE_TYPE
 
     def __init__(self, config: Configuration, window: RowWindow, drive: int) -> None:
@@ -394,7 +406,7 @@ class PortDeviceChoice(Choice):
 
     def __init__(self, port: int, *, style: FlatStyle | None = None) -> None:
         self._devices = InputDeviceService.instance()
-        super().__init__([], controlled=True, style=style)
+        super().__init__([], font=EMPHASIS_FONT, controlled=True, style=style)
         self.port = port
         self.on(self._devices.device_added, lambda _device: self.mark_stale())
         self.on(self._devices.device_removed, lambda _device: self.mark_stale())
@@ -444,6 +456,13 @@ PORT_MODE_SEGMENTS: tuple[tuple[PortMode, str, str], ...] = (
     ("mouse", "Amiga mouse", "Summary/mouse.svg"),
     ("cd32 gamepad", "CD32 gamepad", "Summary/cd32.svg"),
 )
+# The picture of what is connected, before the port's name.
+PORT_DEVICE_ICONS: dict[PortMode, str] = {
+    "joystick": "Summary/device-joystick.svg",
+    "mouse": "Summary/device-mouse.svg",
+    "cd32 gamepad": "Summary/device-cd32.svg",
+    "nothing": "Summary/device-nothing.svg",
+}
 DISCONNECT_HINT = " (click again to disconnect)"
 PORT_DESCRIPTIONS = {0: "Mouse port", 1: "Joystick port"}
 
@@ -464,11 +483,12 @@ class PortRow(Card):
         # The device the device assignment has chosen for Auto in the running session.
         self._input_port = None
         for input_port in InputPortService.instance().ports:
-            if input_port.name == f"Joystick Port {port}":
+            if input_port.name == f"Joystick port {port}":
                 self._input_port = input_port
                 self.on(input_port.auto_device, lambda _device: self.mark_stale())
 
     def create_card(self, label: str) -> None:
+        self.device_icon = SvgIcon(PORT_DEVICE_ICONS["nothing"], (PORT_ICON_SIZE, PORT_ICON_SIZE))
         with VerticalLayout(gap=PORT_LABEL_GAP):
             name = WideLabel(label, PORT_LABEL_WIDTH)
             name.font = PORT_FONT
@@ -480,7 +500,7 @@ class PortRow(Card):
             )
         items = [Item(text, data=mode, icon=icon) for mode, text, icon in PORT_MODE_SEGMENTS]
         self.choice = SegmentedChoice(items, controlled=True, style=SEGMENT_STYLE)
-        self.choice.set_min_width(len(items) * SEGMENT_SIZE + len(items) - 1)
+        self.choice.set_min_width(len(items) * SEGMENT_WIDTH + len(items) - 1)
         self.on(self.choice.selected, self._mode_selected)
         arrow = SvgIcon(ARROW_ICON, ARROW_SIZE, tertiary_text)
         arrow.accessible_name = "receives input from"
@@ -525,6 +545,7 @@ class PortRow(Card):
         if self.config.check(Edit.of(RevertSetting(self.port.mode.key))) is not None:
             self.choice.set_enabled(False)
         connected = mode != "nothing"
+        self.device_icon.set_image(PORT_DEVICE_ICONS.get(mode, PORT_DEVICE_ICONS["nothing"]))
         self.description.set_text(
             PORT_DESCRIPTIONS[self.port_number] if connected else "Not connected"
         )

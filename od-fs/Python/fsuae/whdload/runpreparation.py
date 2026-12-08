@@ -22,6 +22,7 @@ from typing import BinaryIO, Protocol
 
 from lhafile import LhaFile
 
+from fsuae.roms.romfile import read_rom
 from fsuae.whdload.amigaicon import AmigaIconError, read_tool_types
 
 logger = logging.getLogger(__name__)
@@ -47,9 +48,6 @@ RELOCATION_TABLES = {
 
 # Volume name of the hard drive the run boots from.
 VOLUME_NAME = "WHDLoad"
-
-# lhafile's compress type for directory members.
-LHA_DIRECTORY = b"-lhd-"
 
 # Every file on the hard drive gets a `.uaem` sidecar (FS-UAE's directory filesystem metadata)
 # with these protection bits and this date, as FS-UAE Launcher wrote them. The archive's real
@@ -372,7 +370,9 @@ def _prepare(
             for name, data in relocation_tables.items():
                 drive.write_file(f"Devs/Kickstarts/{name}", data)
             for name, rom_path in kickstart_copies.items():
-                drive.copy_file(f"Devs/Kickstarts/{name}", rom_path)
+                # Decrypted, when the ROM is an encrypted Amiga Forever ROM: WHDLoad reads it as
+                # it is.
+                drive.write_file(f"Devs/Kickstarts/{name}", read_rom(rom_path))
             drive.write_file("S/WHDLoad.prefs", _whdload_prefs())
             startup_sequence = _startup_sequence(
                 drive.amiga_dir(choice.directory), choice.arguments
@@ -416,8 +416,7 @@ class _Archive:
             if path is None:
                 logger.warning("Skipping archive member with unsafe path %r", info.filename)
                 continue
-            is_dir = info.compress_type == LHA_DIRECTORY
-            self.members.append(_Member(path, is_dir, info.filename, _comment(info.comment)))
+            self.members.append(_Member(path, info.is_dir(), info.filename, _comment(info.comment)))
         self.archive_path = archive_path
 
     def read(self, member: _Member) -> bytes:
@@ -443,10 +442,10 @@ def _comment(comment: str | bytes | None) -> str:
 def _member_path(name: str) -> str | None:
     """Amiga path for an archive member name, or None if it would escape the hard drive.
 
-    lhafile joins directory names with the host's separator, and level 0 headers use
-    backslashes, so both are treated as separators.
+    lhafile separates directories with "/". A backslash, which it keeps in names from Amiga and
+    UNIX archives, is a separator too, as it is on a Windows host.
     """
-    name = name.replace("\\", "/").replace(os.sep, "/")
+    name = name.replace("\\", "/")
     parts = [part for part in name.split("/") if part not in ("", ".")]
     if not parts or ".." in parts:
         return None

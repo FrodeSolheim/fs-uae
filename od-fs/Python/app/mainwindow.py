@@ -1,17 +1,54 @@
 import logging
+from dataclasses import dataclass
 
 import _fsapp
 from fsapp import surfaceevent
 from fsapp.surfaceapi.v1 import Configure, PointerMotion
 from fsapp.surfaceevent import WindowEvent, WindowState
 from fsgui import scale, windowmanager
+from fsgui.signal import Signal
 from fsgui.types import PixelPosition, PixelSize, Size, TColour
-from fsgui.windowmanager import WindowManager
+from fsgui.windowmanager import WindowManager, get_reserved_bottom
 
 from app.mainwindowborder import MainWindowBorder
 from app.mainwindowtitlebar import TITLE_BAR_HEIGHT, MainWindowTitleBar
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class BackgroundDots:
+    """Dots on the host window's background colour, where nothing covers it (fsapp's background
+    dots), in design units: a grid spacing apart from the client area's top left corner, the dots'
+    radius growing from min_radius there to max_radius in the bottom right corner of the client
+    area above its reserved bottom (the dock), along the diagonal."""
+
+    spacing: float
+    min_radius: float
+    max_radius: float
+    colour: TColour
+
+
+# The background dots in pixels, as _fsapp.set_window_background_dots takes them: the spacing, the
+# area (x, y, width, height), the smallest and largest radius, and the colour.
+BackgroundDotsPixels = tuple[int, tuple[int, int, int, int], tuple[float, float], TColour]
+
+
+def background_dots_pixels(
+    dots: BackgroundDots,
+    ratio: float,
+    client_origin: PixelPosition,
+    client_size: PixelSize,
+    reserved_bottom: float,
+) -> BackgroundDotsPixels:
+    """The dots in pixels for a client area at client_origin of client_size (pixels), at ratio
+    pixels per design unit, with reserved_bottom design units at its bottom: the spacing rounded to
+    whole pixels (at least 1), so that every dot sits on the pixel grid alike, and the radii
+    scaled."""
+    spacing = scale.round_to_pixels(dots.spacing, ratio)
+    height = max(client_size[1] - scale.to_pixels(reserved_bottom, ratio), 0)
+    area = (client_origin[0], client_origin[1], client_size[0], height)
+    return spacing, area, (dots.min_radius * ratio, dots.max_radius * ratio), dots.colour
 
 
 class MainWindow:
@@ -30,10 +67,19 @@ class MainWindow:
         # print("MainWindow.set", instance)
         cls._instance = instance
 
-    def __init__(self, title: str, size: Size, *, fullscreen: bool = False, version: str = ""):
+    def __init__(
+        self,
+        title: str,
+        size: Size,
+        *,
+        fullscreen: bool = False,
+        version: str = "",
+        prerelease: str = "",
+    ):
         """size is the client size (inside the title bar and the border): the host window is
         created that size times the display scale, with its title bar and border. The title bar
-        shows title and version apart; the host window's title has both."""
+        shows title and version apart, and the prerelease stage (such as "alpha") in a pill after
+        the title; the host window's title has the title and version."""
         # The scale the border and the client area are computed at: fsgui's, which follows its
         # surfaces' configures (until the first, the display scale predicted for the window).
         self._scale = scale.get_scale()
@@ -52,9 +98,11 @@ class MainWindow:
         # self.frame = MainWindowDecorations()
 
         self.border = MainWindowBorder()
+        # Emitted when prerelease_pill_rect() may have changed.
+        self.prerelease_pill_changed = Signal[[]]()
 
         self.title_bar = MainWindowTitleBar(
-            title, size=(size[0], TITLE_BAR_HEIGHT), version=version
+            title, size=(size[0], TITLE_BAR_HEIGHT), version=version, prerelease=prerelease
         )
         self.title_bar.show()
         self.border.title_bar = self.title_bar
@@ -72,6 +120,9 @@ class MainWindow:
         real_size = (self._real_width, self._real_height)
 
         self._background_colour = (0, 0, 0, 255)
+        self._background_dots: BackgroundDots | None = None
+        # What was last sent to fsapp.
+        self._background_dots_pixels: BackgroundDotsPixels | None = None
 
         # The size is in pixels.
         host_title = f"{title}  {version}" if version else title
@@ -95,10 +146,37 @@ class MainWindow:
         # self.border._resize_border(fullscreen, real_size)
         # self.border._resize_border(self._fullscreen, self._maximized, real_size)
         self._update_border()
+        # The reserved bottom comes with it.
+        WindowManager.get().client_size_changed.connect(self._update_background_dots)
 
     def set_background_colour(self, colour: TColour):
         self._background_colour = colour
         _fsapp.set_window_background_color(self._window, colour)
+
+    def set_background_dots(self, dots: BackgroundDots | None) -> None:
+        """Draws dots on the background colour (none with None, as at the start), following the
+        client area's size, the scale and the reserved bottom."""
+        self._background_dots = dots
+        self._update_background_dots()
+
+    def _update_background_dots(self) -> None:
+        if self._background_dots is None:
+            pixels: BackgroundDotsPixels = (0, (0, 0, 0, 0), (0.0, 0.0), (0, 0, 0, 0))
+        else:
+            client_size = (
+                self._real_width - self.border.left - self.border.right,
+                self._real_height - self.border.top - self.border.bottom,
+            )
+            pixels = background_dots_pixels(
+                self._background_dots,
+                self._scale,
+                self.get_client_origin(),
+                client_size,
+                get_reserved_bottom(),
+            )
+        if pixels != self._background_dots_pixels:
+            self._background_dots_pixels = pixels
+            _fsapp.set_window_background_dots(self._window, *pixels)
 
     def get_size(self) -> Size:
         """The client area's size (inside the title bar and the border)."""
@@ -116,6 +194,18 @@ class MainWindow:
     @property
     def fullscreen(self) -> bool:
         return self._fullscreen
+
+    def prerelease_pill_rect(self) -> tuple[float, float, float, float] | None:
+        """The title bar's prerelease pill in the client area's design units (x, y, width,
+        height), or None while the title bar does not show it (in fullscreen, or with no
+        stage)."""
+        if self._fullscreen or not self.title_bar.visible:
+            return None
+        rect = self.title_bar.prerelease_pill_rect()
+        if rect is None:
+            return None
+        x, y = self.title_bar.get_position()
+        return (x + rect[0], y + rect[1], rect[2], rect[3])
 
     def on_fullscreen(self) -> None:
         # FIXME: IMPORTANT! size is incorrect, must be updated first ?!?
@@ -151,6 +241,8 @@ class MainWindow:
         )
         origin = self.get_client_origin()
         windowmanager.set_client_origin(scale.position_from_pixels(origin, self._scale))
+        self._update_background_dots()
+        self.prerelease_pill_changed.emit()
 
     def _resize(self, size: PixelSize) -> None:
         logger.debug("MainWindow._resize %r", size)
@@ -174,6 +266,7 @@ class MainWindow:
         windowmanager.set_client_size((self._width, self._height))
 
         self._resize(window_size)
+        self._update_background_dots()
 
     def _on_window_event(self, event: WindowEvent) -> None:
         match event:

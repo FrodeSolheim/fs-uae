@@ -1,6 +1,6 @@
 """What a live configuration exchanges with its session: the commands it sends through the ordered
-command channel, and the events the session delivers with its reports (outcomes of requests and
-changes made in the session), in session order."""
+command channel, and the events the session delivers with its reports (outcomes of requests,
+changes made in the session and session warnings), in session order."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -73,4 +73,25 @@ class SessionChange:
     cause: str = "session"
 
 
-Event = Outcome | SessionChange
+@dataclass(frozen=True)
+class SessionWarning:
+    """Something the user should know and act on while the session goes on (such as MT-32 ROMs
+    that could not be loaded), in the session's words. The session sends each id at most once per
+    launch. The body is one or two plain sentences without paths; path is the file or folder it is
+    about ("" for none)."""
+
+    id: str
+    title: str
+    body: str
+    path: str
+
+
+@dataclass(frozen=True)
+class SessionStopped:
+    """The launch's session has stopped on a stop command: its shutdown is complete (its floppies,
+    hard drives and other files flushed and closed), and the core waits for the next start."""
+
+
+# The events a launch's LiveState takes; it does not take warnings or the stopped event.
+LiveEvent = Outcome | SessionChange
+Event = LiveEvent | SessionWarning | SessionStopped

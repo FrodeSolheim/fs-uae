@@ -1,10 +1,11 @@
 /*
  * The configuration report's slot: the emulation thread sends the report of the options the session
  * runs with, with the launch whose configuration the session runs with, when it differs from the
- * last one sent, and the UI thread takes the newest. The session's events (outcomes of requests and
- * changes made in the session, each with its launch) go into the slot with the report made at the
- * same frame boundary, in session order; a frame with events sends its report even when its text
- * is unchanged. A newer report replaces the report in the slot, never the events.
+ * last one sent, and the UI thread takes the newest. The session's events (outcomes of requests,
+ * changes made in the session and warnings, each with its launch) go into the slot with the report
+ * made at the same frame boundary, in session order; a frame with events sends its report even when
+ * its text is unchanged. A newer report replaces the report in the slot, never the events. Outside
+ * a frame (a session's stopped event), events go into the slot without a report.
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -63,6 +64,17 @@ void fsuae_report_add_rejection(int launch, int request, const char *key, const 
 // what made it. Emulation thread only.
 void fsuae_report_add_change(int launch, const char *key, const char *value, const char *cause);
 
+// Adds a session warning to the events: something the user should know and act on while the session
+// goes on, with an id (such as "mt32-roms") and the session's title and body, in English, and the
+// path it is about ("" for none). The body is one or two plain sentences without paths. A warning
+// with an id already added for the launch is not added again. Emulation thread only.
+void fsuae_report_add_warning(int launch, const char *id, const char *title, const char *body,
+                              const char *path);
+
+// Adds the session's stopped event: the launch's session has stopped on the stop command, and its
+// shutdown is complete. Sent outside a frame, with fsuae_report_send_events. Emulation thread only.
+void fsuae_report_add_stopped(int launch);
+
 // Whether an outcome added with a NULL value waits for its value. Emulation thread only.
 bool fsuae_report_has_values_to_fill(void);
 
@@ -78,10 +90,16 @@ size_t fsuae_report_get_pending_event_count(void);
 // first report is sent even when its text is the last launch's. Emulation thread only.
 fsuae_report_sent_t fsuae_report_send(int launch, const char *report, size_t length);
 
+// Sends the events added since the last report sent without a report (outside a frame, where no
+// report is made), after the events in the slot; they wake the UI thread as a report does when the
+// slot was empty. Emulation thread only.
+void fsuae_report_send_events(void);
+
 // take_report_and_events() -> (report, events): the newest report not taken as (launch, text), or
 // None, and the events not taken, in session order, each ("outcome", launch, request, key, kind,
-// value, reason) or ("change", launch, key, value, cause), the kind being "applied", "rejected",
-// "superseded" or "processed". Empties the slot.
+// value, reason), ("change", launch, key, value, cause), ("warning", launch, id, title,
+// body, path) or ("stopped", launch), the kind being "applied", "rejected", "superseded" or
+// "processed". Empties the slot.
 PyObject *fsuae_report_python_take(PyObject *self, PyObject *args);
 
 #ifdef __cplusplus

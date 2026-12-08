@@ -32,6 +32,7 @@
 
 #include "fsapp-adornment.h"
 #include "fsapp-pacer.h"
+#include "fsapp-window.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -52,6 +53,8 @@ typedef struct fsapp_snapshot_window {
     float scale;
     // The colour the window is cleared with, set by the UI.
     SDL_Color background_color;
+    // The dots drawn on the background colour, set by the UI.
+    fsapp_background_dots_t background_dots;
     // The host refresh rate in Hz (60 when SDL cannot tell), and whether every swap waits for a
     // host vertical blank, whatever the swap interval (see fsapp_mainthread_display_hook_t).
     double refresh_rate_hz;
@@ -62,6 +65,40 @@ typedef struct fsapp_snapshot_window {
     // blank on this platform (see fsapp_frame_host_vertical_blank_t), else as an estimate.
     bool host_vertical_blank_observed;
 } fsapp_snapshot_window_t;
+
+// The edges a shadow falls from (fsapp_surface_shadow_t.edges), as bits.
+typedef enum fsapp_surface_shadow_edge {
+    FSAPP_SURFACE_SHADOW_TOP = 1 << 0,
+    FSAPP_SURFACE_SHADOW_RIGHT = 1 << 1,
+    FSAPP_SURFACE_SHADOW_BOTTOM = 1 << 2,
+    FSAPP_SURFACE_SHADOW_LEFT = 1 << 3,
+    FSAPP_SURFACE_SHADOW_ALL_EDGES = 0xf,
+} fsapp_surface_shadow_edge_t;
+
+// A surface's shadow (fsapp_surface_set_shadow), as CSS's box-shadow without spread: the surface's
+// box offset and blurred, drawn behind the surface and only outside its box. Lengths are in the
+// surface's buffer pixels, and in the snapshot in pixels (fsapp_snapshot_surface_t.shadow).
+//
+// A shadow of only some edges (a bar's along its top edge) takes the box as reaching on without
+// end past each edge left out, so it has no corners there (the corner radius rounds only the
+// corners where two of its edges meet), and it is drawn only up to the surface's own edge on that
+// side: along the edges it has, it is as strong at their ends as in their middle.
+typedef struct fsapp_surface_shadow {
+    // How far the shadow's box is from the surface's box, right and down.
+    float offset_x;
+    float offset_y;
+    // The blur: a Gaussian with a standard deviation of blur / 2, as CSS's blur radius (drawn out
+    // to three standard deviations beyond the shadow's box, where it is too faint to see). 0 or
+    // more.
+    float blur;
+    // The radius of the box's corners. 0 or more.
+    float corner_radius;
+    // The colour, straight RGBA: its alpha is the shadow's alpha where it covers fully.
+    SDL_Color colour;
+    // The edges it falls from (fsapp_surface_shadow_edge_t bits; FSAPP_SURFACE_SHADOW_ALL_EDGES for
+    // a box's shadow). None: no shadow is drawn.
+    int edges;
+} fsapp_surface_shadow_t;
 
 // A surface in the flat list, from the host window side's applied state (fsapp-surface.h).
 typedef struct fsapp_snapshot_surface {
@@ -74,6 +111,8 @@ typedef struct fsapp_snapshot_surface {
     int y;
     int width;
     int height;
+    // Its ratio: how many device pixels one of its buffer pixels covers (fsapp-pixels.h).
+    double ratio;
     // Where the device rectangle is drawn, in pixels with sub-pixel edges: its drawn rectangle at
     // its ratio, or the device rectangle itself. A surface with a buffer has its whole texture
     // drawn into it, one with streamed content its picture mapped alike.
@@ -91,6 +130,10 @@ typedef struct fsapp_snapshot_surface {
     // The opacity, 0 to 1 (fsapp_surface_set_opacity): its content's alpha (1 when opaque) is
     // multiplied by it, and below 1 it is blended whatever its translucent flag.
     float opacity;
+    // Whether it has a shadow, and the shadow (fsapp_surface_set_shadow) at its ratio: offset,
+    // blur and corner radius in pixels.
+    bool has_shadow;
+    fsapp_surface_shadow_t shadow;
     // Whether a surface without a buffer has streamed content instead (the emulation surface,
     // fsapp_surface_attach_streamed_content), which the drawing side keeps by the surface's id.
     bool streamed;
@@ -161,10 +204,13 @@ typedef struct fsapp_snapshot_adornment {
     // drawing side hands it back to fsapp_adornment_on_uploaded.
     struct fsapp_adornment *id;
     fsapp_adornment_place_t place;
-    // The surface it is attached in front of (its id in the layout, fsapp_snapshot_surface_t.id)
-    // for FSAPP_ADORNMENT_IN_FRONT_OF_SURFACE, else NULL. The drawing side never dereferences it.
+    // The surface it is attached to (its id in the layout, fsapp_snapshot_surface_t.id) for
+    // FSAPP_ADORNMENT_IN_FRONT_OF_SURFACE and FSAPP_ADORNMENT_BEHIND_SURFACE, else NULL. The
+    // drawing side never dereferences it.
     const void *surface;
-    // The rectangle in pixels.
+    // The rectangle in pixels (a relative one turned into pixels with its surface's rectangle): for
+    // an attached adornment, where it is with its surface at the surface's device rectangle, which
+    // the drawing side maps as the surface is drawn.
     int x;
     int y;
     int width;

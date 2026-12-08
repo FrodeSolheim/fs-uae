@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from .button import Button
 from .choice import ChoiceMenu, open_menu_at
@@ -7,6 +7,38 @@ from .signal import Signal
 from .theme import MenuStyle
 from .types import Size
 from .widget import Widget
+
+
+def open_item_menu(
+    anchor: Widget,
+    items: list[Item],
+    on_chosen: Callable[[int], None],
+    *,
+    style: MenuStyle | None = None,
+    above_gap: float | None = None,
+) -> ChoiceMenu:
+    """Opens a menu of actions (a popup of the anchor's window) below the anchor, or above it where
+    there is no room (with above_gap, above it with that gap), its first enabled item highlighted.
+    It is as wide as the anchor or its widest item (with style, at least the style's min_width).
+    An item chosen closes the menu, then on_chosen is called with its index."""
+    first = next((i for i, item in enumerate(items) if item.enabled), 0)
+    menu = ChoiceMenu(anchor.get_window(), items, first, on_chosen, style=style)
+    width = max(anchor.width, max((_item_width(menu, item, style) for item in items), default=0))
+    if style is not None:
+        width = max(width, style.min_width)
+    menu.set_width(width)
+    open_menu_at(menu, anchor, above_gap=above_gap)
+    return menu
+
+
+def _item_width(menu: ChoiceMenu, item: Item, style: MenuStyle | None) -> float:
+    # The menu's outline and the item's text margins, as a choice's.
+    if style is None:
+        inset = menu.theme.text_inset
+        return 1 + inset + menu.font.measure_text(item.text)[0] + inset + 1
+    inset = 1 + style.padding
+    text = style.text_left + menu.font.measure_text(item.text)[0] + style.text_right
+    return 2 * inset + text
 
 
 class MenuButton(Button):
@@ -69,31 +101,17 @@ class MenuButton(Button):
     def open_menu(self) -> ChoiceMenu:
         """Opens the menu below the button (above where there is no room), its first enabled item
         highlighted."""
-        first = next((item.index for item in self.items if item.enabled), 0)
-        style = self.menu_style
-        menu = ChoiceMenu(self.get_window(), self.items, first, self._menu_chosen, style=style)
+        menu = open_item_menu(
+            self.menu_anchor,
+            self.items,
+            self._menu_chosen,
+            style=self.menu_style,
+            above_gap=self.menu_above_gap,
+        )
         menu.on_destroy(self.refresh)
         self._menu = menu
-        width = max(
-            self.menu_anchor.width,
-            max((self._item_width(item) for item in self.items), default=0),
-        )
-        if style is not None:
-            width = max(width, style.min_width)
-        menu.set_box_width(width)
-        open_menu_at(menu, self.menu_anchor, above_gap=self.menu_above_gap)
         self.refresh()
         return menu
-
-    def _item_width(self, item: Item) -> float:
-        # The menu's outline and the item's text margins, as a choice's.
-        style = self.menu_style
-        if style is None:
-            inset = self.theme.text_inset
-            return 1 + inset + self.font.measure_text(item.text)[0] + inset + 1
-        inset = 1 + style.padding
-        text = style.text_left + self.font.measure_text(item.text)[0] + style.text_right
-        return 2 * inset + text
 
     def _menu_chosen(self, index: int) -> None:
         self.chosen.emit(self.items[index])

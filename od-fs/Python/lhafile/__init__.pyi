@@ -8,11 +8,19 @@ import datetime
 from collections.abc import Callable
 from typing import IO, Any
 
+# The OS ID of headers written on an Amiga.
+OS_ID_AMIGA: int
+# The OS IDs whose names keep their backslashes (Amiga, UNIX and Mac OS).
+OS_IDS_WITH_BACKSLASH_NAMES: tuple[int, ...]
+
+# Amiga protection bits as AmigaDOS lists them ("----rwed") from an attribute byte.
+def amiga_protection(attribute: int) -> str: ...
+
 class BadLhafile(Exception): ...
 
 class LhaInfo:
     orig_filename: str | None
-    # The member's name, with directories joined by the host's path separator.
+    # The member's name, with directories separated by "/" on every platform.
     filename: str
     directory: str | None
     date_time: datetime.datetime
@@ -35,6 +43,13 @@ class LhaInfo:
     CRC: int
     compress_size: int
     file_size: int
+    # The attribute byte (for Amiga headers, the low byte of the protection bits).
+    attribute: int
+    # The header's OS ID, for example OS_ID_AMIGA; None for level 0 headers, which have none.
+    os_id: int | None
+    # The protection bits as AmigaDOS lists them ("----rwed") when the OS ID is Amiga, else None.
+    amiga_protection: str | None
+    def is_dir(self) -> bool: ...
 
 class LhaFile:
     SUPPORTED_COMPRESS_TYPE: tuple[bytes, ...]

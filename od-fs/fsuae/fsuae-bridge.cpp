@@ -29,7 +29,7 @@ void fsuae_bridge_configure_libuae(void)
     amiga_init();
 
     // The core finds ROMs by name here (MT-32, flash and board ROMs); Kickstarts reach it from the
-    // Kickstart scan (add_rom), which also covers Amiga Forever's ROM folder.
+    // Kickstart scan (add_rom) of the ROM search list and Amiga Forever's ROM folder.
     const char *roms_dir = fsuae_init_get_known_dir(FSUAE_DIRECTORIES_ROMS_DIR);
     amiga_set_rom_dir(roms_dir != NULL ? roms_dir : "");
 

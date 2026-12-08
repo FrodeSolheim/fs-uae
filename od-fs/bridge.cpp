@@ -365,6 +365,7 @@ void uae_fs_begin_frame(float vblank_hz)
 
 #include "fsuae-main.h"
 #include "fsuae-messages.h"
+#include "fsuae-midi.h"
 #include "fsuae-report.h"
 #include "savestate.h"
 
@@ -475,6 +476,7 @@ void uae_fs_end_frame()
     }
 
     fsuae_main_log_test_lines();
+    fsuae_midi_test_open_midi();
 
     // The commands to the session, in order, before the report, so that the report goes with their
     // events. FIXME: Make into a callback instead (later)

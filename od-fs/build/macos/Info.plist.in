@@ -25,6 +25,8 @@
 	<string>FS-UAE</string>
 	<key>CFBundleIconFile</key>
 	<string>FS-UAE.icns</string>
+	<key>CFBundleIconName</key>
+	<string>FS-UAE</string>
 	<key>CFBundleIdentifier</key>
 	<string>net.fs-uae.FS-UAE</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -49,8 +51,9 @@
 	<false/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<!-- The last year is copyright_year in od-fs/Python/fsuae/__init__.py: update both. -->
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright 2011-2025 Frode Solheim</string>
+	<string>Copyright 2011–2026 Frode Solheim</string>
 	<key>NSMainNibFile</key>
 	<string></string>
 	<key>NSPrincipalClass</key>

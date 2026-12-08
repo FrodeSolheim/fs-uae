@@ -1,7 +1,7 @@
 #!/bin/sh
 # 
 # This script installs the required packages for building FS-UAE on Raspberry PI, including
-# compiling SDL3 / SDL3_ttf / SDL3_image from source. At the time of writing, SDL3 is not present
+# compiling SDL3 / SDL3_image from source. At the time of writing, SDL3 is not present
 # in the Raspberry Pi OS distribution.
 #
 # --------------------------------------------------------------------------------------------------
@@ -21,12 +21,12 @@ sudo apt-get install -y autoconf automake gcc make libtool pkgconf
 sudo apt-get install -y dos2unix gettext zip unzip
 
 # --------------------------------------------------------------------------------------------------
-# Libraries (except SDL3, SDL3_ttf, SDL3_image)
+# Libraries (except SDL3, SDL3_image)
 # --------------------------------------------------------------------------------------------------
 
 # FIXME: libpng-dev might become an indirect (only) dependency of sdl image?
-sudo apt-get install -y libflac-dev libgl-dev libglib2.0-dev libmpeg2-4-dev libmpg123-dev \
-    libpng-dev libz-dev libzstd-dev python3-dev 
+sudo apt-get install -y libflac-dev libfreetype-dev libgl-dev libglib2.0-dev libharfbuzz-dev \
+    libmpeg2-4-dev libmpg123-dev libpng-dev libz-dev libzstd-dev python3-dev
 
 # --------------------------------------------------------------------------------------------------
 # SDL3
@@ -47,29 +47,14 @@ sudo apt-get install -y build-essential git make \
 
 sudo apt-get install -y libpipewire-0.3-dev libwayland-dev libdecor-0-dev liburing-dev
 
-wget https://github.com/libsdl-org/SDL/releases/download/release-3.2.20/SDL3-3.2.20.tar.gz
-tar xf SDL3-3.2.20.tar.gz
-cd SDL3-3.2.20
+wget https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz
+tar xf SDL3-3.4.22.tar.gz
+cd SDL3-3.4.22
 cmake -S . -B _build
 cmake --build _build
 sudo cmake --install _build
 cd ..
-rm -Rf SDL3-3.2.20.tar.gz SDL3-3.2.20
-
-# --------------------------------------------------------------------------------------------------
-# SDL3_ttf
-# --------------------------------------------------------------------------------------------------
-
-sudo apt-get install -y libfreetype-dev libharfbuzz-dev 
-
-wget https://github.com/libsdl-org/SDL_ttf/releases/download/release-3.2.2/SDL3_ttf-3.2.2.tar.gz
-tar xf SDL3_ttf-3.2.2.tar.gz
-cd SDL3_ttf-3.2.2
-cmake -S . -B _build
-cmake --build _build
-sudo cmake --install _build
-cd ..
-rm -Rf SDL3_ttf-3.2.2.tar.gz SDL3_ttf-3.2.2
+rm -Rf SDL3-3.4.22.tar.gz SDL3-3.4.22
 
 # --------------------------------------------------------------------------------------------------
 # SDL3_image

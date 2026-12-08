@@ -49,7 +49,14 @@ class IconButton(BaseButton):
         theme = self.theme
         if self._flat is not None:
             pressed = self.enabled and self.is_mouse_pressed() and self.is_mouse_hovering()
-            theme.paint_flat_box(dc, self.size, self._flat, enabled=self.enabled, pressed=pressed)
+            theme.paint_flat_box(
+                dc,
+                self.size,
+                self._flat,
+                enabled=self.enabled,
+                pressed=pressed,
+                hover=self.is_mouse_hovering(),
+            )
             colour = theme.flat_text_colour(self._flat, self.enabled)
         else:
             theme.paint_button(dc, (0, 0), self.size, enabled=self.enabled, pressed=self.pressed)

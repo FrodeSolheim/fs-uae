@@ -144,6 +144,12 @@ bool fsemu_video_get_picture_rectangle(SDL_Rect *surface, SDL_Rect *picture);
 // drops the content when the session has stopped (and commits no frame while it is).
 void fsemu_video_update_picture(bool session_stopped);
 
+// The session has ended at frame `frame_number`, the last frame it began
+// (fsemu_frame_on_session_ended): the slices of that frame and the frames before it that are still
+// in the queue, or posted later, are dropped, so that the next session's picture never starts from
+// this session's. Emulation thread.
+void fsemu_video_on_session_ended(int frame_number);
+
 // True once fsemu_video_init has been called (on the main thread).
 bool fsemu_video_initialized(void);
 

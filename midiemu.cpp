@@ -12,6 +12,13 @@
 #include <mt32emu.h>
 #include "midiemu.h"
 
+#ifdef FSUAE
+#include "uae/fs.h"
+
+// The folder midi_emu_add_roms used, "" when none of the folders exists.
+static TCHAR fs_mt32_rom_folder[MAX_DPATH];
+#endif
+
 
 // MUNT MT-32/CM-32L emulation
 
@@ -119,6 +126,7 @@ static void midi_emu_add_roms(void)
 {
 	TCHAR path[MAX_DPATH];
 #ifdef FSUAE
+	fs_mt32_rom_folder[0] = 0;
 	fetch_rompath(path, MAX_DPATH);
 	fixtrailing(path);
 	_tcscat(path, _T("MT-32/"));
@@ -135,6 +143,9 @@ static void midi_emu_add_roms(void)
 		write_log(_T("mt32emu: rom path missing\n"));
 		return;
 	}
+#ifdef FSUAE
+	_tcscpy(fs_mt32_rom_folder, path);
+#endif
 	if (midi_emu == 1) {
 		if (!load_rom(path, _T("pcm_mt32"))) {
 			if (!load_rom(path, _T("mt32_pcm"))) {
@@ -287,6 +298,10 @@ int midi_emu_open(const TCHAR *id)
 	err = mt32emu_open_synth(mt32context);
 	if (err != MT32EMU_RC_OK) {
 		write_log("mt32emu_open_synth() failed: %d\n", err);
+#ifdef FSUAE
+		uae_fs_midi_emu_open_failed(midi_emu == 2, fs_mt32_rom_folder[0] ? fs_mt32_rom_folder : NULL,
+			ri.control_rom_id != NULL, ri.pcm_rom_id != NULL);
+#endif
 		midi_emu_close();
 		return 0;
 	}

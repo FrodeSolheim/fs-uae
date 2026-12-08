@@ -3,9 +3,9 @@
 # the dist entry script (od-fs/build/dist/dist) configures, builds, assembles and archives each dist
 # and runs the dist check on the archive, and the Linux x86_64 and the macOS dists are smoke-tested
 # (od-fs/build/dist/smoke.py). The archives are kept as artifacts, named for the dist version
-# (FS-UAE-<version>-dev.<date>T<time>+g<hash>-<triplet>, or FS-UAE-<version>-<triplet> for a
+# (FS-UAE_<version>-dev.<date>T<time>+g<hash>_<triplet>, or FS-UAE_<version>_<triplet> for a
 # v<version> tag; see od-fs/build/dist/version.py), and so are the symbols archives next to them
-# (FS-UAE-<version>-<triplet>-symbols.tar.xz, with the debug symbols of FS-UAE's executable; the
+# (FS-UAE_<version>_<triplet>_symbols.tar.xz, with the debug symbols of FS-UAE's executable; the
 # Linux, macOS and Windows dists have them). For v* tags, the release job then makes a draft
 # GitHub Release with the archives, the symbols archives, the source tarball (source.yml) and
 # SHA256SUMS. For pushes to main of FrodeSolheim/fs-uae, the dev-release job replaces the files of
@@ -116,7 +116,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
               $tools $libraries
 
-      # The env prefix (SDL3, SDL3_image, SDL3_ttf, Python and sentry-native, built by the env
+      # The env prefix (SDL3, SDL3_image, Python and sentry-native, built by the env
       # system for the dist), rebuilt only when the env system, its recipes or the packages it builds
       # against change. Saved right after it is set up, so that a failing build does not throw it away.
       - name: Restore the env prefix
@@ -395,12 +395,25 @@ jobs:
       # pyobjc-framework-Quartz for the volume's badge icon, see od-fs/build/dist/macos/settings.py)
       # in a virtual environment, linked from a directory of its own so that python3 stays the
       # system's. Rosetta for the x86_64 dist on an arm64 runner, if the image does not have it.
+      # The app icon needs actool from Xcode 26 or later (od-fs/build/macos/app-icon.sh), while the
+      # build keeps the image's default Xcode and its SDK (see the matrix): when that Xcode's
+      # actool is older, ACTOOL runs the newest Xcode 26 on the image for the icon only.
       - name: Install the tools
         id: tools
         run: |
           # The SDK the env prefix is built with (for its cache key).
           echo "Xcode: $(xcode-select -p), macOS SDK $(xcrun --show-sdk-version)"
           echo "sdk=$(xcrun --show-sdk-version)" >> "$GITHUB_OUTPUT"
+          actool_version="$(xcrun actool --version --output-format human-readable-text 2> /dev/null |
+              sed -n 's/^ *short-bundle-version: *\([0-9]*\).*/\1/p')" || true
+          if [ -z "$actool_version" ] || [ "$actool_version" -lt 26 ]; then
+              xcode="$(ls -d /Applications/Xcode_26*.app 2> /dev/null | sort -V | tail -n 1)"
+              if [ -z "$xcode" ]; then
+                  echo "::error::No Xcode 26 on the image, which the app icon needs (actool)"
+                  exit 1
+              fi
+              echo "ACTOOL=env DEVELOPER_DIR=$xcode/Contents/Developer xcrun actool" >> "$GITHUB_ENV"
+          fi
           for tool in autoconf automake pkg-config:pkgconf cmake meson ninja unix2dos:dos2unix; do
               command -v "${tool%%:*}" > /dev/null || brew install "${tool#*:}"
           done
@@ -618,7 +631,7 @@ jobs:
   # the latest development build can be downloaded without a GitHub account, from links that stay
   # the same
   # (https://github.com/<owner>/<repo>/releases/download/dev/<name>). The archives have the names
-  # FS-UAE-dev-<triplet>.<extension>, with SHA256SUMS, whose first line names the version, as do the
+  # FS-UAE_dev_<triplet>.<extension>, with SHA256SUMS, whose first line names the version, as do the
   # title and notes; the source tarball is left out (source.yml runs on its own for pushes to main;
   # GitHub's "Source code" archives of the pre-release are of the commit). The pre-release is never
   # marked as the latest release. A run whose dists fail leaves the previous build there. See

@@ -80,6 +80,11 @@ const char *fsuae_buildinfo_get_origin(void)
     return FSUAE_BUILD_ORIGIN;
 }
 
+const char *fsuae_buildinfo_get_prerelease(void)
+{
+    return FSUAE_BUILD_PRERELEASE;
+}
+
 void fsuae_buildinfo_log_header(void)
 {
     // The versions of the libraries FS-UAE runs with, which can differ from those it is built with

@@ -34,6 +34,16 @@ struct uploaded_adornment {
 // The drawing side's textures for the adornments with content, by the adornment's id.
 static std::unordered_map<const void *, uploaded_adornment> g_adornment_textures;
 
+// An adornment in the frame plan's input: the snapshot's adornment, its texture, the part of its
+// texture drawn (texture coordinates; the whole texture unless it is clipped) and the opacity it is
+// drawn with (its surface's, for an attached adornment, else 1).
+struct planned_adornment {
+    const fsapp_snapshot_adornment_t *adornment;
+    GLuint texture;
+    SDL_FRect part;
+    float opacity;
+};
+
 // The frame plan, and its input with what each entry of the input stands for, for the frame being
 // drawn: worked out in drawing below and used until drawing above. The vectors keep their storage
 // from frame to frame.
@@ -48,9 +58,8 @@ static struct {
     // Parallel to surfaces: the part of its texture drawn (texture coordinates) for a surface with
     // a buffer, the whole texture unless its drawn rectangle is clipped.
     std::vector<SDL_FRect> surface_parts;
-    // Parallel to adornments: the snapshot's adornment and its texture.
-    std::vector<const fsapp_snapshot_adornment_t *> snapshot_adornments;
-    std::vector<GLuint> adornment_textures;
+    // Parallel to adornments: how each is drawn.
+    std::vector<planned_adornment> planned_adornments;
     fsapp_frame_plan_steps_t steps;
     // Whether step 1 filled the emulation surface (no content, filled while empty).
     bool filled;
@@ -243,6 +252,99 @@ static fsapp_frame_plan_placement_t get_placement(const fsapp_snapshot_surface_t
     return placement;
 }
 
+// A surface's shadow where the surface is drawn, in pixels: cast from the drawn rectangle, offset,
+// nothing of it inside the drawn rectangle, its offset, blur and radius scaled as the surface is,
+// its colour premultiplied and faded with the surface. Past an edge it does not fall from, the box
+// reaches beyond where the shadow is drawn (get_shadow_rectangle) by more than the blur and the
+// corner radius, so that neither shows there.
+// REVIEW: A drawn rectangle of another aspect ratio than the surface's scales the offset across and
+// down, but the blur and the radius (one each in the shader) by the geometric mean of the two.
+static fsapp_gldraw_shadow_t get_drawn_shadow(const fsapp_snapshot_surface_t *surface)
+{
+    const SDL_FRect &drawn = surface->drawn;
+    const fsapp_surface_shadow_t &shadow = surface->shadow;
+    float scale_x = drawn.w / (float)surface->width;
+    float scale_y = drawn.h / (float)surface->height;
+    float scale = SDL_sqrtf(scale_x * scale_y);
+    fsapp_gldraw_shadow_t drawn_shadow;
+    float left = drawn.x + shadow.offset_x * scale_x;
+    float top = drawn.y + shadow.offset_y * scale_y;
+    float right = left + drawn.w;
+    float bottom = top + drawn.h;
+    drawn_shadow.inside = drawn;
+    drawn_shadow.sigma = shadow.blur * scale / 2.0f;
+    // As the shader would clamp it in the box before it is drawn out.
+    float radius = SDL_min(shadow.corner_radius * scale, SDL_min(drawn.w, drawn.h) / 2.0f);
+    drawn_shadow.corner_radius = radius;
+    int edges = shadow.edges;
+    float beyond = 3.0f * drawn_shadow.sigma + radius + 1.0f;
+    if (!(edges & FSAPP_SURFACE_SHADOW_TOP)) {
+        top = SDL_min(top, drawn.y) - beyond;
+    }
+    if (!(edges & FSAPP_SURFACE_SHADOW_RIGHT)) {
+        right = SDL_max(right, drawn.x + drawn.w) + beyond;
+    }
+    if (!(edges & FSAPP_SURFACE_SHADOW_BOTTOM)) {
+        bottom = SDL_max(bottom, drawn.y + drawn.h) + beyond;
+    }
+    if (!(edges & FSAPP_SURFACE_SHADOW_LEFT)) {
+        left = SDL_min(left, drawn.x) - beyond;
+    }
+    drawn_shadow.box = {left, top, right - left, bottom - top};
+    // The inside box's corners are rounded only where two of the shadow's edges meet.
+    const int corners[4][2] = {{FSAPP_SURFACE_SHADOW_TOP, FSAPP_SURFACE_SHADOW_LEFT},
+                               {FSAPP_SURFACE_SHADOW_TOP, FSAPP_SURFACE_SHADOW_RIGHT},
+                               {FSAPP_SURFACE_SHADOW_BOTTOM, FSAPP_SURFACE_SHADOW_RIGHT},
+                               {FSAPP_SURFACE_SHADOW_BOTTOM, FSAPP_SURFACE_SHADOW_LEFT}};
+    for (int i = 0; i < 4; i++) {
+        bool rounded = (edges & corners[i][0]) && (edges & corners[i][1]);
+        drawn_shadow.inside_radii[i] = rounded ? radius : 0.0f;
+    }
+    SDL_Color colour = shadow.colour;
+    float alpha = colour.a / 255.0f * surface->opacity;
+    drawn_shadow.colour[0] = colour.r / 255.0f * alpha;
+    drawn_shadow.colour[1] = colour.g / 255.0f * alpha;
+    drawn_shadow.colour[2] = colour.b / 255.0f * alpha;
+    drawn_shadow.colour[3] = alpha;
+    return drawn_shadow;
+}
+
+// The pixels a surface's shadow is drawn in: its box grown by three standard deviations (1.5 times
+// the blur) on every side it falls from, out to whole pixels, up to the surface's own edge (its
+// pixels' edge) on every other side, and cut to the surface's clip rectangle (empty when nothing
+// is left).
+// REVIEW: CSS's blur reaches the blur (two standard deviations), but cut off there, the shadow ends
+// in a step of about 2 % of its alpha (3 levels on a light background for a dark shadow); at three,
+// what is cut off is below half a level.
+static fsapp_frame_plan_rectangle_t get_shadow_rectangle(const fsapp_snapshot_surface_t *surface)
+{
+    fsapp_gldraw_shadow_t shadow = get_drawn_shadow(surface);
+    const SDL_FRect &box = shadow.box;
+    const SDL_FRect &drawn = surface->drawn;
+    int edges = surface->shadow.edges;
+    float reach = 3.0f * shadow.sigma;
+    int left = edges & FSAPP_SURFACE_SHADOW_LEFT ? (int)SDL_floorf(box.x - reach)
+                                                 : fsapp_frame_plan_round_edge(drawn.x);
+    int top = edges & FSAPP_SURFACE_SHADOW_TOP ? (int)SDL_floorf(box.y - reach)
+                                               : fsapp_frame_plan_round_edge(drawn.y);
+    int right = edges & FSAPP_SURFACE_SHADOW_RIGHT ? (int)SDL_ceilf(box.x + box.w + reach)
+                                                   : fsapp_frame_plan_round_edge(drawn.x + drawn.w);
+    int bottom = edges & FSAPP_SURFACE_SHADOW_BOTTOM
+                     ? (int)SDL_ceilf(box.y + box.h + reach)
+                     : fsapp_frame_plan_round_edge(drawn.y + drawn.h);
+    if (surface->clipped) {
+        const SDL_FRect &clip = surface->clip;
+        left = SDL_max(left, fsapp_frame_plan_round_edge(clip.x));
+        top = SDL_max(top, fsapp_frame_plan_round_edge(clip.y));
+        right = SDL_min(right, fsapp_frame_plan_round_edge(clip.x + clip.w));
+        bottom = SDL_min(bottom, fsapp_frame_plan_round_edge(clip.y + clip.h));
+    }
+    if (right <= left || bottom <= top) {
+        return {0, 0, 0, 0};
+    }
+    return {left, top, right - left, bottom - top};
+}
+
 // The picture rectangle of streamed content in pixels (the surface at its place), and
 // the source rectangle shown in it, both cut to the part of the source that was uploaded. When the
 // upload region was larger than the GPU's largest texture, only its top left part is in the
@@ -320,6 +422,11 @@ static void plan_frame(const fsapp_snapshot_t *snapshot)
         input.id = surface->id;
         // Below opacity 1 it is blended, also when it is opaque (streamed content stays opaque).
         input.translucent = surface->translucent || surface->opacity < 1.0f;
+        if (surface->has_shadow && surface->shadow.edges != 0 && surface->shadow.colour.a > 0 &&
+            surface->opacity > 0.0f) {
+            input.has_shadow = true;
+            input.shadow = get_shadow_rectangle(surface);
+        }
         if (surface->streamed) {
             fsapp_streamed_content_t content;
             fsapp_streamed_get_content(surface->id, &content);
@@ -335,8 +442,7 @@ static void plan_frame(const fsapp_snapshot_t *snapshot)
     }
 
     g_frame.adornments.clear();
-    g_frame.snapshot_adornments.clear();
-    g_frame.adornment_textures.clear();
+    g_frame.planned_adornments.clear();
     const fsapp_snapshot_adornments_t *adornments = &snapshot->adornments;
     for (int i = 0; i < adornments->count; i++) {
         const fsapp_snapshot_adornment_t *adornment = &adornments->adornments[i];
@@ -346,13 +452,38 @@ static void plan_frame(const fsapp_snapshot_t *snapshot)
         }
         fsapp_frame_plan_adornment_t input = {};
         input.id = adornment->id;
-        input.surface =
-            adornment->place == FSAPP_ADORNMENT_IN_FRONT_OF_SURFACE ? adornment->surface : NULL;
         input.rectangle = {adornment->x, adornment->y, adornment->width, adornment->height};
         input.translucent = !adornment->opaque;
+        SDL_FRect part = {0.0f, 0.0f, 1.0f, 1.0f};
+        float opacity = 1.0f;
+        if (adornment->place != FSAPP_ADORNMENT_IN_FRONT_OF_EVERYTHING) {
+            // Attached: placed as its surface is drawn, with its surface's opacity; left out with
+            // its surface (not in the input) or when clipped away.
+            // A linear search for each attached adornment: there are a few of them.
+            int index = fsapp_frame_plan_find_surface(
+                g_frame.surfaces.data(), (int)g_frame.surfaces.size(), adornment->surface);
+            if (index == -1) {
+                continue;
+            }
+            const fsapp_snapshot_surface_t *surface = g_frame.snapshot_surfaces[index];
+            fsapp_frame_plan_placement_t placement = get_placement(surface);
+            fsapp_frame_plan_source_t whole = {0.0, 0.0, 1.0, 1.0};
+            fsapp_frame_plan_source_t source;
+            fsapp_frame_plan_rectangle_t pixels;
+            if (!fsapp_frame_plan_place_attached(&placement, &input.rectangle, &whole, &pixels,
+                                                 &source)) {
+                continue;
+            }
+            input.surface = adornment->surface;
+            input.behind = adornment->place == FSAPP_ADORNMENT_BEHIND_SURFACE;
+            input.rectangle = pixels;
+            part = {(float)source.x, (float)source.y, (float)source.width, (float)source.height};
+            // Streamed content is drawn opaque whatever its opacity.
+            opacity = surface->streamed ? 1.0f : surface->opacity;
+            input.translucent = input.translucent || opacity < 1.0f;
+        }
         g_frame.adornments.push_back(input);
-        g_frame.snapshot_adornments.push_back(adornment);
-        g_frame.adornment_textures.push_back(texture);
+        g_frame.planned_adornments.push_back({adornment, texture, part, opacity});
     }
 
     fsapp_frame_plan_input_t input = {};
@@ -409,7 +540,8 @@ static void set_filter(bool nearest)
 }
 
 // Draws the entries in their order, each at the depth of its place, with the step's state set:
-// surfaces and adornments with texture_program, the fill with the fill program.
+// surfaces and adornments with texture_program, the fill with the fill program and shadows with the
+// shadow program.
 static void draw_entries(const fsapp_snapshot_t *snapshot, const fsapp_frame_plan_entry_t *entries,
                          int count, fsapp_gldraw_program_t texture_program)
 {
@@ -418,8 +550,12 @@ static void draw_entries(const fsapp_snapshot_t *snapshot, const fsapp_frame_pla
     fsapp_gldraw_program_t begun = texture_program;
     for (int i = 0; i < count; i++) {
         const fsapp_frame_plan_entry_t *entry = &entries[i];
-        bool fill = entry->kind == FSAPP_FRAME_PLAN_FILL;
-        fsapp_gldraw_program_t program = fill ? FSAPP_GLDRAW_PROGRAM_FILL : texture_program;
+        fsapp_gldraw_program_t program = texture_program;
+        if (entry->kind == FSAPP_FRAME_PLAN_FILL) {
+            program = FSAPP_GLDRAW_PROGRAM_FILL;
+        } else if (entry->kind == FSAPP_FRAME_PLAN_SHADOW) {
+            program = FSAPP_GLDRAW_PROGRAM_SHADOW;
+        }
         if (!program_begun || program != begun) {
             if (program_begun) {
                 fsapp_gldraw_end_program();
@@ -446,20 +582,26 @@ static void draw_entries(const fsapp_snapshot_t *snapshot, const fsapp_frame_pla
             break;
         }
         case FSAPP_FRAME_PLAN_ADORNMENT: {
-            const fsapp_snapshot_adornment_t *adornment = g_frame.snapshot_adornments[entry->index];
-            GLuint texture = g_frame.adornment_textures[entry->index];
+            const planned_adornment &planned = g_frame.planned_adornments[entry->index];
+            const fsapp_snapshot_adornment_t *adornment = planned.adornment;
             if (program == FSAPP_GLDRAW_PROGRAM_TEXTURE_TRANSLUCENT) {
-                fsapp_gldraw_set_opacity(1.0f, false);
+                fsapp_gldraw_set_opacity(planned.opacity, adornment->opaque);
             }
             // The adornment's own filter.
-            glBindTexture(GL_TEXTURE_2D, texture);
+            glBindTexture(GL_TEXTURE_2D, planned.texture);
             set_filter(adornment->filter == FSAPP_ADORNMENT_FILTER_NEAREST);
-            fsapp_gldraw_draw_texture(texture, &rect, depth, NULL);
+            fsapp_gldraw_draw_texture(planned.texture, &rect, depth, &planned.part);
             break;
         }
         case FSAPP_FRAME_PLAN_FILL:
             fill_opaque(&rect, depth, g_frame.snapshot_surfaces[entry->index]->fill_color);
             break;
+        case FSAPP_FRAME_PLAN_SHADOW: {
+            fsapp_gldraw_shadow_t shadow =
+                get_drawn_shadow(g_frame.snapshot_surfaces[entry->index]);
+            fsapp_gldraw_draw_shadow(&rect, depth, &shadow);
+            break;
+        }
         }
     }
     if (program_begun) {
@@ -501,6 +643,31 @@ static void draw_translucent(const fsapp_snapshot_t *snapshot,
     draw_entries(snapshot, entries, count, FSAPP_GLDRAW_PROGRAM_TEXTURE_TRANSLUCENT);
 }
 
+// The background dots (if any), where no opaque entry was drawn: one quad over the window at the
+// far value with the depth test on with GL_LEQUAL, so that only the pixels that still have the
+// clear's depth get them, blended as the translucent entries are (the window's alpha stays 1),
+// without depth writes.
+static void draw_background_dots(const fsapp_snapshot_t *snapshot)
+{
+    const fsapp_background_dots_t *dots = &snapshot->window.background_dots;
+    if (dots->spacing <= 0 || dots->color.a == 0) {
+        return;
+    }
+    set_viewport(snapshot);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_FALSE);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glEnable(GL_BLEND);
+    fsapp_gl.BlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+    fsapp_gldraw_begin_program(FSAPP_GLDRAW_PROGRAM_DOTS, snapshot->window.pixel_width,
+                               snapshot->window.pixel_height);
+    SDL_FRect rect = {0.0f, 0.0f, (float)snapshot->window.pixel_width,
+                      (float)snapshot->window.pixel_height};
+    fsapp_gldraw_draw_dots(&rect, 1.0, dots);
+    fsapp_gldraw_end_program();
+}
+
 // -------------------------------------------------------------------------------------------------
 // The phases.
 
@@ -514,6 +681,7 @@ void fsapp_compositor_draw_below(const fsapp_snapshot_t *snapshot)
     set_entry_state(snapshot, false);
     draw_entries(snapshot, g_frame.steps.opaque, g_frame.steps.opaque_count,
                  FSAPP_GLDRAW_PROGRAM_TEXTURE_OPAQUE);
+    draw_background_dots(snapshot);
 
     // Step 2, translucent behind the emulation surface, back to front. Nothing is flushed before
     // the wait.

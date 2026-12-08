@@ -25,6 +25,11 @@ from uae.config.session import (
 )
 
 FLOPPY_DRIVES = range(4)
+# The swap list's places, the UAE options diskimage0 to diskimage19 (the core's MAX_SPARE_DRIVES).
+SWAP_LIST_SIZE = 20
+SWAP_LIST_KEYS = tuple(f"diskimage{index}" for index in range(SWAP_LIST_SIZE))
+# The options whose values are media paths: the floppy drives and the swap list.
+MEDIA_KEYS = frozenset([*(f"floppy{drive}" for drive in FLOPPY_DRIVES), *SWAP_LIST_KEYS])
 DRIVE_DISABLED = "-1"
 
 

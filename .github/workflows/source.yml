@@ -34,7 +34,7 @@ jobs:
       # and make dist names the tarball for it (fs-uae-<version>.tar.gz).
       - uses: actions/checkout@v7
 
-      # The SDL3 overlay (SDL3, SDL3_image and SDL3_ttf built by the env system into the env prefix,
+      # The SDL3 overlay (SDL3 and SDL3_image built by the env system into the env prefix,
       # .build/env/<triplet>), rebuilt only when the env system, the SDL3 recipes or the packages
       # prepare installs change. Saved right after it is built, so that a failing distcheck does
       # not throw it away.
@@ -51,8 +51,7 @@ jobs:
               'od-fs/build/env/linux.txt',
               'od-fs/build/env/scripts/**',
               'od-fs/build/env/packages/sdl3',
-              'od-fs/build/env/packages/sdl3_image',
-              'od-fs/build/env/packages/sdl3_ttf'
+              'od-fs/build/env/packages/sdl3_image'
             ) }}
 
       # Installs the build dependencies, and builds the SDL3 overlay unless it was restored.

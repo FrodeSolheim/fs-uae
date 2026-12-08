@@ -13,6 +13,14 @@ class Item:
         self.enabled = True
         self.data = data
         self.icon = icon
+        # A line between groups of items in a menu, never chosen (Item.separator).
+        self.is_separator = False
+
+    @classmethod
+    def separator(cls) -> Self:
+        item = cls("").set_enabled(False)
+        item.is_separator = True
+        return item
 
     # def disable(self) -> None:
     #     self.enabled = False

@@ -1,6 +1,7 @@
 """Where taken screenshots go: the global setting screenshots_output_dir (FS-UAE Launcher's key,
 shared with FS-UAE 3), handed to fsemu, which saves the screenshots. Not set, they go to the
-default screenshots directory, FS-UAE in the user's Pictures folder (fsemu-screenshotdir.h)."""
+default screenshots directory, Screenshots in the base directory (which fsuae gives fsemu at
+startup)."""
 
 from collections.abc import Callable
 

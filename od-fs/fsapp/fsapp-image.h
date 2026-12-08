@@ -29,6 +29,10 @@ fsapp_image_t *fsapp_image_load(const char *name);
 
 fsapp_image_t *fsapp_image_load_sized_svg(const char *name, int width, int height);
 
+// The image file's data in memory (PNG and the other formats SDL_image reads), decoded into a new
+// image, with one reference for the caller, or NULL if it cannot be decoded (SDL's error is set).
+fsapp_image_t *fsapp_image_create_from_data(const void *data, size_t size);
+
 // Tints the image's own pixels: every pixel that is not transparent gets the colour, its alpha
 // multiplied by the colour's alpha.
 void fsapp_image_tint(fsapp_image_t *image, uint8_t r, uint8_t g, uint8_t b, uint8_t a);

@@ -54,40 +54,56 @@ static void fsapp_image_finalize(void *object)
 
 // ----------------------------------------------------------------------------
 
-fsapp_image_t *fsapp_image_load(const char *name)
+// Wraps the surface in a new image, which takes it over, converted to 32-bit pixels with alpha
+// first if it has another format (palette and grey images), as images are drawn and tinted. NULL if
+// it cannot be converted (the surface is destroyed; SDL's error is set).
+static fsapp_image_t *fsapp_image_create_from_surface(SDL_Surface *surface)
 {
-    fsapp_image_t *image = FSAPP_UTIL_MALLOC0(fsapp_image_t);
-    fsapp_refable_init_with_finalizer(&image->refable, fsapp_image_finalize);
-
-    const char *path = name;
-    SDL_Surface *surface = IMG_Load(path);
-    if (!surface) {
-        fsapp_image_log_error("Could not load image %s: %s", path, SDL_GetError());
-        free(image);
-        return NULL;
+    if (surface->format != SDL_PIXELFORMAT_RGBA32 && surface->format != SDL_PIXELFORMAT_BGRA32) {
+        fsapp_image_log_debug("Converting pixel format 0x%x to RGBA32", surface->format);
+        SDL_Surface *converted = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_RGBA32);
+        SDL_DestroySurface(surface);
+        if (converted == NULL) {
+            return NULL;
+        }
+        surface = converted;
     }
-    image->surface = surface;
-
-    if (surface->format == SDL_PIXELFORMAT_RGBA32) {
-        // SDL_PIXELFORMAT_ABGR8888 on little endian machines
-        fsapp_image_log_debug("Pixel format RGBA32!\n");
-        // } else if (surface->format == SDL_PIXELFORMAT_ARGB32) {
-        //     printf("ARGB32!\n");
-    } else if (surface->format == SDL_PIXELFORMAT_BGRA32) {
-        // macOS ARM64?
-        fsapp_image_log_debug("Pixel format BGRA32!\n");
-    } else {
-        SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Pixel format (0x%x) is not RGBA32", surface->format);
-        fsapp_image_log_warning("Neither ARGB32 nor RGBA32!\n");
-    }
-
-    if (image->surface->pitch != image->surface->w * 4) {
+    if (surface->pitch != surface->w * 4) {
         SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Pitch is not width * 4");
     }
-
-    fsapp_image_log_debug("Loaded %s\n", name);
-
+    fsapp_image_t *image = FSAPP_UTIL_MALLOC0(fsapp_image_t);
+    fsapp_refable_init_with_finalizer(&image->refable, fsapp_image_finalize);
+    image->surface = surface;
     return image;
+}
+
+fsapp_image_t *fsapp_image_load(const char *name)
+{
+    SDL_Surface *surface = IMG_Load(name);
+    if (surface == NULL) {
+        fsapp_image_log_error("Could not load image %s: %s", name, SDL_GetError());
+        return NULL;
+    }
+    fsapp_image_t *image = fsapp_image_create_from_surface(surface);
+    if (image == NULL) {
+        fsapp_image_log_error("Could not convert image %s: %s", name, SDL_GetError());
+        return NULL;
+    }
+    fsapp_image_log_debug("Loaded %s\n", name);
+    return image;
+}
+
+fsapp_image_t *fsapp_image_create_from_data(const void *data, size_t size)
+{
+    SDL_IOStream *stream = SDL_IOFromConstMem(data, size);
+    if (stream == NULL) {
+        return NULL;
+    }
+    SDL_Surface *surface = IMG_Load_IO(stream, true);
+    if (surface == NULL) {
+        return NULL;
+    }
+    return fsapp_image_create_from_surface(surface);
 }
 
 static void fsapp_image_free_svg_data(void *data)
@@ -353,6 +369,23 @@ static PyObject *fsapp_image_python_load(PyObject *self, PyObject *args)
     return capsule;
 }
 
+// _fsapp_image.load_data(data): an image decoded from a file's data in memory (any object with the
+// buffer protocol).
+static PyObject *fsapp_image_python_load_data(PyObject *self, PyObject *args)
+{
+    Py_buffer data;
+    if (!PyArg_ParseTuple(args, "y*:load_data", &data)) {
+        return NULL;
+    }
+    fsapp_image_t *image = fsapp_image_create_from_data(data.buf, (size_t)data.len);
+    PyBuffer_Release(&data);
+    if (image == NULL) {
+        PyErr_Format(PyExc_RuntimeError, "Could not decode the image: %s", SDL_GetError());
+        return NULL;
+    }
+    return PyCapsule_New(image, "fsapp_image_t", fsapp_image_python_destructor);
+}
+
 static PyObject *fsapp_image_python_load_sized_svg(PyObject *self, PyObject *args)
 {
     const char *name;
@@ -605,6 +638,7 @@ static PyMethodDef fsapp_image_python_methods[] = {
     {"create", fsapp_image_python_create, METH_VARARGS, "..."},
     {"get_pixels", fsapp_image_python_get_pixels, METH_VARARGS, "..."},
     {"load", fsapp_image_python_load, METH_VARARGS, "..."},
+    {"load_data", fsapp_image_python_load_data, METH_VARARGS, "..."},
     {"load_sized_svg", fsapp_image_python_load_sized_svg, METH_VARARGS, "..."},
     {"tint", fsapp_image_python_tint, METH_VARARGS, "..."},
     {"get_size", fsapp_image_python_get_size, METH_VARARGS, "..."},

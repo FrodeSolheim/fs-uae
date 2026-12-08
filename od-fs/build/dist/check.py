@@ -9,7 +9,7 @@ with 1 and a list of what is wrong if any check fails. The dist entry script (di
 directory) runs it on the archive as its last step; it can also be run by hand. Only the Python
 standard library is used, and nothing in the dist is run, so a dist for another platform can be
 checked too. A .dmg is mounted read-only with hdiutil (dmg.py), which only a Mac has. With
---symbols, the symbols archive made next to the dist (FS-UAE-<version>-<triplet>-symbols.tar.xz,
+--symbols, the symbols archive made next to the dist (FS-UAE_<version>_<triplet>_symbols.tar.xz,
 with the debug symbols of FS-UAE's executable) is checked against the dist's executable too. With
 --with-sentry, the dist must have the crash reporting SDK's helper (a dist built with the SDK).
 
@@ -61,14 +61,15 @@ MACOS = "macOS"
 
 ARCHIVE_EXTENSIONS = {LINUX: ".tar.xz", WINDOWS: ".zip", MACOS: ".dmg"}
 
-# What the symbols archive next to a dist has after FS-UAE-<version>-<triplet> (every platform).
-SYMBOLS_SUFFIX = "-symbols.tar.xz"
+# What the symbols archive next to a dist has after FS-UAE_<version>_<triplet> (every platform).
+SYMBOLS_SUFFIX = "_symbols.tar.xz"
 
 # The directories in od-fs/Resources that FS-UAE uses at run time, which every dist has in its
-# resources directory: fonts and images for the GUI, the files a WHDLoad archive needs (WHDLoad,
-# uae-configuration, SKick) and the icons. The source tarball and "make install" (Makefile.am) have
-# them too, which od-fs/tests/build/test_install.py checks against this list.
-RESOURCE_DIRS = ["Fonts", "Images", "WHDLoad", "UAE", "SKick", "src/svg", "svg-custom"]
+# resources directory: fonts and images for the GUI, FS-UAE's own icon (Icons, made by od-fs/icon),
+# the files a WHDLoad archive needs (WHDLoad, uae-configuration, SKick) and the SVG icons. The
+# source tarball and "make install" (Makefile.am) have them too, which
+# od-fs/tests/build/test_install.py checks against this list.
+RESOURCE_DIRS = ["Fonts", "Icons", "Images", "WHDLoad", "UAE", "SKick", "src/svg", "svg-custom"]
 
 # The Python minor version every dist bundles (3.14), so that the dists can share
 # Python/FS-UAE.zip. The env recipe (Linux, macOS) and the MSYS2 snapshot (Windows) pin the version.
@@ -138,6 +139,12 @@ MACOS_INFO_PLIST = "FS-UAE.app/Contents/Info.plist"
 # The executable's dSYM (in the symbols archive, next to the app) and its DWARF file.
 MACOS_DSYM = "FS-UAE.app.dSYM"
 MACOS_DSYM_DWARF = f"{MACOS_DSYM}/Contents/Resources/DWARF/FS-UAE"
+# The app icon in the app's Resources, as the build compiles it (od-fs/build/macos/app-icon.sh),
+# by the Info.plist keys that name it: the Icon Composer icon in Assets.car (macOS 26 and later)
+# and the flattened copy for older macOS.
+MACOS_ICON_NAME = "FS-UAE"
+MACOS_ICON_FILE = "FS-UAE.icns"
+MACOS_ASSET_CATALOG = "Assets.car"
 # The app category in Info.plist: a game, so that macOS 14 and later turn on Game Mode when the
 # app is fullscreen.
 MACOS_APP_CATEGORY = "public.app-category.games"
@@ -341,7 +348,7 @@ class Dist:
             return None
         extension = ARCHIVE_EXTENSIONS[self.os]
         match = re.fullmatch(
-            rf"FS-UAE-({VERSION_PATTERN})-" + re.escape(self.triplet) + re.escape(extension),
+            rf"FS-UAE_({VERSION_PATTERN})_" + re.escape(self.triplet) + re.escape(extension),
             self.archive_name,
         )
         return match.group(1) if match else None
@@ -466,7 +473,7 @@ def load_dmg(stack: contextlib.ExitStack, path: Path, dist: Dist) -> None:
 
 
 def check_archive_name(dist: Dist) -> None:
-    """The archive is named FS-UAE-<version>-<triplet>.<extension for the platform>, where the
+    """The archive is named FS-UAE_<version>_<triplet>.<extension for the platform>, where the
     version is that of a tag build or of another build (see VERSION_PATTERN)."""
     if dist.archive_name is None:
         return
@@ -474,7 +481,7 @@ def check_archive_name(dist: Dist) -> None:
         dist.version is not None and dist.archive_version != dist.version
     ):
         extension = ARCHIVE_EXTENSIONS[dist.os]
-        expected = f"FS-UAE-{dist.version or '<version>'}-{dist.triplet}{extension}"
+        expected = f"FS-UAE_{dist.version or '<version>'}_{dist.triplet}{extension}"
         dist.fail(f"Wrong archive name: {dist.archive_name} (expected {expected})")
 
 
@@ -553,7 +560,11 @@ def check_layout(dist: Dist) -> None:
         f"{dist.python_dir}/FS-UAE.zip",
     ]
     if dist.os == MACOS:
-        required_files += [MACOS_INFO_PLIST, f"{dist.resources_dir}/FS-UAE.icns"]
+        required_files += [
+            MACOS_INFO_PLIST,
+            f"{dist.resources_dir}/{MACOS_ICON_FILE}",
+            f"{dist.resources_dir}/{MACOS_ASSET_CATALOG}",
+        ]
     for name in RESOURCE_DIRS:
         required_dirs.append(f"{dist.resources_dir}/{name}")
 
@@ -917,9 +928,10 @@ def check_macos_dmg(dist: Dist) -> None:
 
 
 def check_macos_info_plist(dist: Dist) -> None:
-    """The app's Info.plist names the executable, its category is games (for Game Mode), and its
-    bundle versions are the dist version's numbers (<major>.<minor>.<revision>, the most macOS
-    takes there; the -dev part of a dist version is left out)."""
+    """The app's Info.plist names the executable and the app icon (in Assets.car and the .icns
+    file), its category is games (for Game Mode), and its bundle versions are the dist version's
+    numbers (<major>.<minor>.<revision>, the most macOS takes there; the -dev part of a dist
+    version is left out)."""
     if dist.os != MACOS:
         return
     path = MACOS_INFO_PLIST
@@ -938,6 +950,12 @@ def check_macos_info_plist(dist: Dist) -> None:
         dist.fail(
             f"{path} has CFBundleExecutable {info.get('CFBundleExecutable')}, not {executable}"
         )
+    for key, expected_value in [
+        ("CFBundleIconName", MACOS_ICON_NAME),
+        ("CFBundleIconFile", MACOS_ICON_FILE),
+    ]:
+        if info.get(key) != expected_value:
+            dist.fail(f"{path} has {key} {info.get(key)}, not {expected_value}")
     category = info.get("LSApplicationCategoryType")
     if category != MACOS_APP_CATEGORY:
         dist.fail(f"{path} has LSApplicationCategoryType {category}, not {MACOS_APP_CATEGORY}")
@@ -1227,7 +1245,7 @@ def check_python_packages(dist: Dist) -> None:
 
 
 def check_symbols(dist: Dist) -> None:
-    """The symbols archive (--symbols) is named for the dist, FS-UAE-<version>-<triplet>-symbols
+    """The symbols archive (--symbols) is named for the dist, FS-UAE_<version>_<triplet>_symbols
     .tar.xz, and has the debug symbols of the dist's executable and helper (see check_linux_symbols,
     check_macos_symbols and check_windows_symbols)."""
     symbols = dist.symbols
@@ -1237,11 +1255,11 @@ def check_symbols(dist: Dist) -> None:
         dist.fail(f"Symbols archive: {failure}")
     version = dist.version or dist.archive_version
     match = re.fullmatch(
-        rf"FS-UAE-({VERSION_PATTERN})-" + re.escape(dist.triplet) + re.escape(SYMBOLS_SUFFIX),
+        rf"FS-UAE_({VERSION_PATTERN})_" + re.escape(dist.triplet) + re.escape(SYMBOLS_SUFFIX),
         dist.symbols_name or "",
     )
     if match is None or (version is not None and match.group(1) != version):
-        expected = f"FS-UAE-{version or '<version>'}-{dist.triplet}{SYMBOLS_SUFFIX}"
+        expected = f"FS-UAE_{version or '<version>'}_{dist.triplet}{SYMBOLS_SUFFIX}"
         dist.fail(f"Wrong symbols archive name: {dist.symbols_name} (expected {expected})")
     if dist.os == LINUX:
         check_linux_symbols(dist, symbols)
@@ -1470,7 +1488,7 @@ def main() -> int:
     parser.add_argument(
         "--symbols",
         type=Path,
-        help="the symbols archive made next to the dist (FS-UAE-<version>-<triplet>-symbols"
+        help="the symbols archive made next to the dist (FS-UAE_<version>_<triplet>_symbols"
         ".tar.xz), checked against the dist's executable",
     )
     parser.add_argument(

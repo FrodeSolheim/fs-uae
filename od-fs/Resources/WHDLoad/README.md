@@ -14,6 +14,6 @@ FS-UAE Launcher installs a few more files for WHDLoad games (`binaries` and `sup
 - `Devs/Kickstarts/*.RTB`: the Kickstart relocation tables WHDLoad combines with the user's own Kickstart ROM images; see `../SKick/skick346.lha`.
 - `C/OSEmu.400` (from JST): left out here, since the WHDLoad documentation does not require it, and only some old slaves use it.
 
-## License
+## Licence
 
-WHDLoad is copyright 1995-2019 by Bert Jahn. From its license: "Commercial use is only allowed with an explicit, written permission by the author. It is strictly prohibited to modify any part of the WHDLoad package, except the source files which may be modified for reuse. Redistributing is only allowed if it is absolutely free of charge."
+WHDLoad is copyright 1995–2019 by Bert Jahn. From its licence: "Commercial use is only allowed with an explicit, written permission by the author. It is strictly prohibited to modify any part of the WHDLoad package, except the source files which may be modified for reuse. Redistributing is only allowed if it is absolutely free of charge."

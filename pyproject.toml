@@ -24,24 +24,27 @@ enable_error_code = ["truthy-bool"]
 # Check what a fresh checkout has (as lint.yml does), not ignored files such as od-fs/Libs.
 exclude_gitignore = true
 # For scripts outside od-fs/Python that import its packages, for the tests that import the test
-# tiers module (od-fs/tests/tiers.py), and for the WHDLoad smoke test (checked in a run of its own)
-# that imports the PNG reader (od-fs/build/dist/png_reader.py), as they do with sys.path.
-mypy_path = "od-fs/Python:od-fs/tests:od-fs/build/dist"
+# tiers module (od-fs/tests/tiers.py), for the WHDLoad smoke test (checked in a run of its own)
+# that imports the PNG reader (od-fs/build/dist/png_reader.py), and for the icons test that imports
+# the icon generator (od-fs/icon/make_icons.py), as they do with sys.path.
+mypy_path = "od-fs/Python:od-fs/tests:od-fs/build/dist:od-fs/icon"
 exclude = [
     "(^|/)\\.attic/",
     "od-fs/Python/sdl3",
-    # Third-party and upstream WinUAE code (also excluded from ruff below).
-    "^od-fs/3rdparty/",
+    # Third-party and upstream WinUAE code (also excluded from ruff below). In od-fs/3rdparty,
+    # only lhafile's tests are third-party Python: amitools/update.py is FS-UAE's own.
+    "^od-fs/3rdparty/lhafile/",
+    "^od-fs/Python/amitools/",
     "^od-fs/Python/lhafile/",
     "^tools/[^/]*\\.py$",
     # A second module named smoke (with od-fs/build/dist/smoke.py), which mypy cannot check in the
     # same run: od-fs/build/lint checks it in a run of its own.
     "^od-fs/tests/whdload-smoke/",
-    # Scripts that had type errors when lint.yml started checking the whole tree (ticket 17), by
-    # path, since their module names (settings, standalone, update) say nothing; see the
+    # Scripts that had type errors when lint.yml started checking the whole tree, by path,
+    # since their module names (settings, standalone, update) say nothing; see the
     # ignore_errors list below for modules. od-fs/build/dist/macos/settings.py is a dmgbuild
-    # settings file, run with "defines" given. docs/scripts/update.py is the public repository's
-    # copy of od-fs/Docs/old/scripts/update.py.
+    # settings file, run with "defines" given. docs/scripts/update.py, which FrodeSolheim/fs-uae
+    # has, is a copy of od-fs/Docs/old/scripts/update.py.
     "^od-fs/build/dist/macos/settings\\.py$",
     "^od-fs/build/scripts/standalone\\.py$",
     "^od-fs/Docs/old/scripts/update\\.py$",
@@ -71,21 +74,35 @@ module = [
     "fsgui.image",
     "fsgui.internal.api",
     "fsgui.internal.surface",
+    "fsgui.keys",
     "fsgui.menubutton",
     "fsgui.reactive",
     "fsgui.resources",
     "fsgui.scale",
+    "fsuae.adfviewer.*",
     "fsuae.configrows",
     "fsuae.crashreporter",
     "fsuae.crashreportsettings",
     "fsuae.crashupload",
     "fsuae.envelopes",
     "fsuae.files",
+    "fsuae.filemanager",
     "fsuae.gui.inputgrabnotification",
+    "fsuae.gui.warningviews",
     "fsuae.hardware",
     "fsuae.launches",
     "fsuae.messages",
+    "fsuae.mt32warning",
+    "fsuae.multiview.glowicons",
+    "fsuae.multiview.icon",
+    "fsuae.multiview.iconmodel",
+    "fsuae.multiview.iconview",
+    "fsuae.multiview.newicons",
+    "fsuae.multiview.pixels",
+    "fsuae.multiview.planar",
+    "fsuae.multiview.pngicon",
     "fsuae.portdevices",
+    "fsuae.rp9.*",
     "fsuae.rundirectory",
     "fsuae.services.reportservice",
     "fsuae.services.settingsservice",
@@ -93,12 +110,18 @@ module = [
     "fsuae.startconfig",
     "fsuae.testoptions",
     "fsuae.uaeconfigservice",
+    "fsuae.warningservice",
     "fsuae.whdload.*",
     "gen_surface_enums",
+    "glowiconbuilder",
+    "iconbuilder",
     "module_order",
+    "newiconsbuilder",
     "png_reader",
+    "pngiconbuilder",
     "reportruns",
     "run",
+    "test_backslashes",
     "test_base_directory",
     "test_checkbox",
     "test_command_channel",
@@ -120,7 +143,12 @@ module = [
     "test_floppies",
     "test_floppies_tab",
     "test_floppies_tab_runs",
+    "test_glowicons",
+    "test_glowicons_amiga_forever",
+    "test_glowicons_window",
     "test_https",
+    "test_icon",
+    "test_icon_amiga_forever",
     "test_image",
     "test_imports",
     "test_launches",
@@ -134,7 +162,12 @@ module = [
     "test_modified_mark",
     "test_module_order",
     "test_navigation",
+    "test_newicons",
+    "test_newicons_amiga_forever",
+    "test_newicons_window",
     "test_pixels",
+    "test_png_icon",
+    "test_png_icon_runs",
     "test_port_device_runs",
     "test_port_devices",
     "test_port_rows",
@@ -143,9 +176,11 @@ module = [
     "test_report",
     "test_report_routing",
     "test_reports",
+    "test_root",
     "test_routing",
     "test_rows",
     "test_rows_in_window",
+    "test_save_to_another_folder",
     "test_scale",
     "test_sdl_values",
     "test_session_window",
@@ -169,6 +204,8 @@ module = [
     "tiers",
     "trace_summary",
     "uae.config.*",
+    # od-fs/3rdparty/amitools/update.py
+    "update",
     "windowstubs",
 ]
 disallow_any_generics = true
@@ -185,13 +222,13 @@ strict_equality = true
 extra_checks = true
 
 # Modules without type information: lzhlib is lhafile's C extension, built by the WHDLoad tests
-# (od-fs/tests/whdload/build_lzhlib.py); PIL (Pillow) is not a development dependency, and only the
-# icon script (icon/images_to_ico.py) uses it.
+# (od-fs/tests/whdload/build_lzhlib.py); PIL (Pillow) and icnsutil are not development dependencies,
+# and only the icon scripts (icon/images_to_ico.py, od-fs/icon/make_icons.py) use them.
 [[tool.mypy.overrides]]
-module = ["lzhlib", "PIL", "PIL.*"]
+module = ["lzhlib", "PIL", "PIL.*", "icnsutil"]
 ignore_missing_imports = true
 
-# Modules that had type errors when lint.yml started checking the whole tree (ticket 17): their
+# Modules that had type errors when lint.yml started checking the whole tree: their
 # errors are not reported, so that the check passes and catches new errors everywhere else. Remove
 # a module from the list when its errors are fixed, and never add one
 # (docs/adr/0003-fully-typed-python.md). Scripts with errors are excluded by path above.
@@ -204,7 +241,6 @@ module = [
     "fsgui.window",
     "fsuae.gui.notificationservice",
     "fsuae.roms.rommanagerwindow",
-    "fsuae.vfs.vfsicon",
 ]
 ignore_errors = true
 
@@ -219,8 +255,10 @@ exclude = [
     "stuff",
     "util",
     # Third-party and upstream WinUAE code: not formatted or linted here, so that it stays as it is
-    # upstream (also excluded from mypy above).
-    "od-fs/3rdparty",
+    # upstream (also excluded from mypy above). In od-fs/3rdparty, only lhafile's tests are
+    # third-party Python: amitools/update.py is FS-UAE's own.
+    "od-fs/3rdparty/lhafile",
+    "od-fs/Python/amitools",
     "od-fs/Python/lhafile",
     "tools/*.py",
 ]

@@ -15,6 +15,8 @@ class FontWeight(Enum):
     MEDIUM = 500
     SEMI_BOLD = 600
     BOLD = 700
+    EXTRA_BOLD = 800
+    BLACK = 900
 
 
 class Font:
@@ -22,6 +24,8 @@ class Font:
     MEDIUM = FontWeight.MEDIUM
     SEMI_BOLD = FontWeight.SEMI_BOLD
     BOLD = FontWeight.BOLD
+    EXTRA_BOLD = FontWeight.EXTRA_BOLD
+    BLACK = FontWeight.BLACK
 
     # def __init__(self, font):
     #     self._font = font
@@ -33,17 +37,20 @@ class Font:
         weight: FontWeight = FontWeight.NORMAL,
         *,
         letter_spacing: float = 0,
+        hinting: bool = True,
     ):
         """size is in design units: the font is loaded at size times the scale, in pixels. The
         font is the variable font <name>Variable.ttf or <name>[<axes>].ttf in the fonts directories,
         at the weight and with size as its optical size, or else the file <name>-<weight>.ttf; name
         can start with a subdirectory ("Inter/Inter" for Inter/InterVariable.ttf); "UI" is the UI's
         font. letter_spacing, in ems (as CSS's), is added between the characters of the font's
-        text."""
+        text. Without hinting, the glyphs keep their outlines' heights instead of being fitted
+        to the pixel grid, where neighbouring sizes can get the same height."""
         self.name = name
         self.size = size
         self.weight = weight
         self.letter_spacing = letter_spacing
+        self.hinting = hinting
 
     @property
     def font(self) -> LoadedFont:
@@ -57,6 +64,7 @@ class Font:
             self.weight,
             optical_size=self.size,
             letter_spacing=self.letter_spacing * size,
+            hinting=self.hinting,
         )
 
     # FIXME: Remove alias?

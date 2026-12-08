@@ -161,6 +161,23 @@ AS_IF([test -n "$SOURCE_DATE_EPOCH"], [
 ])
 AC_SUBST([FSUAE_BUILD_DATE])
 
+# FSUAE_PRERELEASE is the stage of FS-UAE's development that the title bar shows in a pill after
+# the app's name ("alpha" shows ALPHA), or "none" for no pill. It is FS-UAE 5's stage as a whole,
+# releases included (5.0.x are alpha releases), not the version's: the maintainer changes the
+# default here when the stage changes (to "beta", then "none" for a stable release). It goes into
+# od-fs/fsuae-build.h as FSUAE_BUILD_PRERELEASE, empty for "none".
+AC_ARG_VAR([FSUAE_PRERELEASE],
+    [the development stage FS-UAE shows after its name (alpha, beta), or none (default: alpha)])
+AS_IF([test -z "$FSUAE_PRERELEASE"], [FSUAE_PRERELEASE="alpha"])
+case "$FSUAE_PRERELEASE" in
+    *[[!a-z]]*)
+        AC_MSG_ERROR([FSUAE_PRERELEASE ($FSUAE_PRERELEASE) may only have lowercase letters])
+        ;;
+esac
+AS_IF([test "$FSUAE_PRERELEASE" = none], [FSUAE_BUILD_PRERELEASE=""],
+    [FSUAE_BUILD_PRERELEASE="$FSUAE_PRERELEASE"])
+AC_SUBST([FSUAE_BUILD_PRERELEASE])
+
 # The other programs
 
 AC_PROG_CC
@@ -1158,6 +1175,7 @@ echo "Configuration summary for FS-UAE:"
 echo ""
 echo "  Version:           $FSUAE_VERSION"
 echo "  Origin:            $FSUAE_BUILD_ORIGIN"
+echo "  Pre-release:       $FSUAE_PRERELEASE"
 echo "  Commit:            $FSUAE_BUILD_COMMIT"
 echo "  Build environment: $FSUAE_BUILD_ENVIRONMENT"
 echo "  Building for OS:   $host_os (\"$OS_NAME\")"

@@ -17,6 +17,8 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_opengl.h>
 
+#include "fsapp-window.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -32,6 +34,10 @@ typedef enum fsapp_gldraw_program {
     // Draws part of streamed content's texture into its picture rectangle and writes alpha 1
     // (fsapp_gldraw_draw_texture_part).
     FSAPP_GLDRAW_PROGRAM_STREAMED,
+    // Draws the background dots (fsapp_gldraw_draw_dots), premultiplied, transparent between them.
+    FSAPP_GLDRAW_PROGRAM_DOTS,
+    // Draws a shadow (fsapp_gldraw_draw_shadow), premultiplied, nothing inside its surface's box.
+    FSAPP_GLDRAW_PROGRAM_SHADOW,
     FSAPP_GLDRAW_PROGRAM_COUNT
 } fsapp_gldraw_program_t;
 
@@ -74,6 +80,37 @@ void fsapp_gldraw_draw_texture_part(GLuint texture, const SDL_FRect *rect, doubl
 // as given: premultiplied for a translucent fill), with the fill program begun.
 void fsapp_gldraw_fill_rectangle(const SDL_FRect *rect, double depth, float r, float g, float b,
                                  float a);
+
+// Draw the background dots (fsapp-window.h) into the rectangle (as for fsapp_gldraw_draw_texture),
+// with the dots program begun: each pixel gets the dot colour, premultiplied, times the part of it
+// that the nearest dot covers (a one-pixel smooth edge), so that the step's blending puts them on
+// what is drawn. dots->spacing must be at least 1.
+void fsapp_gldraw_draw_dots(const SDL_FRect *rect, double depth,
+                            const fsapp_background_dots_t *dots);
+
+// A shadow as it is drawn, in pixels with sub-pixel edges, y down (fsapp_gldraw_draw_shadow).
+typedef struct fsapp_gldraw_shadow {
+    // The box it is cast from.
+    SDL_FRect box;
+    // The surface's box: nothing of the shadow is drawn inside it.
+    SDL_FRect inside;
+    // The radii of the inside box's corners: top left, top right, bottom right, bottom left.
+    float inside_radii[4];
+    // The Gaussian's standard deviation.
+    float sigma;
+    // The radius of the box's corners (0: square).
+    float corner_radius;
+    // The colour, premultiplied, components 0 to 1.
+    float colour[4];
+} fsapp_gldraw_shadow_t;
+
+// Draw a shadow into the rectangle (as for fsapp_gldraw_draw_texture), with the shadow program
+// begun: each pixel gets the colour times the part of a Gaussian centred on the pixel's centre
+// that lies in the box, its corners rounded (square: exact; rounded: integrated down in steps, an
+// approximation); pixels whose centres are inside the inside box get nothing (their fragments are
+// discarded).
+void fsapp_gldraw_draw_shadow(const SDL_FRect *rect, double depth,
+                              const fsapp_gldraw_shadow_t *shadow);
 
 // End drawing with the program begun: set the depth range back to 0 to 1, unuse the program,
 // disable the attribute array and unbind the vertex buffer.

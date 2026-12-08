@@ -21,6 +21,8 @@
 #include "uae/fs.h"
 #include "uae/uae.h" // libamiga
 
+#include "fsemu-frame.h"
+#include "fsemu-quit.h"
 #include "fsuae-floppy.h"
 #include "fsuae-report.h"
 
@@ -43,9 +45,39 @@ static bool floppysetwriteprotect(int n, bool writeprotected)
 
 static fsapp_channel_t *g_channel;
 
+// fsuae_messages_session_t: written on the emulation thread, read on any thread.
+static SDL_AtomicInt g_session;
+// fsemu has been told that the session has ended (fsuae_messages_on_session_ended), until the next
+// session starts. Emulation thread only.
+static bool g_session_ended;
+
+// Where a message is handled: before the first session (the early messages), at a frame boundary,
+// or between sessions (uae_fs_wait_between_sessions).
+typedef enum {
+    FSUAE_MESSAGES_BEFORE_FIRST_SESSION,
+    FSUAE_MESSAGES_AT_FRAME_BOUNDARY,
+    FSUAE_MESSAGES_BETWEEN_SESSIONS,
+} fsuae_messages_handled_at_t;
+
+// How long the wait between sessions sleeps at most before it looks for a quit request again, in
+// case nothing wakes it.
+#define FSUAE_MESSAGES_WAIT_NS SDL_MS_TO_NS(100)
+
 void fsuae_messages_set_channel(fsapp_channel_t *channel)
 {
     g_channel = channel;
+}
+
+fsuae_messages_session_t fsuae_messages_get_session(void)
+{
+    return (fsuae_messages_session_t)SDL_GetAtomicInt(&g_session);
+}
+
+void fsuae_messages_wake(void)
+{
+    if (g_channel != NULL) {
+        fsapp_channel_wake(g_channel);
+    }
 }
 
 // Parses the "<launch>\n<request>\n" that a command which can be a request starts with; returns
@@ -192,10 +224,67 @@ static void fsuae_messages_write_protect(const char *data)
                                "The write protection of DF%ld's disk cannot be changed", drive);
 }
 
-// Handles a command. At the frame boundary (not early), a restart with a newer one behind it in the
-// queue is skipped: only the newest would run, and Python's current launch is already the newer.
-static void fsuae_messages_handle_message(int type, const char *data, bool early)
+// Handles the stop command at the frame boundary: <launch>.
+static void fsuae_messages_stop(const char *data)
 {
+    char *end = NULL;
+    long launch = SDL_strtol(data, &end, 10);
+    if (end == data || *end != '\0' || launch <= 0 || launch > SDL_MAX_SINT32) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "A stop command without a launch number, ignored");
+        return;
+    }
+    if (fsuae_messages_get_session() == FSUAE_MESSAGES_SESSION_STOPPING) {
+        SDL_Log("Stop of launch %ld ignored: the session is stopping", launch);
+        return;
+    }
+    if (launch != uae_fs_current_launch()) {
+        // Python stops only the launch it started, and the start and stop messages come in order
+        // on this channel, so this is not expected: Python only learns of it when the stop times
+        // out.
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Stop of launch %ld ignored: the session is launch %d's", launch,
+                    uae_fs_current_launch());
+        return;
+    }
+    SDL_SetAtomicInt(&g_session, FSUAE_MESSAGES_SESSION_STOPPING);
+    SDL_Log("Stopping launch %ld's session (stop command)", launch);
+    uae_fs_stop_session();
+}
+
+// FSUAE_TEST_STOP_DELAY=<ms> (for od-fs/tests/lifecycle): holds the stopped event back that long
+// after the session's shutdown, with the session stopping, so that a test can see it stopping (or
+// a stop that does not end). A quit request ends the delay.
+static void fsuae_messages_test_stop_delay(void)
+{
+    const char *value = SDL_getenv("FSUAE_TEST_STOP_DELAY");
+    int delay_ms = value != NULL ? SDL_atoi(value) : 0;
+    if (delay_ms <= 0) {
+        return;
+    }
+    SDL_Log("Test stop delay: %d ms (FSUAE_TEST_STOP_DELAY)", delay_ms);
+    int64_t end_ns = (int64_t)SDL_GetTicksNS() + (int64_t)SDL_MS_TO_NS(delay_ms);
+    while ((int64_t)SDL_GetTicksNS() < end_ns && !fsemu_quit_check()) {
+        SDL_Delay(10);
+    }
+}
+
+// Handles a command. A start message is handled only when there is no session (early or between
+// sessions); at the frame boundary, it is ignored. Not early, a start message with a newer one
+// behind it in the queue is skipped: only the newest would run, and Python's current launch is
+// already the newer. Between sessions, only the messages that need no session are handled.
+static void fsuae_messages_handle_message(int type, const char *data,
+                                          fsuae_messages_handled_at_t at)
+{
+    if (at == FSUAE_MESSAGES_BETWEEN_SESSIONS && type != FSUAE_MESSAGES_RESTART_WITH_CONFIG &&
+        type != FSUAE_MESSAGES_ADD_ROM) {
+        SDL_Log("Message type %d dropped: no session runs", type);
+        return;
+    }
+    if (type == FSUAE_MESSAGES_STOP) {
+        fsuae_messages_stop(data);
+        return;
+    }
     if (type == FSUAE_MESSAGES_SET_OPTION) {
         fsuae_messages_set_option(data);
         return;
@@ -220,7 +309,13 @@ static void fsuae_messages_handle_message(int type, const char *data, bool early
                         "A restart message without a launch number, ignored");
             return;
         }
-        if (!early &&
+        if (at == FSUAE_MESSAGES_AT_FRAME_BOUNDARY) {
+            bool stopping = fsuae_messages_get_session() == FSUAE_MESSAGES_SESSION_STOPPING;
+            SDL_Log("Start of launch %ld ignored: %s", launch,
+                    stopping ? "the session is stopping" : "a session runs");
+            return;
+        }
+        if (at != FSUAE_MESSAGES_BEFORE_FIRST_SESSION &&
             fsapp_channel_has_message_of_type(g_channel, FSUAE_MESSAGES_RESTART_WITH_CONFIG)) {
             SDL_Log("Restart with launch %ld's configuration skipped: a newer one is queued",
                     launch);
@@ -241,6 +336,8 @@ static void fsuae_messages_handle_message(int type, const char *data, bool early
         g_file_set_contents(temp_path, config, -1, NULL);
 
         SDL_Log("Restart with launch %ld's configuration", launch);
+        SDL_SetAtomicInt(&g_session, FSUAE_MESSAGES_SESSION_ACTIVE);
+        g_session_ended = false;
         uae_fs_restart_with_launch(temp_path, (int)launch, base.c_str());
 
         // FIXME: Can't remove config just yet
@@ -287,7 +384,7 @@ void fsuae_messages_process_early(void)
         if (type == FSUAE_MESSAGES_EARLY_STOP) {
             break;
         }
-        fsuae_messages_handle_message(type, data, true);
+        fsuae_messages_handle_message(type, data, FSUAE_MESSAGES_BEFORE_FIRST_SESSION);
     }
 }
 
@@ -302,7 +399,46 @@ void fsuae_messages_process(void)
             break;
         }
         SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "[CHANNEL] Received message type %d", type);
-        fsuae_messages_handle_message(type, data, false);
+        fsuae_messages_handle_message(type, data, FSUAE_MESSAGES_AT_FRAME_BOUNDARY);
     }
     fsuae_messages_fill_outcome_values();
+}
+
+void fsuae_messages_on_session_ended(void)
+{
+    if (!g_session_ended) {
+        g_session_ended = true;
+        fsemu_frame_on_session_ended();
+    }
+}
+
+void uae_fs_wait_between_sessions(int launch)
+{
+    SDL_assert(g_channel != NULL);
+
+    // As after the core's last session (amiga_main).
+    fflush(NULL);
+    // The main loop's no-session mode: the session's picture is dropped and fsemu's pacer cleared,
+    // until the next session's first frame.
+    fsuae_messages_on_session_ended();
+    fsuae_messages_test_stop_delay();
+    SDL_SetAtomicInt(&g_session, FSUAE_MESSAGES_SESSION_STOPPED);
+    fsuae_report_add_stopped(launch);
+    fsuae_report_send_events();
+
+    SDL_Log("Waiting for the next start");
+    int type;
+    const char *data;
+    while (!fsemu_quit_check()) {
+        if (!fsapp_channel_get_next_message(g_channel, &type, &data)) {
+            fsapp_channel_wait(g_channel, FSUAE_MESSAGES_WAIT_NS);
+            continue;
+        }
+        SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "[CHANNEL] Received message type %d", type);
+        fsuae_messages_handle_message(type, data, FSUAE_MESSAGES_BETWEEN_SESSIONS);
+        if (fsuae_messages_get_session() == FSUAE_MESSAGES_SESSION_ACTIVE) {
+            return;
+        }
+    }
+    SDL_Log("Quit requested between sessions");
 }

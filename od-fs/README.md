@@ -19,25 +19,25 @@ FS-UAE 5 further enhances this with:
 - A mouse/keyboard interface, no longer just a couch-friendly UI.
 - (Soon) Emulation based on WinUAE 6.x emulation code.
 
-The (current) limitations - will have to be reimplemented over time:
+The (current) limitations – will have to be reimplemented over time:
 
-- Almost no configurability (yet) - no settings to speak of. What you see is what you get (this will change, of course).
+- Almost no configurability (yet) – no settings to speak of. What you see is what you get (this will change, of course).
 - No v-sync mode right now. It may or may not work nicely with G-Sync/FreeSync.
 - No shader support, no functionality to change zoom, or aspect ratio.
-- Custom window decorations (which I find nice, but might not be to everyones taste) - an option to use native window borders will likely come later.
+- Custom window decorations (which I find nice, but might not be to everyone's taste) – an option to use native window borders will likely come later.
 - It does at this point not even support loading .fs-uae config files. (Ironically, it can run many .uae config files from command line).
 - No custom input mapping.
 - No net play support.
-- No gamepad/couch-based user interface, only the mouse/keyboard interface for now. A gamepad UI similar the the ones in FS-UAE 3 and 4 will of course be reimplemented in Python and appear later.
+- No gamepad/couch-based user interface, only the mouse/keyboard interface for now. A gamepad UI similar to the ones in FS-UAE 3 and 4 will of course be reimplemented in Python and appear later.
 - And more...
 
 The idea is of course that FS-UAE 5 will over time do everything FS-UAE 3 did, and more. But at this point I am not promising that it will be 100% backwards compatible.
 
-## New UI System
+## New UI system
 
 The major change in FS-UAE 5 is that a new bespoke GUI system is integrated into FS-UAE, built with Python (which is also included in FS-UAE itself now). This allows for quite rapid development of a new mouse/keyboard interface. Quite a bit of work has gone into designing the GUI system. The actual Python/UI code is running in a separate thread, rendering the UI into offscreen images which is then rendered together with UAE video output in the same window. This allows the CPU some time to update and draw the GUI without affecting the emulation thread much, and the GUI can be active while the emulation is running. The GUI system includes "sub-windows" so the system allows for dialogs and multiple "windows" also in fullscreen modes on all platforms.
 
-The bottom line is that complex UIs - and non-emulation functionality - can be integrated directly into FS-UAE without having to write it in C/C++. This also means that the Launcher will likely "disappear" (as in being integrated directly into FS-UAE instead).
+The bottom line is that complex UIs – and non-emulation functionality – can be integrated directly into FS-UAE without having to write it in C/C++. This also means that the Launcher will likely "disappear" (as in being integrated directly into FS-UAE instead).
 
 ## Building FS-UAE
 

@@ -8,7 +8,7 @@ from .borderlesswindow import BorderlessWindow
 from .font import Font
 from .item import Item
 from .signal import Signal
-from .theme import FlatStyle, MenuStyle
+from .theme import BoxShadow, FlatStyle, MenuStyle
 from .types import Position, Size
 from .widget import Widget
 from .window import Window
@@ -44,6 +44,7 @@ class Choice(Widget):
         self.items: list[Item] = []
         self._menu: ChoiceMenu | None = None
         self.set_items(items)
+        self.enable_hover_state()
 
         # FIXME: Why incorrect place?
         # Button("Heisann").move((0, 0))
@@ -185,7 +186,16 @@ class Choice(Widget):
     def _paint_flat(self, style: FlatStyle) -> None:
         dc = self.create_dc()
         theme = self.theme
-        theme.paint_flat_box(dc, self.size, style, enabled=self.enabled)
+        # Pressed while its menu is open.
+        pressed = self._menu is not None and not self._menu.is_destroyed()
+        theme.paint_flat_box(
+            dc,
+            self.size,
+            style,
+            enabled=self.enabled,
+            pressed=pressed,
+            hover=self.is_mouse_hovering(),
+        )
         colour = theme.flat_text_colour(style, self.enabled)
         button_x = self.width - style.button_width
         theme.paint_chevron(dc, (button_x, 0), (style.button_width, self.height), colour)
@@ -202,6 +212,8 @@ class Choice(Widget):
 
         dropdown = ChoiceMenu(self.get_window(), self.items, self.index, on_chosen)
         self._menu = dropdown
+        dropdown.on_destroy(self.refresh)
+        self.refresh()
         dropdown.set_width(self.width)
         open_menu_at(dropdown, self)
         self.transfer_mouse_tracking(dropdown)
@@ -216,18 +228,15 @@ class Choice(Widget):
 
 def open_menu_at(menu: "ChoiceMenu", widget: Widget, *, above_gap: float | None = None) -> None:
     """Shows the menu below the widget, or above it where there is no room below, their outlines
-    overlapping. With above_gap, above it with that gap between them. A styled menu's box is placed
-    so, its shadow around it."""
+    overlapping. With above_gap, above it with that gap between them."""
     x, y = widget.get_absolute_position()
-    top, _, bottom, left = menu.shadow_margins
-    box_height = menu.height - top - bottom
     if above_gap is not None:
-        box_y = y - above_gap - box_height
+        menu_y = y - above_gap - menu.height
     else:
-        box_y = y + widget.height - 1
-        if box_y + box_height > get_client_size()[1]:
-            box_y = y - box_height + 1
-    menu.move((x - left, box_y - top))
+        menu_y = y + widget.height - 1
+        if menu_y + menu.height > get_client_size()[1]:
+            menu_y = y - menu.height + 1
+    menu.move((x, menu_y))
     menu.show()
 
 
@@ -236,9 +245,8 @@ class ChoiceMenu(BorderlessWindow):
     it is open and tells it of a press outside it (OutsideClick), which closes it. An item chosen
     closes the menu, then on_chosen is called with its index.
 
-    With a style (MenuStyle), the menu has that look, and its window is translucent and larger than
-    its box by the shadow's margins (shadow_margins); a press on the shadow is a press on the menu,
-    which closes it on release."""
+    With a style (MenuStyle), the menu has that look, and casts the style's shadow (drawn by fsapp
+    around the window, which is the menu's box); a press on the shadow is outside the menu."""
 
     def __init__(
         self,
@@ -266,8 +274,6 @@ class ChoiceMenu(BorderlessWindow):
         # FIXME: Free surfaces and textures
 
         self._menu_style = style
-        # How far the window reaches beyond the menu's box (top, right, bottom, left).
-        self.shadow_margins: tuple[float, float, float, float] = (0, 0, 0, 0)
         if style is None:
             self.item_height = self.theme.item_height
             # FIXME: Could use padding
@@ -275,12 +281,8 @@ class ChoiceMenu(BorderlessWindow):
             self.padding = (1, 1, 1, 1)
         else:
             self.item_height = style.item_height
-            if style.shadow is not None:
-                self.shadow_margins = style.shadow.margins()
-                self.get_surface().set_translucent(True)
             inset = 1 + style.padding
-            top, right, bottom, left = self.shadow_margins
-            self.padding = (top + inset, right + inset, bottom + inset, left + inset)
+            self.padding = (inset, inset, inset, inset)
 
         # FIXME: Maybe set width based on largest item
         # width = 320 + self.padding[1] + self.padding[3]
@@ -368,18 +370,15 @@ class ChoiceMenu(BorderlessWindow):
         super()._on_destroy()
         self._on_chosen = None
 
-    def set_box_width(self, width: float) -> None:
-        """Sets the width of the menu's box (its window's, less the shadow's margins)."""
-        _, right, _, left = self.shadow_margins
-        self.set_width(left + width + right)
+    def get_shadow(self) -> BoxShadow | None:
+        """A styled menu's shadow (its style's), else none."""
+        return None if self._menu_style is None else self._menu_style.shadow
 
     def on_paint(self) -> None:
         dc = self.create_dc()
         theme = self.theme
         if self._menu_style is not None:
-            top, right, bottom, left = self.shadow_margins
-            box = (left, top, self.width - left - right, self.height - top - bottom)
-            theme.paint_styled_menu(dc, self.items, box, self._menu_style, self._temp_index)
+            theme.paint_styled_menu(dc, self.items, self._menu_style, self._temp_index)
             return
         theme.paint_items(dc, self.items, self.size, self.padding, self._temp_index)
 

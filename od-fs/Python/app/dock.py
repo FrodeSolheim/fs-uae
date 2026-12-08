@@ -4,42 +4,55 @@ the normal band, like the UI's windows, which can be moved over it, but not one 
 (uiwindows.is_ui_window). The client area keeps its size: the emulator window is behind the dock,
 and the start zoom's emulator window (in the panel band during the zoom) zooms over it.
 
-Its tiles are in three groups: one at the left, one centred on the window and one at the right. A
+Its tiles are in groups: one at the left, one centred on the window, one at the right and, last,
+one at the right end after a divider (the Alerts tile, a status rather than a place to go to). A
 click on a tile leaves the dock where it is in the stacking order (a window over it stays over it)
 and the keyboard focus where it is: the dock takes it only from enter_keyboard
 (Mod+D), and gives it up when it loses it. While it has it, Tab, Shift+Tab, left and right, Home and
 End move the focus ring between the tiles, Return or Space activates the tile with the ring, and
 Escape (navigation's back or menu) gives the focus back to the window that had it.
 
-A tile without an action is disabled: drawn faded, flat on the dock's background, and skipped by
-the focus ring, as desktop toolkits skip disabled widgets when tabbing.
+A tile without an action is disabled: drawn faded, flat on the dock's background, and skipped by the
+focus ring, as desktop toolkits skip disabled widgets when tabbing. A tile can be held (drawn
+pressed, while what it opened is open) and show a dot in its top right corner (something to look
+at), or be in the warning state: on the notice colours, with a warning sign in its top right
+corner, and what is wrong in its tooltip and accessible name (a ROM missing, app/kickstarthint.py;
+warnings among the alerts, app/maindock.py). The warning state hides the dot. A focus stop of
+another window (a close button of a notice that points at a tile) can follow a tile in the focus
+ring's order (attach_stop).
 
-Its shadow above it falls on the client area: a translucent child window of the dock, so that a
-window over the dock covers it too."""
+Its shadow above it falls on the client area: the dock's own shadow, of its top edge only, drawn
+by fsapp behind the dock (get_shadow), so that a window over the dock covers it too, and a press on
+it goes to what is under it."""
 
-import math
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Protocol
 
-from fsapp.surfaceapi.v1 import Keycode, KeyDown, Keymod, Navigation, NavigationEvent, Role
+from fsapp.surfaceapi.v1 import Edge, Keycode, KeyDown, Keymod, Navigation, NavigationEvent
 from fsgui.borderlesswindow import BorderlessWindow
 from fsgui.button import CustomButton
+from fsgui.drawingcontext import DrawingContext
 from fsgui.font import Font
 from fsgui.image import Image
+from fsgui.path import Path
 from fsgui.resources import get_images_dirs
 from fsgui.scale import get_scale
+from fsgui.signal import Signal
+from fsgui.theme import BoxShadow
 from fsgui.types import Position, TColour
 from fsgui.window import Window
 from fsgui.windowmanager import WindowManager, get_client_size
-from fsuae.gui.theme import fsuae_theme, surface_background
+from fsuae.gui.theme import dock_background, fsuae_theme
 
 # In design units.
 DOCK_HEIGHT = 84
 PADDING = 8
 GAP = 8
 TILE_SIZE = 68
-ICON_SIZE = (36, 32)
+# The icon: its SVG file's whole canvas (48 by 48, with room for its floor shadow), at this size.
+ICON_SIZE = (36, 36)
 ICON_LABEL_GAP = 4
 FOCUS_RING_WIDTH = 2
 
@@ -48,16 +61,45 @@ LABEL_FONT = Font("Inter/Inter", 12, Font.SEMI_BOLD)
 # this opacity.
 DISABLED_OPACITY = 0.33
 
-# The shadow above the dock, as CSS's box-shadow: 0 -4px 16px rgba(20, 28, 45, 0.12) (the theme's
-# shadow colour). A blur of 16 is a Gaussian with a standard deviation of 8; the shadow reaches
-# 4 + 16 units above the dock.
+# The shadow above the dock, as CSS's box-shadow: 0 -4px 16px at alpha 0.12 in the theme's shadow
+# colour, of the top edge only.
 SHADOW_ALPHA = 0.12
 SHADOW_OFFSET = 4
 SHADOW_BLUR = 16
-SHADOW_HEIGHT = SHADOW_OFFSET + SHADOW_BLUR
 
-# The icons' SVG files' view box (the icons are drawn at its aspect, as wide as ICON_SIZE).
-ICON_VIEW_BOX = (44, 40)
+# The dot: its size, its distance from the tile's top and right edges, and its outline's width.
+DOT_SIZE = 12
+DOT_TOP = 6
+DOT_RIGHT = 8
+DOT_OUTLINE = 1.5
+
+# The warning state's sign (Dock/Tile-warning.svg, a filled triangle with the "!" cut out): its size
+# and its distance from the tile's top and right edges.
+SIGN_SIZE = 16
+SIGN_TOP = 3
+SIGN_RIGHT = 3
+
+# The divider before the end group, a groove (the theme's dock_groove: a shadow line, then a
+# highlight line, each DIVIDER_LINE wide): the space on each side of it and its height, centred on
+# the tiles.
+DIVIDER_SPACE = 12
+DIVIDER_HEIGHT = 44
+DIVIDER_LINE = 1
+DIVIDER_WIDTH = 2 * DIVIDER_LINE
+
+# The warning state's sign by its size in pixels and its colour.
+_signs: dict[tuple[int, TColour], Image] = {}
+
+
+class FocusStop(Protocol):
+    """What the focus ring stops at: a tile, or an attached stop of another window."""
+
+    @property
+    def enabled(self) -> bool: ...
+
+    def set_focus_ring(self, focus_ring: bool) -> None: ...
+
+    def on_left_click(self) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -73,16 +115,58 @@ class DockItem:
 
 class DockTile(CustomButton):
     def __init__(self, parent: "Dock", item: DockItem) -> None:
-        # Named by its icon (settings, roms), for tests (the automation channel's widget paths).
-        super().__init__(parent=parent, size=(TILE_SIZE, TILE_SIZE), name=f"dock-{item.icon}")
+        # Named by its icon in lower case (dock-settings, dock-roms), for tests (the automation
+        # channel's widget paths).
+        super().__init__(
+            parent=parent, size=(TILE_SIZE, TILE_SIZE), name=f"dock-{item.icon.lower()}"
+        )
         self.item = item
         # For a tooltip to show (fsgui has no tooltips yet).
         self.tooltip = item.tooltip or item.label
         self.focus_ring = False
         self._icon_path = find_image(f"Dock/{item.icon}.svg")
-        # The rendered icon, per width in pixels and faded or not.
+        # The rendered icon, per size in pixels and faded or not.
         self._icons: dict[tuple[int, bool], Image] = {}
         self.set_enabled(item.action is not None)
+        self.held = False
+        self.dot = False
+        # What the tile adds to its label for assistive technology while the dot shows (fsgui has
+        # no accessibility yet).
+        self.dot_description = ""
+        # What is wrong while the tile is in the warning state ("" for none), added to the tooltip
+        # and the accessible name.
+        self.warning = ""
+
+    @property
+    def accessible_name(self) -> str:
+        if self.warning:
+            return f"{self.item.label} \u2013 {self.warning}"
+        if self.dot and self.dot_description:
+            return f"{self.item.label} \u2013 {self.dot_description}"
+        return self.item.label
+
+    def describe_text(self) -> str:
+        return self.accessible_name
+
+    def set_held(self, held: bool) -> None:
+        """Draws the tile pressed while held."""
+        if held != self.held:
+            self.held = held
+            self.refresh()
+
+    def set_dot(self, dot: bool) -> None:
+        if dot != self.dot:
+            self.dot = dot
+            self.refresh()
+
+    def set_warning(self, warning: str) -> None:
+        """Puts the tile in the warning state, with warning (what is wrong) in the tooltip and the
+        accessible name; "" ends it."""
+        if warning != self.warning:
+            self.warning = warning
+            tooltip = self.item.tooltip or self.item.label
+            self.tooltip = f"{tooltip} \u2013 {warning}" if warning else tooltip
+            self.refresh()
 
     def set_focus_ring(self, focus_ring: bool) -> None:
         if focus_ring != self.focus_ring:
@@ -97,18 +181,37 @@ class DockTile(CustomButton):
     def on_paint(self) -> None:
         dc = self.create_dc()
         theme = fsuae_theme(self.theme)
+        outline = theme.dock_tile_outline
         if not self.enabled:
-            background = theme.surface_background
+            background = theme.dock_background
+            outline = theme.divider
+        elif self.warning:
+            outline = theme.notice_outline
+            if self.held or self.is_mouse_pressed():
+                background = theme.notice_close_pressed
+            elif self.is_mouse_hovering():
+                background = theme.notice_close_hover
+            else:
+                background = theme.notice_background
+        elif self.held:
+            background = theme.dock_tile_pressed
+            outline = theme.workspace_outline
         elif self.is_mouse_hovering():
-            background = theme.pressed if self.is_mouse_pressed() else theme.hover
+            if self.is_mouse_pressed():
+                background = theme.dock_tile_pressed
+                outline = theme.dock_tile_pressed_outline
+            else:
+                background = theme.dock_tile_hover
         else:
-            background = theme.card_background
+            background = theme.dock_tile
         dc.set_fill_colour(background)
-        dc.set_pen_colour(theme.divider)
+        dc.set_pen_colour(outline)
         dc.draw_filled_rectangle_with_outline((0, 0), self.size)
 
         dc.set_font(LABEL_FONT)
-        if self.enabled:
+        if self.warning:
+            dc.set_text_colour(theme.notice_text)
+        elif self.enabled:
             dc.set_text_colour(theme.primary_text)
         else:
             dc.set_text_colour(blend(theme.primary_text, background, DISABLED_OPACITY))
@@ -117,14 +220,7 @@ class DockTile(CustomButton):
 
         scale = get_scale()
         icon = self._icon(round(ICON_SIZE[0] * scale), faded=not self.enabled)
-        # Centred on the icon's box: at the view box's aspect, it is a little higher than the box.
-        dc.draw_image(
-            icon,
-            (
-                (self.width - icon.width / scale) / 2,
-                top + (ICON_SIZE[1] - icon.height / scale) / 2,
-            ),
-        )
+        dc.draw_image(icon, ((self.width - icon.width / scale) / 2, top))
         dc.draw_text_centred(
             self.item.label,
             (0, top + ICON_SIZE[1] + ICON_LABEL_GAP),
@@ -132,9 +228,46 @@ class DockTile(CustomButton):
             horizontally=True,
         )
 
+        if self.warning:
+            self._paint_sign(dc)
+        elif self.dot:
+            self._paint_dot(dc)
+
         if self.focus_ring:
             dc.set_pen_colour(theme.accent_foreground)
             dc.draw_outline((0, 0), self.size, width=FOCUS_RING_WIDTH)
+
+    def _paint_dot(self, dc: DrawingContext) -> None:
+        """The dot, its outline inside its size, in whole pixels so that it is round at any
+        scale."""
+        theme = fsuae_theme(self.theme)
+        x, y, _, _ = dc.rect_to_view_pixels(
+            (self.width - DOT_RIGHT - DOT_SIZE, DOT_TOP), (DOT_SIZE, DOT_SIZE)
+        )
+        scale = get_scale()
+        size = round(DOT_SIZE * scale)
+        outline = DOT_OUTLINE * scale
+        radius = size / 2
+        pixels = dc.pixel_view
+        pixels.set_fill_colour(theme.alerts_dot_outline)
+        pixels.fill_path(Path().circle(x + radius, y + radius, radius))
+        pixels.set_fill_colour(theme.alerts_dot)
+        pixels.fill_path(Path().circle(x + radius, y + radius, radius - outline))
+
+    def _paint_sign(self, dc: DrawingContext) -> None:
+        """The warning state's sign, at whole pixels."""
+        colour = fsuae_theme(self.theme).notice_icon
+        pixels = round(SIGN_SIZE * get_scale())
+        sign = _signs.get((pixels, colour))
+        if sign is None:
+            sign = Image.from_svg(find_image("Dock/Tile-warning.svg"), (pixels, pixels)).tint(
+                *colour
+            )
+            _signs[(pixels, colour)] = sign
+        x, y, _, _ = dc.rect_to_view_pixels(
+            (self.width - SIGN_RIGHT - SIGN_SIZE, SIGN_TOP), (SIGN_SIZE, SIGN_SIZE)
+        )
+        dc.pixel_view.draw_image(sign, (x, y))
 
     def _icon(self, width: int, faded: bool) -> Image:
         icon = self._icons.get((width, faded))
@@ -142,53 +275,40 @@ class DockTile(CustomButton):
             if faded:
                 icon = self._icon(width, False).faded(DISABLED_OPACITY)
             else:
-                height = round(width * ICON_VIEW_BOX[1] / ICON_VIEW_BOX[0])
-                icon = Image.from_svg(self._icon_path, (width, height))
+                icon = Image.from_svg(self._icon_path, (width, width))
             self._icons[(width, faded)] = icon
         return icon
-
-
-class DockShadow(BorderlessWindow):
-    """The dock's shadow, SHADOW_HEIGHT above it: a translucent child window of the dock."""
-
-    def __init__(self, dock: "Dock") -> None:
-        super().__init__(role=Role.CHILD, parent=dock)
-        self.set_focusable(False)
-        self.get_surface().set_translucent(True)
-        self.set_visible(True)
-
-    def on_paint(self) -> None:
-        dc = self.create_window_dc().pixel_view
-        shadow = fsuae_theme(self.theme).shadow
-        width, height = dc.size
-        scale = get_scale()
-        sigma = SHADOW_BLUR / 2
-        for row in range(int(height)):
-            # The distance from the row's middle to the dock's top edge, in design units.
-            distance = (height - row - 0.5) / scale
-            alpha = (
-                SHADOW_ALPHA * 0.5 * math.erfc((distance - SHADOW_OFFSET) / (sigma * math.sqrt(2)))
-            )
-            dc.set_fill_colour((*shadow, round(alpha * 255)))
-            dc.draw_filled_rectangle((0, row), (width, 1))
 
 
 class Dock(BorderlessWindow):
     raise_on_press = False
 
-    def __init__(self, left: list[DockItem], centre: list[DockItem], right: list[DockItem]) -> None:
+    def __init__(
+        self,
+        left: list[DockItem],
+        centre: list[DockItem],
+        right: list[DockItem],
+        end: list[DockItem] | None = None,
+    ) -> None:
         super().__init__("Dock", size=(1, DOCK_HEIGHT))
         # Focusable only from enter_keyboard until it loses the focus: a click on a tile leaves the
         # focus where it is.
         self.set_focusable(False)
-        self.style.background_color = surface_background
-        self._groups = [[DockTile(self, item) for item in group] for group in (left, centre, right)]
+        self.style.background_color = dock_background
+        self._groups = [
+            [DockTile(self, item) for item in group] for group in (left, centre, right, end or [])
+        ]
+        # The divider's x (in design units), while there is an end group.
+        self._divider: float | None = None
         self.tiles = [tile for group in self._groups for tile in group]
+        # The stops of other windows that follow tiles in the focus ring's order (attach_stop).
+        self._attached: dict[DockTile, FocusStop] = {}
+        # Emitted when the tiles have been placed (the dock's width changed).
+        self.tiles_placed: Signal[[]] = Signal()
         # The index of the tile with the focus ring (shown only while the dock has the focus).
         self._current = 0
         # The window that had the focus when the dock took it, which gets it back on Escape.
         self._previous_focus: Window | None = None
-        self.shadow = DockShadow(self)
         self._follow_client_area()
         self.on(WindowManager.get().client_size_changed, self._follow_client_area)
 
@@ -198,24 +318,35 @@ class Dock(BorderlessWindow):
 
     def place(self, position: Position, width: float) -> None:
         """Places the dock at position (its top left corner, in the client area's design units),
-        width wide, and its shadow above it."""
+        width wide."""
         if self.get_position() != position:
             self.move(position)
         if self.get_width() != width:
             self.set_size((width, DOCK_HEIGHT))
-        shadow_position = (position[0], position[1] - SHADOW_HEIGHT)
-        if self.shadow.get_position() != shadow_position:
-            self.shadow.move(shadow_position)
-        if self.shadow.get_size() != (width, SHADOW_HEIGHT):
-            self.shadow.set_size((width, SHADOW_HEIGHT))
+
+    def get_shadow(self) -> BoxShadow:
+        return BoxShadow(
+            offset=(0, -SHADOW_OFFSET),
+            blur=SHADOW_BLUR,
+            colour=fsuae_theme(self.theme).shadow,
+            alpha=SHADOW_ALPHA,
+            edges=Edge.TOP,
+        )
 
     def on_resize(self) -> None:
         super().on_resize()
         width = self.width
-        left, centre, right = self._groups
+        left, centre, right, end = self._groups
         self._place_group(left, PADDING)
         self._place_group(centre, (width - group_width(len(centre))) / 2)
-        self._place_group(right, width - PADDING - group_width(len(right)))
+        right_end = width - PADDING
+        if end:
+            right_end -= group_width(len(end))
+            self._place_group(end, right_end)
+            self._divider = right_end - DIVIDER_SPACE - DIVIDER_WIDTH
+            right_end = self._divider - DIVIDER_SPACE
+        self._place_group(right, right_end - group_width(len(right)))
+        self.tiles_placed.emit()
 
     def _place_group(self, tiles: list[DockTile], x: float) -> None:
         for index, tile in enumerate(tiles):
@@ -226,10 +357,43 @@ class Dock(BorderlessWindow):
         dc = self.create_window_dc()
         dc.set_pen_colour(fsuae_theme(self.theme).strong_divider)
         dc.draw_outline((0, 0), self.get_window_size(), right=False, bottom=False, left=False)
+        if self._divider is not None:
+            top = PADDING + (TILE_SIZE - DIVIDER_HEIGHT) / 2
+            for index, colour in enumerate(fsuae_theme(self.theme).dock_groove):
+                dc.set_fill_colour(colour)
+                dc.draw_filled_rectangle(
+                    (self._divider + index * DIVIDER_LINE, top), (DIVIDER_LINE, DIVIDER_HEIGHT)
+                )
 
     def tile(self, label: str) -> DockTile:
         """The tile with this label (for the test aids)."""
         return next(tile for tile in self.tiles if tile.item.label == label)
+
+    def attach_stop(self, tile: DockTile, stop: FocusStop | None) -> None:
+        """Puts the stop after the tile in the focus ring's order (None takes it away); the ring
+        stays on the stop it is on, or on the next one when its own is taken away."""
+        current = self._stops()[self._current] if self._stops() else None
+        if stop is None:
+            removed = self._attached.pop(tile, None)
+            if removed is not None:
+                removed.set_focus_ring(False)
+        else:
+            self._attached[tile] = stop
+        stops = self._stops()
+        if current in stops:
+            self._current = stops.index(current)
+        else:
+            self._current = self._enabled_from(min(self._current, len(stops) - 1), 1)
+        self._show_focus_ring()
+
+    def _stops(self) -> list[FocusStop]:
+        stops: list[FocusStop] = []
+        for tile in self.tiles:
+            stops.append(tile)
+            attached = self._attached.get(tile)
+            if attached is not None:
+                stops.append(attached)
+        return stops
 
     def enter_keyboard(self) -> None:
         """Gives the dock the keyboard focus, with the focus ring on its first enabled tile."""
@@ -262,16 +426,17 @@ class Dock(BorderlessWindow):
         self._show_focus_ring()
 
     def _show_focus_ring(self) -> None:
-        for index, tile in enumerate(self.tiles):
-            tile.set_focus_ring(self.focused and index == self._current)
+        for index, stop in enumerate(self._stops()):
+            stop.set_focus_ring(self.focused and index == self._current)
 
     def _enabled_from(self, index: int, step: int) -> int:
-        """The first enabled tile from index on (wrapping around) in the direction of step, or the
-        tile with the ring if none is enabled."""
-        count = len(self.tiles)
+        """The first enabled stop from index on (wrapping around) in the direction of step, or the
+        stop with the ring if none is enabled."""
+        stops = self._stops()
+        count = len(stops)
         for offset in range(count):
             candidate = (index + offset * step) % count
-            if self.tiles[candidate].enabled:
+            if stops[candidate].enabled:
                 return candidate
         return self._current
 
@@ -285,7 +450,7 @@ class Dock(BorderlessWindow):
                 step = -1 if event.modifiers & Keymod.SHIFT else 1
                 self._move_focus(self._current + step, step)
             case Keycode.SPACE if not event.repeat:
-                self.tiles[self._current].on_left_click()
+                self._stops()[self._current].on_left_click()
             case _:
                 pass
 
@@ -298,9 +463,9 @@ class Dock(BorderlessWindow):
             case Navigation.FIRST:
                 self._move_focus(0, 1)
             case Navigation.LAST:
-                self._move_focus(len(self.tiles) - 1, -1)
+                self._move_focus(len(self._stops()) - 1, -1)
             case Navigation.ACCEPT:
-                self.tiles[self._current].on_left_click()
+                self._stops()[self._current].on_left_click()
             case Navigation.BACK | Navigation.MENU:
                 self.leave_keyboard()
             case _:

@@ -1,21 +1,38 @@
 """Files dragged over and dropped on FS-UAE's window: a widget under the pointer that takes file
 drops (a drive's card on the configuration window's Summary page) gets the drag and the drop;
-elsewhere, a file MultiView can show (a picture) opens in MultiView, a WHDLoad archive (.lha) in a
-configuration window, and any other file is logged and ignored."""
+elsewhere, a file MultiView can show (a picture) opens in MultiView, a playable file (PLAYABLE in
+fsuae/playable.py: a WHDLoad archive, floppy images or an RP9 package) or a configuration file
+(.fs-uae or .uae, opened as Open opens it) in a configuration window (a refused package, and a
+configuration file that cannot be read, are errors), and any other file is reported as one that
+cannot be played (ErrorReports: a requester in the workspace). The floppy images dropped together
+open in one window, an A500 with them in the swap list, in the order of their names, and the first
+in DF0. The drop panel (app/droppanel.py) follows the drag (dragging_changed) and lists PLAYABLE."""
 
 import logging
+import os
 
 import _fsapp_surface
 from fsapp.eventname import EventName
 from fsapp.eventservice import Event, EventService
 from fsapp.surfaceapi._handover import capsule_of
 from fsgui.scale import get_scale, position_from_pixels
+from fsgui.signal import Signal
 from fsgui.types import PointerPosition
 from fsgui.window import Window
 from fsgui.windowmanager import WindowManager
-from fsuae.configwindow import ConfigurationWindow, open_whdload_archive
+from fsuae.alertservice import Alert, AlertService, Scope, Severity
+from fsuae.configwindow import (
+    ConfigurationWindow,
+    open_floppy_images,
+    open_new_configuration,
+    open_whdload_archive,
+    read_configuration_file,
+    rp9_title_configuration,
+)
+from fsuae.gui.errorrequester import ErrorReports
 from fsuae.multiview import can_open as multiview_can_open
 from fsuae.multiview.multiviewwindow import open_file as open_in_multiview
+from fsuae.playable import CONFIGURATION_FILE, FLOPPY, RP9, WHDLOAD, playable_names
 
 from app.uiwindows import UIWindows
 
@@ -39,37 +56,144 @@ def _target(event: Event) -> tuple[Window | None, PointerPosition]:
 
 
 class DroppedFiles:
-    def __init__(self, ui: UIWindows, event_service: EventService) -> None:
+    def __init__(self, ui: UIWindows, event_service: EventService, alerts: AlertService) -> None:
         self._ui = ui
+        self._alerts = alerts
+        self._dragging = False
+        # Whether a drag is under way (from its first position to its end), and the floppy images
+        # dropped in it so far, opened together at its end.
+        self._in_drag = False
+        self._floppies: list[str] = []
+        # Emitted when is_dragging() changes.
+        self.dragging_changed = Signal[[]]()
         event_service.add_listener(EventName.FSAPP_DROP_FILE, self._on_drop_file)
         event_service.add_listener(EventName.FSAPP_DROP_POSITION, self._on_drop_position)
         event_service.add_listener(EventName.FSAPP_DROP_COMPLETE, self._on_drop_complete)
 
+    def is_dragging(self) -> bool:
+        """Whether a file is being dragged over the window where a drop would go to the workspace
+        (not to a widget that takes it, such as a drive's card). What is dragged is not known
+        before the drop."""
+        return self._dragging
+
+    def _set_dragging(self, dragging: bool) -> None:
+        if dragging != self._dragging:
+            self._dragging = dragging
+            self.dragging_changed.emit()
+
     def _on_drop_position(self, event: Event) -> None:
-        WindowManager.get().handle_drag(*_target(event))
+        self._in_drag = True
+        window_manager = WindowManager.get()
+        window_manager.handle_drag(*_target(event))
+        self._set_dragging(not window_manager.has_drag_target())
 
     def _on_drop_complete(self, event: Event) -> None:
         WindowManager.get().handle_drag_end()
+        self._set_dragging(False)
+        self._in_drag = False
+        self._open_floppies()
 
     def _on_drop_file(self, event: Event) -> None:
         path = event.get("strdata", "")
+        self._set_dragging(False)
         if WindowManager.get().handle_file_drop(*_target(event), path):
             return
         if multiview_can_open(path):
             if not self._ui.is_shown():
-                self._ui.show(new_window=False)
+                self._ui.show()
             open_in_multiview(path)
             logger.info("Dropped %s: opened in MultiView", path)
             return
-        if not path.lower().endswith(".lha"):
-            logger.info("Dropped %s: not a WHDLoad archive (.lha), ignored", path)
+        if CONFIGURATION_FILE.matches(path):
+            self._open_configuration_file(path)
             return
-        # Shown as F12 shows it, but with no new window: the archive's window, opened next, takes
-        # the focus.
-        if not self._ui.is_shown():
-            self._ui.show(new_window=False)
+        if RP9.matches(path):
+            self._open_rp9_package(path)
+            return
+        if FLOPPY.matches(path):
+            self._floppies.append(path)
+            # A drop with no drag (as the test input's) has no end.
+            if not self._in_drag:
+                self._open_floppies()
+            return
+        if not WHDLOAD.matches(path):
+            self._report_unplayable(path)
+            return
+        self._show_ui()
         unused = self._unused_window()
         window = open_whdload_archive(path, in_place_of=unused)
+        self._log_opened(path, unused, window)
+
+    def _open_configuration_file(self, path: str) -> None:
+        # Read before anything is shown or taken, as Open reads it: a file that cannot be read
+        # leaves every window as it was.
+        try:
+            opened = read_configuration_file(path)
+        except OSError as e:
+            logger.error("Dropped %s: cannot be read: %s", path, e)
+            name = os.path.basename(path)
+            ErrorReports.instance().report(
+                Alert(
+                    f"drop:{path}",
+                    Severity.ERROR,
+                    f"Cannot open {name}",
+                    f"{name} cannot be read ({e.strerror or e}).",
+                    Scope.GENERAL,
+                    path=path,
+                )
+            )
+            return
+        self._show_ui()
+        unused = self._unused_window()
+        window = open_new_configuration(*opened, in_place_of=unused)
+        self._log_opened(path, unused, window)
+
+    def _open_rp9_package(self, path: str) -> None:
+        # Read before anything is shown or taken: a refused package leaves every window as it was,
+        # and its alert is shown over the emulation while the UI is hidden.
+        opened = rp9_title_configuration(path, self._alerts)
+        if opened is None:
+            logger.info("Dropped %s: refused (see the alert)", path)
+            return
+        self._show_ui()
+        unused = self._unused_window()
+        window = open_new_configuration(*opened, in_place_of=unused)
+        self._log_opened(path, unused, window)
+
+    def _open_floppies(self) -> None:
+        paths = self._floppies
+        self._floppies = []
+        if not paths:
+            return
+        self._show_ui()
+        unused = self._unused_window()
+        window = open_floppy_images(paths, in_place_of=unused)
+        self._log_opened(", ".join(paths), unused, window)
+
+    @staticmethod
+    def _report_unplayable(path: str) -> None:
+        logger.info("Dropped %s: not a file FS-UAE can play", path)
+        name = os.path.basename(path)
+        ErrorReports.instance().report(
+            Alert(
+                f"drop:{path}",
+                Severity.WARNING,
+                f"Cannot play {name}",
+                f"FS-UAE can play {playable_names()} dropped on its window.",
+                Scope.GENERAL,
+                path=path,
+            )
+        )
+
+    def _show_ui(self) -> None:
+        # Shown as F12 shows it, but with no new window: the window opened next takes the focus.
+        if not self._ui.is_shown():
+            self._ui.show()
+
+    @staticmethod
+    def _log_opened(
+        path: str, unused: ConfigurationWindow | None, window: ConfigurationWindow
+    ) -> None:
         where = "in place of an unused window" if unused else "in a new window"
         logger.info('Dropped %s: opened %s, "%s"', path, where, window.get_title())
 

@@ -1,5 +1,6 @@
-"""The configuration window's sidebar, also the settings window's: the list of categories along the
-window's left side, each showing its page in the content area beside it. Only fsgui is used here.
+"""The configuration window's sidebar, also the settings window's and the ROM manager's: the list of
+categories along the window's left side, each showing its page in the content area beside it, with a
+status line under its label where the window gives one (set_statuses). Only fsgui is used here.
 
 fsgui has no widget focus, so the window passes its navigation on (move_focus, accept_focus): the
 focus ring shows from the first arrow key until a press, while the window has the keyboard focus,
@@ -7,6 +8,7 @@ as the dock's (app/dock.py)."""
 
 import os
 from dataclasses import dataclass
+from typing import Protocol
 
 from fsgui.button import BaseButton
 from fsgui.font import Font
@@ -19,7 +21,7 @@ from fsgui.signal import Signal
 from fsgui.types import TColour
 from fsgui.widget import Widget
 
-from fsuae.gui.theme import fsuae_theme, panel_background
+from fsuae.gui.theme import FSUAETheme, fsuae_theme, window_background
 
 WIDTH = 208
 PADDING = 12
@@ -27,6 +29,9 @@ GAP = 4
 
 ITEM_HEIGHT = 40
 ITEM_PADDING = 12
+# An item with a status line: its label and the status under it.
+STATUS_ITEM_HEIGHT = 48
+STATUS_ITEM_PADDING = 8
 ITEM_RADIUS = 2
 ICON_SIZE = 18
 ICON_GAP = 8
@@ -35,13 +40,15 @@ FOCUS_RING_WIDTH = 2
 MARK_RADIUS = 3
 
 LABEL_FONT = Font("UI", 13, Font.SEMI_BOLD)
+STATUS_FONT = Font("UI", 12)
 
 
 @dataclass(frozen=True)
 class Category:
-    # Also the icon's name: Config/<id>.svg in the images directories.
+    # Also the icon's name, Config/<id>.svg in the images directories, unless icon names another.
     id: str
     label: str
+    icon: str = ""
 
 
 CATEGORIES = [
@@ -56,10 +63,18 @@ CATEGORIES = [
 ]
 
 
+class SidebarOwner(Protocol):
+    """What an item's sidebar does for it (Sidebar, or a sidebar of the same kind)."""
+
+    def select(self, index: int) -> None: ...
+
+    def hide_focus_ring(self) -> None: ...
+
+
 class SidebarItem(BaseButton):
     """A category: its icon and label, filled while hovered or selected."""
 
-    def __init__(self, sidebar: "Sidebar", index: int, category: Category) -> None:
+    def __init__(self, sidebar: SidebarOwner, index: int, category: Category) -> None:
         super().__init__()
         self.font = LABEL_FONT
         self._sidebar = sidebar
@@ -68,7 +83,12 @@ class SidebarItem(BaseButton):
         self.selected = False
         self.focus_ring = False
         self.marked = False
-        self._icon_path = find_image(f"Config/{category.id}.svg")
+        self.status = ""
+        # Whether the item is the one selected, for assistive technology.
+        self.accessible_current = False
+        # Whether the status calls for attention (drawn in the attention colour).
+        self.attention = False
+        self._icon_path = find_image(category.icon or f"Config/{category.id}.svg")
         # The rendered icon, per pixel size and colour.
         self._icons: dict[tuple[int, TColour], Image] = {}
 
@@ -76,7 +96,16 @@ class SidebarItem(BaseButton):
         return 0
 
     def calculate_min_height(self, width: float) -> float:
-        return ITEM_HEIGHT
+        if not self.status:
+            return ITEM_HEIGHT
+        lines = LABEL_FONT.measure_text("Åg")[1] + STATUS_FONT.measure_text("Åg")[1]
+        return max(STATUS_ITEM_HEIGHT, lines + 2 * STATUS_ITEM_PADDING)
+
+    def set_status(self, status: str, attention: bool = False) -> None:
+        if (status, attention) != (self.status, self.attention):
+            self.status = status
+            self.attention = attention
+            self.refresh()
 
     def on_left_press(self) -> None:
         super().on_left_press()
@@ -91,7 +120,12 @@ class SidebarItem(BaseButton):
             self.selected = selected
             self.focus_ring = focus_ring
             self.marked = marked
+            self.accessible_current = selected
             self.refresh()
+
+    def icon_colour(self, theme: FSUAETheme, colour: TColour) -> TColour:
+        """The icon's colour when the item is not selected (colour is the label's)."""
+        return theme.category_colours.get(self.category.id, colour)
 
     def on_paint(self) -> None:
         dc = self.create_dc()
@@ -99,9 +133,11 @@ class SidebarItem(BaseButton):
         if self.selected:
             fill: TColour | None = theme.accent
             colour = theme.accent_text
+            status_colour = theme.accent_quiet_text
         else:
-            fill = theme.hover if self.is_mouse_hovering() else None
+            fill = theme.sidebar_hover if self.is_mouse_hovering() else None
             colour = theme.primary_text
+            status_colour = theme.attention_text if self.attention else theme.secondary_text
         width, height = self.size
         if fill is not None:
             dc.set_fill_colour(fill)
@@ -123,7 +159,11 @@ class SidebarItem(BaseButton):
             dc.stroke_path(ring, FOCUS_RING_WIDTH, colour=ring_colour)
 
         scale = get_scale()
-        icon = self._icon(round(ICON_SIZE * scale), colour)
+        if self.selected:
+            icon_colour = colour
+        else:
+            icon_colour = self.icon_colour(theme, colour)
+        icon = self._icon(round(ICON_SIZE * scale), icon_colour)
         dc.draw_image(icon, (ITEM_PADDING, (height - icon.height / scale) / 2))
         text_x = ITEM_PADDING + ICON_SIZE + ICON_GAP
         text_right = ITEM_PADDING
@@ -132,8 +172,20 @@ class SidebarItem(BaseButton):
             dc.set_fill_colour(colour)
             dc.draw_filled_circle((width - ITEM_PADDING - MARK_RADIUS, height / 2), MARK_RADIUS)
         dc.set_text_colour(colour)
+        text_width = width - text_x - text_right
+        if not self.status:
+            dc.draw_text_centred(self.category.label, (text_x, 0), (text_width, height), elide=True)
+            return
+        label_height = LABEL_FONT.measure_text("Åg")[1]
+        status_height = STATUS_FONT.measure_text("Åg")[1]
+        top = (height - label_height - status_height) / 2
         dc.draw_text_centred(
-            self.category.label, (text_x, 0), (width - text_x - text_right, height), elide=True
+            self.category.label, (text_x, top), (text_width, label_height), elide=True
+        )
+        dc.set_font(STATUS_FONT)
+        dc.set_text_colour(status_colour)
+        dc.draw_text_centred(
+            self.status, (text_x, top + label_height), (text_width, status_height), elide=True
         )
 
     def _icon(self, pixels: int, colour: TColour) -> Image:
@@ -149,9 +201,10 @@ class Sidebar(Widget):
     """The categories, one selected (the first at first); selected emits a category's index when the
     user selects it (a press, or the focus ring and Return or Space)."""
 
-    def __init__(self, categories: list[Category]) -> None:
+    def __init__(self, categories: list[Category], *, width: float = WIDTH) -> None:
         super().__init__(padding=PADDING)
-        self.style.background_color = panel_background
+        self._width = width
+        self.style.background_color = window_background
         self.selected = Signal[int]()
         self.index = 0
         # The item with the focus ring, while it shows (focus_ring_shown), and whether the
@@ -168,7 +221,7 @@ class Sidebar(Widget):
         self._update_items()
 
     def calculate_min_width(self) -> float:
-        return WIDTH
+        return self._width
 
     def calculate_min_height(self, width: float) -> float:
         assert self.layout is not None
@@ -197,6 +250,12 @@ class Sidebar(Widget):
         if marks != self._marks:
             self._marks = list(marks)
             self._update_items()
+
+    def set_statuses(self, statuses: list[str], attention: list[bool] | None = None) -> None:
+        """The categories' status lines, shown under their labels ("" for none), those that call for
+        attention (attention) in the attention colour."""
+        for index, (item, status) in enumerate(zip(self.items, statuses, strict=True)):
+            item.set_status(status, attention is not None and attention[index])
 
     def is_marked(self, index: int) -> bool:
         return self._marks[index]

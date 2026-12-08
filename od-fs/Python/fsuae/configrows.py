@@ -13,12 +13,13 @@ from typing import NamedTuple, Protocol
 
 from fsgui.button import Button
 from fsgui.checkbox import CheckBox
-from fsgui.choice import Choice
+from fsgui.choice import Choice, ChoiceMenu
 from fsgui.iconbutton import IconButton
 from fsgui.item import Item, same_items
 from fsgui.label import Label
 from fsgui.layout import HorizontalLayout, VerticalLayout
 from fsgui.listview import ListView
+from fsgui.menubutton import open_item_menu
 from fsgui.signal import Signal
 from fsgui.spacer import Spacer
 from fsgui.textfield import TextField
@@ -53,6 +54,7 @@ from uae.config.settings import (
     MidiDefaults,
     MidiOutput,
     SoundBoards,
+    SwapList,
     UAEOption,
     WHDLoadArguments,
     WHDLoadVersion,
@@ -62,6 +64,10 @@ from uae.config.settings import (
     whdload_preload,
 )
 
+from fsuae.adfviewer.adfviewerwindow import open_file as open_in_adf_viewer
+from fsuae.alertservice import Alert
+from fsuae.rp9.paths import media_name
+from fsuae.startfolders import FileKind
 from fsuae.whdload.runpreparation import (
     DEFAULT_WHDLOAD_VERSION,
     WHDLoadRunError,
@@ -75,8 +81,14 @@ LABEL_WIDTH = 100
 # The image a floppy row's insertion is checked with.
 INSERT_PROBE = "Disk.adf"
 
+# The last item of Insert's menu of the swap list's disks.
+CHOOSE_FILE_TEXT = "Choose file…"
+
 # The eject buttons' icon.
 EJECT_ICON = "Widgets/eject.svg"
+
+# The floppy rows' Inspect button's icon.
+INSPECT_ICON = "Widgets/inspect.svg"
 
 # The width of the buttons that open a file picker, the same in each drive row, so that the file
 # names' fields line up.
@@ -96,16 +108,23 @@ class Setting(Protocol):
 class RowWindow(Protocol):
     def show_message(self, text: str) -> None: ...
 
+    def report_error(self, alert: Alert) -> None:
+        """Reports an error in answer to what the user did in the window, such as an image the
+        ADF Viewer cannot open (ErrorReports.report)."""
+        ...
+
     def choose_file(
         self,
         on_accept: Callable[[str], None],
         *,
+        kind: FileKind,
         file_type: tuple[str, str] | None = None,
         directory: str | None = None,
     ) -> None:
-        """Asks the user for a file to open, and calls on_accept with its path if one is chosen.
-        file_type is the kind of file offered (its name and its extensions, separated by
-        semicolons), directory the folder the dialog starts in."""
+        """Asks the user for a file of this kind to open, and calls on_accept with its path if one
+        is chosen. file_type is the type of file offered (its name and its extensions, separated by
+        semicolons), directory the folder the dialog starts in instead of the kind's start folder
+        (start_folder)."""
         ...
 
     def base_directory(self) -> str | None:
@@ -270,10 +289,14 @@ class SettingRow(Widget):
 
 
 class FloppyRow(SettingRow):
-    """A floppy drive's image (the Simple page's DF0 and DF1). While live, the row says "Inserting"
-    or "Ejecting" while the image is requested, or why the drive takes no image."""
+    """A floppy drive's image (the Simple page's DF0 and DF1). Insert offers the swap list's disks
+    when the configuration has a swap list. Inspect opens the image in the ADF Viewer, also while
+    live. While live, the row says "Inserting" or "Ejecting" while the image is requested, or why
+    the drive takes no image."""
 
     expanding = True
+    # Insert's menu of the swap list's disks, once opened.
+    insert_menu: ChoiceMenu | None = None
 
     def __init__(
         self, config: Configuration, window: RowWindow, drive: int, setting: Setting | None = None
@@ -284,9 +307,15 @@ class FloppyRow(SettingRow):
 
     def create_controls(self) -> None:
         self.name_label = TextField("").expand()
-        self.insert_button = Button("Insert...").on_activate(self._insert)
+        self.insert_button = Button("Insert…").on_activate(self._insert)
         self.insert_button.set_min_width(FILE_BUTTON_WIDTH)
         self.eject_button = IconButton(EJECT_ICON, tooltip="Eject").on_activate(self._eject)
+        # Not a row control: the viewer only reads, so Inspect works also while the row takes no
+        # edits.
+        self.inspect_button = IconButton(
+            INSPECT_ICON, tooltip="Inspect in the ADF Viewer"
+        ).on_activate(self._inspect)
+        self.inspect_button.name = f"inspect-df{self.drive.drive}"
 
     def row_controls(self) -> list[Widget]:
         return [self.insert_button, self.eject_button]
@@ -295,7 +324,33 @@ class FloppyRow(SettingRow):
         return self.drive.edit(self.config, INSERT_PROBE)
 
     def _insert(self) -> None:
-        self.window.choose_file(self.picker())
+        self.offer_insert(
+            self.insert_button, lambda: self.window.choose_file(self.picker(), kind=FileKind.FLOPPY)
+        )
+
+    def offer_insert(self, anchor: Widget, choose_file: Callable[[], None]) -> None:
+        """Insert: with a swap list, a menu below anchor of its disks by name, then "Choose
+        file…", which calls choose_file (the file picker); without one, choose_file at once. A disk
+        chosen is inserted as a file the picker answers is (picker), for the launch the
+        configuration had when the menu opened."""
+        self.insert_menu = None
+        disks = SwapList().get(self.config)
+        if not disks:
+            choose_file()
+            return
+        answer = self.picker()
+        base_dir = self.window.base_directory()
+        items = [Item(media_name(disk, base_dir), data=disk) for disk in disks]
+        items.append(Item(CHOOSE_FILE_TEXT))
+
+        def chosen(index: int) -> None:
+            disk: str | None = items[index].data
+            if disk is None:
+                choose_file()
+            else:
+                answer(disk)
+
+        self.insert_menu = open_item_menu(anchor, items, chosen)
 
     def picker(self) -> Callable[[str], None]:
         """What a file picker opened now does with the path it answers: it inserts the image, or
@@ -321,8 +376,22 @@ class FloppyRow(SettingRow):
     def _eject(self) -> None:
         self.apply_edit(self.drive.edit(self.config, ""))
 
+    def _inspect(self) -> None:
+        path = self.drive.get(self.config)
+        base_dir = self.window.base_directory()
+        if base_dir is not None:
+            path = os.path.join(base_dir, path)
+        open_in_adf_viewer(path, self.window.report_error)
+
     def refresh_controls(self) -> None:
-        _show_file(self.drive.get(self.config), "Empty", self.name_label, self.eject_button)
+        _show_file(
+            self.drive.get(self.config),
+            "Empty",
+            self.name_label,
+            self.eject_button,
+            self.window.base_directory(),
+        )
+        self.inspect_button.set_enabled(bool(self.drive.get(self.config)))
 
     def status_text(self, reason: str | None) -> str:
         return self.drive.status_text(self._view, super().status_text(reason) or reason or "")
@@ -406,7 +475,7 @@ class HardDriveRow(SettingRow):
 
     def create_controls(self) -> None:
         self.name_label = TextField("").expand()
-        self.choose_button = Button("Choose...").on_activate(self._choose)
+        self.choose_button = Button("Choose…").on_activate(self._choose)
         self.choose_button.set_min_width(FILE_BUTTON_WIDTH)
         self.remove_button = IconButton(EJECT_ICON, tooltip="Remove").on_activate(self._remove)
 
@@ -414,7 +483,7 @@ class HardDriveRow(SettingRow):
         return [self.choose_button, self.remove_button]
 
     def _choose(self) -> None:
-        self.window.choose_file(self._chosen)
+        self.window.choose_file(self._chosen, kind=FileKind.HARD_DRIVE)
 
     def _chosen(self, path: str) -> None:
         if self.drive.drive == 0 and path.lower().endswith(".lha"):
@@ -528,10 +597,16 @@ def _show_choice(choice: Choice, items: list[Item], value: str) -> None:
     choice.set_index(index)
 
 
-def _show_file(path: str, empty_text: str, label: TextField, empty_button: Widget) -> None:
-    """Shows a drive's file name (or empty_text), and enables the button that empties the drive
-    while it has a file."""
-    label.set_text(os.path.basename(path) if path else empty_text)
+def _show_file(
+    path: str,
+    empty_text: str,
+    label: TextField,
+    empty_button: Widget,
+    base_dir: str | None = None,
+) -> None:
+    """Shows a drive's file name (a package path's entry's name; relative paths are from base_dir)
+    or empty_text, and enables the button that empties the drive while it has a file."""
+    label.set_text(media_name(path, base_dir) if path else empty_text)
     empty_button.set_enabled(bool(path))
 
 

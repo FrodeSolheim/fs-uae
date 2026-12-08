@@ -3986,7 +3986,7 @@ override VERSION_OF_mingw-w64-x86_64-sdl2-ttf := 2.24.0-2
 .PHONY: PKG@@mingw-w64-x86_64-SDL2_ttf PKG@@mingw-w64-x86_64-sdl2-ttf
 PKG@@mingw-w64-x86_64-SDL2_ttf PKG@@mingw-w64-x86_64-sdl2-ttf: $(if $(__deps),PKG@@mingw-w64-x86_64-freetype PKG@@mingw-w64-x86_64-harfbuzz PKG@@mingw-w64-x86_64-sdl2) ; @echo 'PKG@@mingw-w64-x86_64-sdl2-ttf'
 
-override VERSION_OF_mingw-w64-x86_64-sdl3 := 3.4.20-1
+override VERSION_OF_mingw-w64-x86_64-sdl3 := 3.4.22-1
 .PHONY: PKG@@mingw-w64-x86_64-sdl3
 PKG@@mingw-w64-x86_64-sdl3: $(if $(__deps),PKG@@mingw-w64-x86_64-libiconv PKG@@mingw-w64-x86_64-vulkan) ; @echo 'PKG@@mingw-w64-x86_64-sdl3'
 

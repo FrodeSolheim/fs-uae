@@ -971,6 +971,7 @@ static void frame_write_snapshot(const fsapp_snapshot_t *untaken)
         window->scale = 1.0f;
     }
     window->background_color = fsapp_main_get_background_color();
+    window->background_dots = fsapp_main_get_background_dots();
     window->refresh_rate_hz = display.refresh_rate_hz;
     window->every_swap_waits = display.every_swap_waits;
     window->refresh_rate_known = display.refresh_rate_known;
@@ -980,6 +981,7 @@ static void frame_write_snapshot(const fsapp_snapshot_t *untaken)
     fsapp_surface_write_snapshot(&fsapp_mainthread.snapshot.layout,
                                  untaken ? &untaken->layout : NULL);
     fsapp_adornment_write_snapshot(&fsapp_mainthread.snapshot.adornments,
+                                   &fsapp_mainthread.snapshot.layout,
                                    untaken ? &untaken->adornments : NULL);
     fsapp_mainthread.snapshot.pacer = fsapp_mainthread.pacer;
     fsapp_mainthread.snapshot.screenshots = fsapp_automation_screenshot_get_requested();

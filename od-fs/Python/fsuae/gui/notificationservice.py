@@ -1,35 +1,53 @@
+"""The alerts over the emulation (NotificationService): the in-session alert and its chip, the mouse
+grab and start errors, stacked in the emulator display's top right corner."""
+
 import logging
+from dataclasses import dataclass
 from typing import Self
 
-from fsapp.surfaceapi.v1 import Role
 from fsapp.timerservice import Timer, TimerService
-from fsgui.borderlesswindow import BorderlessWindow
-from fsgui.imagelabel import ImageLabel
-from fsgui.label import Label
-from fsgui.layout import HorizontalLayout, VerticalLayout
-from fsgui.scale import scaled
-from fsgui.widget import Widget
-from fsuae.gui.theme import (
-    notification_background,
-    notification_secondary_text,
-    notification_text,
+from fsuae.alertservice import Severity
+from fsuae.gui.alertoverlay import (
+    MARGIN,
+    AlertContent,
+    AlertOverlay,
+    Display,
+    alert_scale,
+    round_alert_units,
 )
-from fsuae.svgicon import SvgIcon
 
 logger = logging.getLogger()
 
+# Between stacked alerts, in alert units (alertoverlay.py).
+ALERT_GAP = 12
+
+
+@dataclass(frozen=True)
+class Notification:
+    """An alert that show_notification shows in full: for duration seconds, or until it is hidden
+    for 0."""
+
+    id: str
+    title: str
+    description: str
+    severity: Severity
+    duration: float
+
 
 class NotificationService:
+    """FS-UAE's alerts over the emulation, each shown by id in an alert overlay (alertoverlay.py),
+    stacked downwards from the top right corner of the emulator display, ALERT_GAP apart, in the
+    order they were shown (an alert shown again keeps its place); when one goes, the ones below it
+    move up. An alert is shown in full for its duration and then goes, or until it is hidden
+    (show_notification), or as its caller says, in full with a countdown or as the chip (show_full,
+    start_countdown, show_chip: the in-session alert, insessionalert.py)."""
+
     # ----------------------------------------------------------------------------------------------
     _instance: "NotificationService"
 
     @classmethod
     def instance(cls) -> "NotificationService":
-        try:
-            return cls._instance
-        except AttributeError:
-            cls._instance = NotificationService()
-            return cls._instance
+        return cls._instance
 
     @classmethod
     def _set_instance(cls, instance: Self) -> None:
@@ -42,260 +60,99 @@ class NotificationService:
 
     # ----------------------------------------------------------------------------------------------
 
-    def __init__(self) -> None:
-        self._notifications: list[Notification] = []
-        self._active_windows: dict[str, NotificationWindow] = {}
+    def __init__(self, display: Display, timers: TimerService) -> None:
+        self._display = display
+        self._timers = timers
+        self._notifications: dict[str, Notification] = {}
+        # The alerts shown, in their order in the stack.
+        self._windows: dict[str, AlertOverlay] = {}
+        # The timers that hide alerts shown for a duration.
+        self._hide_timers: dict[str, Timer] = {}
+        display.fill_rect_changed.connect(self._relayout)
 
     def create_notification(
         self,
         id: str,
-        text: str,
+        title: str,
         description: str,
-        icon: SvgIcon,
         *,
-        duration: int = 5,
-        width: int | None = None,
-    ) -> "Notification":
-        """Create a notification (shown with `show_notification`).
-
-        A `duration` of 0 means the notification stays until it is hidden. With `width`, the
-        notification has that width and the description is wrapped to fit.
-        """
-        notification = Notification(id, text, description, icon, duration=duration, width=width)
-        self._notifications.append(notification)
+        severity: Severity = Severity.INFO,
+        duration: float = 5,
+    ) -> Notification:
+        """Creates an alert for show_notification, replacing one with the id (one that is shown
+        keeps what it shows until it is shown again). A duration of 0 means that it stays until it
+        is hidden."""
+        notification = Notification(id, title, description, severity, duration)
+        self._notifications[id] = notification
         return notification
 
     def show_notification(self, id: str) -> None:
-        """Show a notification by ID."""
-        notification = self._find_notification(id)
+        """Shows an alert made with create_notification in full, for its duration from now."""
+        notification = self._notifications.get(id)
         if notification is None:
             logger.warning(f"Notification with id '{id}' not found")
             return
-
-        try:
-            window = self._active_windows[id]
-        except KeyError:
-            window = NotificationWindow(notification)
-            self._active_windows[id] = window
-            window.show()
-        # else:
-        #     window.schedule_auto_hide(notification.duration)
-
-        # Create and show notification window
-
-        # Schedule auto-hide if duration is set
+        content = AlertContent(notification.severity, notification.title, notification.description)
+        self.show_full(id, content)
+        self._cancel_hide(id)
         if notification.duration > 0:
-            window.schedule_auto_hide(notification.duration)
+            self._hide_timers[id] = self._timers.call_after(
+                notification.duration, lambda: self.hide_notification(id)
+            )
+
+    def show_full(self, id: str, content: AlertContent) -> None:
+        """Shows the alert with the id in full, with its countdown if one runs (start_countdown)."""
+        self._window(id).set_full(content)
+        self._relayout()
+
+    def start_countdown(self, id: str, duration: float) -> None:
+        """Starts the countdown ring of the alert with the id, shown in full with details, again."""
+        window = self._windows.get(id)
+        if window is not None:
+            window.start_countdown(duration)
+            self._relayout()
+
+    def show_chip(self, id: str, severity: Severity) -> None:
+        """Shows the alert with the id as the chip."""
+        self._window(id).set_chip(severity)
+        self._relayout()
 
     def hide_notification(self, id: str) -> None:
-        """Hide a notification by ID."""
-        if id in self._active_windows:
-            window = self._active_windows[id]
+        """Hides the alert with the id, if it is shown."""
+        self._cancel_hide(id)
+        window = self._windows.pop(id, None)
+        if window is not None:
             window.hide()
             window.destroy()
-            del self._active_windows[id]
+            self._relayout()
 
-    def _find_notification(self, id: str) -> "Notification | None":
-        """Find notification by ID."""
-        for notification in self._notifications:
-            if notification.id == id:
-                return notification
-        return None
+    def window(self, id: str) -> AlertOverlay | None:
+        """The window of the alert with the id, while it is shown."""
+        return self._windows.get(id)
 
+    def _window(self, id: str) -> AlertOverlay:
+        window = self._windows.get(id)
+        if window is None:
+            window = AlertOverlay(id, self._timers, self._relayout)
+            self._windows[id] = window
+        return window
 
-class Notification:
-    def __init__(
-        self,
-        id: str,
-        text: str,
-        description: str,
-        icon: SvgIcon | None,
-        duration: int = 5,
-        width: int | None = None,
-    ) -> None:
-        self.id = id
-        # In design units.
-        self.width = width
+    def _cancel_hide(self, id: str) -> None:
+        timer = self._hide_timers.pop(id, None)
+        if timer is not None:
+            timer.cancel()
 
-        self.default_text = text
-        self.default_description = description
-        self.default_icon = icon
-        self.default_duration = duration
-
-        self.text = text
-        self.description = description
-        self.icon = icon
-        self.duration = duration
-
-
-class NotificationWindow(BorderlessWindow):
-    def __init__(self, notification: "Notification") -> None:
-        # Above every band but the chrome's, taking no pointer input: a click on it reaches what
-        # is below.
-        super().__init__(size=(320, 80), role=Role.OVERLAY)
-        # A notification never takes the keys.
-        self.set_focusable(False)
-
-        self.notification = notification
-        # Hides the notification when it is due (schedule_auto_hide).
-        self._hide_timer: Timer | None = None
-
-        # Style the window
-        self.style.background_color = notification_background
-        self.padding = (24, 24, 24, 24)
-
-        self._position_window()
-
-        # Create layout
-        with HorizontalLayout(gap=12):
-            # Icon
-            if notification.icon:
-                try:
-                    print(f"Loading notification icon: {notification.icon.name}")
-                    # Load icon with white tint for dark notification background, 40x40 in
-                    # design units, rasterised in pixels.
-                    icon_image = notification.icon.get_image(
-                        scaled(40), tint_color=(255, 255, 255, 255)
-                    )
-                    if icon_image:
-                        print(f"Icon loaded successfully: {icon_image.width}x{icon_image.height}")
-                        ImageLabel(icon_image)  # Create directly in layout context
-                        print("ImageLabel created and added to layout")
-                    else:
-                        print("Icon loading returned None - creating placeholder")
-                        # Create a placeholder widget to test layout
-                        PlaceholderIcon()
-                except (FileNotFoundError, Exception) as e:
-                    # If icon can't be loaded, create a placeholder
-                    print(f"Failed to load notification icon: {e}")
-                    import traceback
-
-                    traceback.print_exc()
-                    PlaceholderIcon()
-
-            # Text content
-            with VerticalLayout(gap=2).fill():
-                Label(
-                    notification.text,
-                    font=self._get_title_font(),
-                    text_color=notification_text,
-                )
-                if notification.description:
-                    description_font = self._get_description_font()
-                    if notification.width is None:
-                        lines = [notification.description]
-                    else:
-                        text_width = (
-                            notification.width - self.padding[1] - self.padding[3] - (40 + 12)
-                        )
-                        lines = wrap_text(notification.description, description_font, text_width)
-                    # One label per line (wrapped labels do not work in horizontal layouts yet).
-                    for line in lines:
-                        Label(
-                            line,
-                            font=description_font,
-                            text_color=notification_secondary_text,
-                        )
-
-        self.resize_to_fit_content(notification.width or 320)
-
-    def _position_window(self) -> None:
-        """Places the notification 24 from the client area's top left corner (fsgui places windows
-        relative to the client area, inside the host window chrome, so the chrome never covers
-        it)."""
-        self.move((24, 24))
-
-    def _get_title_font(self):
-        """Get font for notification title."""
-        from fsgui.font import Font
-
-        return Font("UI", 16, Font.BOLD)
-
-    def _get_description_font(self):
-        """Get font for notification description."""
-        from fsgui.font import Font
-
-        return Font("UI", 14)
-
-    def schedule_auto_hide(self, duration: int) -> None:
-        """Schedule the notification to auto-hide after duration seconds (a timer, which wakes the
-        UI thread then, also when nothing else happens). Replaces an earlier schedule."""
-        self._cancel_auto_hide()
-        self._hide_timer = TimerService.get().call_after(duration, self._auto_hide)
-
-    def _cancel_auto_hide(self) -> None:
-        if self._hide_timer is not None:
-            self._hide_timer.cancel()
-            self._hide_timer = None
-
-    def _auto_hide(self) -> None:
-        """Auto-hide this notification."""
-        self._hide_timer = None
-        logger.debug("Auto-hiding notification %s", self.notification.id)
-        service = NotificationService.instance()
-        service.hide_notification(self.notification.id)
-
-    def hide(self) -> None:
-        """Hide the notification window."""
-        self.set_visible(False)
-
-    def destroy(self) -> None:
-        """Destroy the notification window."""
-        self._cancel_auto_hide()
-        # Clean up any resources if needed
-        super().destroy()
-        pass
-
-
-def wrap_text(text: str, font, width: float) -> list[str]:
-    """Split text into lines no wider than width when drawn with font.
-
-    Breaks at spaces; a word that is too wide on its own (such as a long path) is broken after
-    a "/" or "\\" if possible, otherwise anywhere.
-    """
-
-    def fits(s: str) -> bool:
-        return font.measure_text(s)[0] <= width
-
-    lines: list[str] = []
-    line = ""
-    for word in text.split():
-        candidate = f"{line} {word}" if line else word
-        if fits(candidate):
-            line = candidate
-            continue
-        if line:
-            lines.append(line)
-        line = word
-        while not fits(line):
-            # Break the word at the last fitting separator, or else at the last fitting character.
-            end = len(line) - 1
-            while end > 1 and not fits(line[:end]):
-                end -= 1
-            separator = max(line.rfind("/", 0, end), line.rfind("\\", 0, end))
-            if separator > 0:
-                end = separator + 1
-            lines.append(line[:end])
-            line = line[end:]
-    if line:
-        lines.append(line)
-    return lines
-
-
-class PlaceholderIcon(Widget):
-    """A placeholder widget that displays a colored rectangle for testing layout."""
-
-    def __init__(self):
-        super().__init__()
-
-    def calculate_min_height(self, width: float) -> float:
-        return 40
-
-    def calculate_min_width(self) -> float:
-        return 40
-
-    def on_paint(self):
-        dc = self.create_dc()
-        # Draw a bright colored rectangle as placeholder
-        dc.set_fill_colour((0xFF, 0x66, 0x00, 0xFF))  # Orange color
-        dc.draw_filled_rectangle((0, 0), (40, 40))
+    def _relayout(self) -> None:
+        """Lays the alerts out at the alert scale and stacks them in the emulator display's top
+        right corner."""
+        x, y = self._display.get_surface_position()
+        width, height = self._display.get_surface_size()
+        scale = alert_scale(height)
+        margin = round_alert_units(MARGIN, scale)
+        gap = round_alert_units(ALERT_GAP, scale)
+        right = x + width - margin
+        top = y + margin
+        for window in self._windows.values():
+            alert_width, alert_height = window.lay_out(scale)
+            window.place((right - alert_width, top))
+            top += alert_height + gap

@@ -127,6 +127,16 @@ PyObject *fsuae_hardware_python_find_rom(PyObject *self, PyObject *args)
     return PyUnicode_FromString("");
 }
 
+PyObject *fsuae_hardware_python_is_known_rom(PyObject *self, PyObject *args)
+{
+    unsigned long crc32;
+    if (!PyArg_ParseTuple(args, "k:is_known_rom", &crc32)) {
+        return NULL;
+    }
+    // The same lookup as add_rom's, in the core's static ROM table only.
+    return PyBool_FromLong(getromdatabycrc((uae_u32)crc32) != NULL);
+}
+
 PyObject *fsuae_hardware_python_add_rom(PyObject *self, PyObject *args)
 {
     const char *path;
@@ -135,4 +145,26 @@ PyObject *fsuae_hardware_python_add_rom(PyObject *self, PyObject *args)
         return NULL;
     }
     return PyBool_FromLong(libuae_add_rom_file(path, (uint32_t)crc32));
+}
+
+PyObject *fsuae_hardware_python_rom_id(PyObject *self, PyObject *args)
+{
+    unsigned long crc32;
+    if (!PyArg_ParseTuple(args, "k:rom_id", &crc32)) {
+        return NULL;
+    }
+    const struct romdata *rd = getromdatabycrc((uae_u32)crc32);
+    return PyLong_FromLong(rd != NULL ? rd->id : -1);
+}
+
+PyObject *fsuae_hardware_python_clear_roms(PyObject *self, PyObject *args)
+{
+    if (!PyArg_ParseTuple(args, ":clear_roms")) {
+        return NULL;
+    }
+    // REVIEW: Frees the core's ROM list from the UI thread, as add_rom adds to it; while a session
+    // runs, the emulation thread reads the list when it loads ROMs (at a reset or a new
+    // configuration).
+    romlist_clear();
+    Py_RETURN_NONE;
 }

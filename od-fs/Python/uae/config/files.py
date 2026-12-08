@@ -18,11 +18,14 @@ from uae.config.configuration import (
     Configuration,
     Edit,
     Op,
+    Replace,
     Revert,
     Set,
     SetSetting,
     is_auto_device,
 )
+from uae.config.pathoptions import rebased_options, rebased_settings, with_slashes
+from uae.config.root import comparable_path, is_uae_file
 from uae.options.blacklisted import blacklisted_uae_options
 
 logger = logging.getLogger(__name__)
@@ -159,10 +162,10 @@ def format_fs_uae(config: Configuration) -> str:
 def parse_uae(text: str) -> LoadedConfiguration:
     """A .uae file, with the base model that leaves the fewest explicit options. The header lines
     (config_*) and the options FS-UAE leaves out when loading a .uae file are dropped, as when one
-    is started."""
+    is started. On Linux and macOS, `\\` in the paths of path options becomes `/`."""
     options = [
         (k, v)
-        for k, v in parse_uae_text(text)
+        for k, v in with_slashes(parse_uae_text(text))
         if not k.startswith("config_") and k not in blacklisted_uae_options
     ]
     return LoadedConfiguration(Configuration.from_options(options))
@@ -176,13 +179,14 @@ def format_uae(config: Configuration) -> str:
 
 def uae_file_options(text: str) -> list[tuple[str, str]]:
     """The options of a .uae file as they are sent when it is started. Unlike parse_uae, it keeps
-    the values unstripped and every line with "=" (config_* included)."""
+    the values unstripped and every line with "=" (config_* included); `\\` in paths becomes `/`
+    as in parse_uae."""
     options: list[tuple[str, str]] = []
     for line in text.split("\n"):
         key, sep, value = line.strip().partition("=")
         if sep:
             options.append((key.strip().lower(), value))
-    return options
+    return with_slashes(options)
 
 
 def _read(path: str) -> str:
@@ -192,7 +196,7 @@ def _read(path: str) -> str:
 
 def load_configuration(path: str) -> tuple[LoadedConfiguration, Format]:
     text = _read(path)
-    if path.lower().endswith(".uae"):
+    if is_uae_file(path):
         return parse_uae(text), "uae"
     return parse_fs_uae(text), "fs-uae"
 
@@ -202,6 +206,23 @@ def load_uae_file(path: str) -> tuple[LoadedConfiguration, list[tuple[str, str]]
     is started (uae_file_options), from one read of the file."""
     text = _read(path)
     return parse_uae(text), uae_file_options(text)
+
+
+def rebase_paths(config: Configuration, old_base: str | None, new_base: str) -> Edit | None:
+    """The edit that keeps what the configuration's relative paths mean when its base directory
+    becomes new_base (it is saved to a file with another base directory): each relative path in a
+    path option and a path setting, relative to old_base, is written again for new_base (`./` when
+    the file is under it, else absolute). None when no path changes: the base directory is the
+    same, or the configuration has no base directory to resolve its relative paths against."""
+    if old_base is None or comparable_path(old_base) == comparable_path(new_base):
+        return None
+    explicit = config.explicit_options
+    options = rebased_options(explicit, old_base, new_base)
+    settings = config.explicit_fs_settings
+    new_settings = rebased_settings(settings, old_base, new_base)
+    if options == explicit and new_settings == settings:
+        return None
+    return Edit.of(Replace(config.base_model.id, tuple(options), tuple(new_settings.items())))
 
 
 def save_configuration(config: Configuration, path: str, format: Format) -> None:

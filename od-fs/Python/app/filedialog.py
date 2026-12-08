@@ -14,12 +14,16 @@ class FileDialog:
         on_accept: Callable[["FileDialog"], None],
         on_cancel: Callable[["FileDialog"], None] | None = None,
         save: bool = False,
-        file_type: tuple[str, str] | None = None,
+        file_type: tuple[str, str] | list[tuple[str, str]] | None = None,
         directory: str | None = None,
+        allow_many: bool = False,
+        folder: bool = False,
     ) -> None:
-        """save=True chooses where to save a file instead of a file to open. file_type is the type
-        of file the dialog offers: its name and its extensions, separated by semicolons
-        ("fs-uae;uae"). directory is the folder the dialog starts in."""
+        """save=True chooses where to save a file instead of a file to open, folder=True a folder.
+        file_type is the type of file the dialog offers: its name and its extensions, separated by
+        semicolons ("fs-uae;uae"), or a list of them to choose from, the first chosen at the start
+        ("*" alone is any file). directory is the folder the dialog starts in. allow_many lets
+        the user choose more than one (get_files)."""
         # on_accept, on_cancel
 
         self._window: Window | None = None
@@ -35,6 +39,8 @@ class FileDialog:
         self._save = save
         self._file_type = file_type
         self._directory = directory
+        self._allow_many = allow_many
+        self._folder = folder
 
     def _add_file(self, path: str) -> None:
         """Callback from C code when a file result is added."""
@@ -43,6 +49,10 @@ class FileDialog:
     def get_file(self) -> str:
         assert self._files[0] is not None
         return self._files[0]
+
+    def get_files(self) -> list[str]:
+        """The files or folders chosen."""
+        return list(self._files)
 
     def on_accept(self) -> None:
         if self._on_accept is not None:
@@ -61,9 +71,12 @@ class FileDialog:
             surface = capsule_of(self._window.get_surface())
         else:
             surface = None
-        args: list[object] = [surface, self, self._save]
-        if self._file_type is not None or self._directory is not None:
-            args.append(self._file_type)
-        if self._directory is not None:
-            args.append(self._directory)
-        _fsapp.open_file_dialog(*args)  # type: ignore
+        _fsapp.open_file_dialog(  # type: ignore
+            surface,
+            self,
+            self._save,
+            self._file_type,
+            self._directory,
+            self._allow_many,
+            self._folder,
+        )

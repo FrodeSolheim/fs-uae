@@ -19,8 +19,9 @@ goes (also when the pointer leaves the host window). A press keeps the pointer f
 even outside it, until the last button is released (a drag). A press raises the surface's tree's
 top-level (unless it does not raise on a press, set_raise_on_press) and, when it is focusable,
 focuses it, before the press is delivered. While the input grab is applied, and for the click on
-the Amiga and the middle button (the grab's toggle), pointer events go to no surface. Motion is
-coalesced: a surface gets at most one PointerMotion between its other events.
+the Amiga (a left press that grabs, consumed with its release) and the middle button (which lets
+go of the grab), pointer events go to no surface. Motion is coalesced: a surface gets at most one
+PointerMotion between its other events.
 
 A visible popup (role POPUP) is open: it is its tree's key target, and while any popup is open, a
 press outside every open popup (anywhere else in the host window) goes to no surface, nor does its

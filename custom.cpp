@@ -59,6 +59,11 @@
 
 #ifdef FSUAE
 #include "uae/fs.h"
+#ifdef WITH_PPC
+#include "uae/ppc.h"
+#endif
+// The nominal line count paired with current_linear_vpos_temp.
+static int current_linear_vpos_nom_temp;
 #endif
 
 #define VPOSW_DISABLED 0
@@ -2154,7 +2159,13 @@ static void init_hz_reset(void)
 	linear_hpos_prev[2] = linear_hpos;
 	current_linear_vpos = linear_vpos;
 	current_linear_hpos = linear_hpos;
+#ifdef FSUAE
+	// Without the long field's extra line, as when a measured count is applied: a savestate restores LOF.
+	current_linear_vpos_nom = current_linear_vpos - lof_store;
+	current_linear_vpos_nom_temp = current_linear_vpos_nom;
+#else
 	current_linear_vpos_nom = current_linear_vpos;
+#endif
 	current_linear_hpos_short = linear_hpos;
 	current_linear_hpos_temp = current_linear_hpos;
 	current_linear_vpos_temp = current_linear_vpos;
@@ -5099,6 +5110,15 @@ static void vsync_check_vsyncmode(void)
 							current_linear_hpos_temp = linear_hpos_prev[0] > linear_hpos_prev[1] ? linear_hpos_prev[1] : linear_hpos_prev[0];
 						}
 						current_linear_vpos_temp = vp;
+#ifdef FSUAE
+						// Capture the nominal count alongside the measurement. By the time it
+						// is applied, the long-field bit may have flipped.
+						if (linear_vpos_prev[0] == linear_vpos_prev[2] && abs(linear_vpos_prev[0] - linear_vpos_prev[1]) == 1) {
+							current_linear_vpos_nom_temp = linear_vpos_prev[0] < linear_vpos_prev[1] ? linear_vpos_prev[0] : linear_vpos_prev[1];
+						} else {
+							current_linear_vpos_nom_temp = vp - lof_store;
+						}
+#endif
 						current_linear_temp_change = 3;
 					}
 				}
@@ -5151,7 +5171,11 @@ static void vsync_check_vsyncmode(void)
 				current_linear_vpos_vb_start = linear_vpos_vblank_start;
 				current_linear_vpos_vb_vsync = linear_vpos_vblank_vsync;
 				current_linear_hpos_short = current_linear_hpos;
+#ifdef FSUAE
+				current_linear_vpos_nom = current_linear_vpos_nom_temp;
+#else
 				current_linear_vpos_nom = current_linear_vpos - lof_store;
+#endif
 				linear_vpos_values_changed = 0;
 				init_beamcon0();
 				framesync = true;
@@ -6495,6 +6519,12 @@ static void linesync_fsuae(void)
 	render_slices_fsuae();
 	if (vpos == 0 || currprefs.turbo_emulation) {
 		// Line 0 starts after the frame's end (and its end wait), before the next frame starts.
+#ifdef WITH_PPC
+		// No wait here: let a PPC that waits for the PPC lock in, as the lines' waits do (below).
+		if (ppc_state) {
+			uae_ppc_execute_check();
+		}
+#endif
 		return;
 	}
 	int lines = maxvpos + lof_store;
@@ -6505,7 +6535,21 @@ static void linesync_fsuae(void)
 			is_syncline = UAE_FS_SYNCLINE_EXTRA_CPU;
 		}
 	} else {
+#ifdef WITH_PPC
+		// The PPC's I/O (chipset and other memory that is not thread-safe) takes the PPC lock,
+		// which this thread holds while it emulates. WinUAE's waits release it (cpu_sleep_millis,
+		// the is_syncline waits); this wait replaces them, so it releases it too.
+		int ppc = ppc_state;
+		if (ppc) {
+			uae_ppc_release_for_wait();
+		}
+#endif
 		uae_fs_wait_for_line(vpos, lines);
+#ifdef WITH_PPC
+		if (ppc) {
+			uae_ppc_spinlock_get();
+		}
+#endif
 	}
 }
 #endif
@@ -9060,7 +9104,7 @@ void check_prefs_changed_custom(void)
 
 #ifdef FSUAE
 	// Parsing chipset_compatible sets the cs_ options below too (built_in_chipset_prefs), so the
-	// session's chipset_compatible follows them (the F12 window shows it).
+	// session's chipset_compatible follows them (the live configuration's window shows it).
 	currprefs.cs_compatible = changed_prefs.cs_compatible;
 #endif
 	currprefs.cs_ciaatod = changed_prefs.cs_ciaatod;

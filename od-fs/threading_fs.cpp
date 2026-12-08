@@ -100,19 +100,10 @@ static int thread_init (void *f)
 
 void uae_end_thread (uae_thread_id *tid)
 {
-#ifdef FSUAE
 	if (tid) {
-		// fs_thread_free(*thread);
-		// SDL_WaitThread(*tid, NULL);
 		SDL_DetachThread((SDL_Thread *) *tid);
 		*tid = (uae_thread_id) NULL;
 	}
-#else
-	if (tid) {
-		CloseHandle (*tid);
-		*tid = NULL;
-	}
-#endif
 }
 
 int uae_start_thread (const TCHAR *name, void (*f)(void *), void *arg, uae_thread_id *tid)

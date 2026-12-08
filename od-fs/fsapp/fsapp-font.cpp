@@ -90,6 +90,8 @@ struct fsapp_font {
     int lineskip;
     // Added to the advance between characters (26.6).
     FT_Pos letter_spacing;
+    // Light hinting, or none.
+    bool hinting;
     glyph_cache *cache;
 };
 
@@ -175,7 +177,7 @@ static void fsapp_font_set_variations(fsapp_font_t *font, int weight, float opti
 }
 
 fsapp_font_t *fsapp_font_load(const char *name, int size, int weight, float optical_size,
-                              float letter_spacing)
+                              float letter_spacing, bool hinting)
 {
     fsapp_font_t *font = FSAPP_UTIL_MALLOC0(fsapp_font_t);
     fsapp_refable_init_with_finalizer(&font->refable, fsapp_font_finalize);
@@ -219,6 +221,7 @@ fsapp_font_t *fsapp_font_load(const char *name, int size, int weight, float opti
     font->height = FSAPP_FONT_CEIL(FT_MulFix(face->ascender - face->descender, scale));
     font->lineskip = FSAPP_FONT_CEIL(FT_MulFix(face->height, scale));
     font->letter_spacing = (FT_Pos)SDL_lroundf(letter_spacing * 64);
+    font->hinting = hinting;
     font->cache = new glyph_cache;
     SDL_UnlockMutex(fsapp_font_mutex);
 
@@ -301,7 +304,8 @@ static const glyph_image &fsapp_font_glyph_image(fsapp_font_t *font, unsigned in
 
     FT_Face face = font->face;
     // Outlines only (no embedded bitmaps), so that they can be moved to the phase.
-    if (FT_Load_Glyph(face, index, FT_LOAD_TARGET_LIGHT | FT_LOAD_NO_BITMAP) != 0) {
+    FT_Int32 hinting = font->hinting ? FT_LOAD_TARGET_LIGHT : FT_LOAD_NO_HINTING;
+    if (FT_Load_Glyph(face, index, hinting | FT_LOAD_NO_BITMAP) != 0) {
         return image;
     }
     FT_GlyphSlot slot = face->glyph;
@@ -527,12 +531,14 @@ static PyObject *fsapp_font_python_load(PyObject *self, PyObject *args)
     int weight = 0;
     float optical_size = 0;
     float letter_spacing = 0;
-    if (!PyArg_ParseTuple(args, "si|iff:load", &name, &size, &weight, &optical_size,
-                          &letter_spacing)) {
+    int hinting = 1;
+    if (!PyArg_ParseTuple(args, "si|iffp:load", &name, &size, &weight, &optical_size,
+                          &letter_spacing, &hinting)) {
         return NULL;
     }
 
-    fsapp_font_t *font = fsapp_font_load(name, size, weight, optical_size, letter_spacing);
+    fsapp_font_t *font =
+        fsapp_font_load(name, size, weight, optical_size, letter_spacing, hinting != 0);
     if (font == NULL) {
         SDL_LogError(SDL_LOG_CATEGORY_ERROR, "Could not load font %s at size %d: %s", name, size,
                      SDL_GetError());
@@ -604,12 +610,27 @@ static PyObject *fsapp_font_python_vertical_metrics(PyObject *self, PyObject *ar
 
 // ----------------------------------------------------------------------------
 
+// The top of wrapped line index below the top of the text: lines line_height pixels apart, each
+// line's text centred in its line_height as CSS's line-height centres it (half the difference above
+// it), or with line_height 0 the font's own lineskip apart. Holds the font mutex.
+static int fsapp_font_wrapped_line_top(fsapp_font_t *font, int index, int line_height)
+{
+    if (line_height <= 0) {
+        return index * font->lineskip;
+    }
+    return index * line_height + (line_height - font->height) / 2;
+}
+
+// _fsapp_font.measure_text_wrapped(font, text, wrap_width, line_height=0): the widest line and the
+// lines' height (line_height for each line, or the font's own height and lineskip with 0).
 static PyObject *fsapp_font_python_measure_text_wrapped(PyObject *self, PyObject *args)
 {
     PyObject *font_capsule;
     const char *string;
     int wrap_width;
-    if (!PyArg_ParseTuple(args, "Osi:measure_text_wrapped", &font_capsule, &string, &wrap_width)) {
+    int line_height = 0;
+    if (!PyArg_ParseTuple(args, "Osi|i:measure_text_wrapped", &font_capsule, &string, &wrap_width,
+                          &line_height)) {
         return NULL;
     }
     fsapp_font_t *font = (fsapp_font_t *)PyCapsule_GetPointer(font_capsule, "fsapp_font_t");
@@ -630,7 +651,7 @@ static PyObject *fsapp_font_python_measure_text_wrapped(PyObject *self, PyObject
         if (wrap_width > 0) {
             w = count > 1 ? wrap_width : SDL_min(w, wrap_width);
         }
-        h = font->height + font->lineskip * (count - 1);
+        h = line_height > 0 ? line_height * count : font->height + font->lineskip * (count - 1);
     }
     SDL_UnlockMutex(fsapp_font_mutex);
     Py_END_ALLOW_THREADS;
@@ -677,6 +698,9 @@ static PyObject *fsapp_font_python_draw_text(PyObject *self, PyObject *args)
 
 // ----------------------------------------------------------------------------
 
+// _fsapp_font.draw_text_wrapped(font, surface, text, (x, y), wrap_width, colour, clip=None,
+// line_height=0): the text wrapped at wrap_width pixels with its top left at x, y, its lines
+// line_height pixels apart (fsapp_font_wrapped_line_top).
 static PyObject *fsapp_font_python_draw_text_wrapped(PyObject *self, PyObject *args)
 {
     PyObject *font_capsule, *surface_capsule;
@@ -684,9 +708,11 @@ static PyObject *fsapp_font_python_draw_text_wrapped(PyObject *self, PyObject *a
     int x, y, wrap_width;
     int colour[4] = {0, 0, 0, 255};
     fsapp_surface_clip_t clip = {};
-    if (!PyArg_ParseTuple(args, "OOs(ii)i|(iiii)O&:draw_text_wrapped", &font_capsule,
+    int line_height = 0;
+    if (!PyArg_ParseTuple(args, "OOs(ii)i|(iiii)O&i:draw_text_wrapped", &font_capsule,
                           &surface_capsule, &string, &x, &y, &wrap_width, &colour[0], &colour[1],
-                          &colour[2], &colour[3], fsapp_surface_convert_python_clip, &clip)) {
+                          &colour[2], &colour[3], fsapp_surface_convert_python_clip, &clip,
+                          &line_height)) {
         return NULL;
     }
 
@@ -708,7 +734,8 @@ static PyObject *fsapp_font_python_draw_text_wrapped(PyObject *self, PyObject *a
         std::vector<text_line> lines = fsapp_font_wrap(font, string, wrap_width);
         for (size_t i = 0; i < lines.size(); i++) {
             fsapp_font_draw_line(font, surface, rect, string + lines[i].offset, lines[i].length, x,
-                                 y + (int)i * font->lineskip, colour);
+                                 y + fsapp_font_wrapped_line_top(font, (int)i, line_height),
+                                 colour);
         }
         SDL_UnlockMutex(fsapp_font_mutex);
     }

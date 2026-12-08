@@ -31,10 +31,6 @@
 
 This is unittest code for lhafile.
 """
-try:
-    from cStringIO import StringIO
-except ImportError:
-    from io import StringIO
 import os
 import os.path
 import random
@@ -42,11 +38,18 @@ import unittest
 
 import lhafile
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def randint(a, b):
+    # random.randint as in Python 2, which made the test archives' data.
+    return a + int(random.random() * (b - a + 1))
+
+
 class TestSequenceFunctions(unittest.TestCase):
     
     def make_testfile(self, chars, length, words, filesize):
-        fout = StringIO()
-        randint = random.randint
+        fout = []
         # make random strings
         source = []
         for i in range(words):
@@ -60,14 +63,13 @@ class TestSequenceFunctions(unittest.TestCase):
         while size < filesize:
             s = source[randint(0, len(source)-1)]
             l = min(randint(1, max(len(s)-1, 1)), filesize - size)
-            fout.write(s[:l])
+            fout.append(s[:l])
             size += l
-        return fout.getvalue()
+        return "".join(fout)
     
     def setUp(self):
         random.seed(32264)        
-        self.lzhnames = ['archive_lhaca.lzh', 'archive_lhaplus.lzh', 'archive_lhaunix_lh5.lzh',
-                         'archive_lhaunix_lh6.lzh', 'archive_lhaunix_lh7.lzh']
+        self.lzhnames = ['archive_lhaca.lzh', 'archive_lhaplus.lzh', 'archive_lhaunix_lh5.lzh', 'archive_lhaunix_lh6.lzh', 'archive_lhaunix_lh7.lzh']
         self.datasets = {
             'archive/01_simple/01_test.txt':"a",            
             'archive/01_simple/02_test.txt':"abcabcaabcdefg",
@@ -81,6 +83,8 @@ class TestSequenceFunctions(unittest.TestCase):
             'archive/02_complex/21_data.bin':self.make_testfile(255, 200, 100, 65535),
             'archive/02_complex/22_data.bin':self.make_testfile(255, 200, 100, 65536),
             }
+        self.datasets = dict(
+            (name, data.encode("ISO-8859-1")) for name, data in self.datasets.items())
         #for path in self.datasets.keys():
         #    try:
         #        os.makedirs(os.path.dirname(path))
@@ -90,37 +94,33 @@ class TestSequenceFunctions(unittest.TestCase):
         
     def testlhafile_infolist(self):
         for lzhname in self.lzhnames:
-            lha = lhafile.Lhafile(lzhname)
+            lha = lhafile.Lhafile(os.path.join(HERE, lzhname))
             files = [info.filename for info in lha.infolist()]
             for filename in self.datasets.keys():
-                filename = os.sep.join(filename.split('/'))
-                self.assert_(filename in files)
+                self.assertIn(filename, files)
                 del files[files.index(filename)]
       
                 
     def testlhafile_read(self):
         for lzhname in self.lzhnames:
-            lha = lhafile.Lhafile(lzhname)
-            files = [info.filename for info in lha.infolist()]
-            datafiles = self.datasets.keys()
-            datafiles.sort()
+            lha = lhafile.Lhafile(os.path.join(HERE, lzhname))
+            datafiles = sorted(self.datasets.keys())
             for filename in datafiles:
                 try:
-                    norm_filename = os.sep.join(filename.split('/'))                    
-                    data = lha.read(norm_filename)
+                    data = lha.read(filename)
                 except Exception as e:
-                    self.assert_(False, "Decode error happened in %s" % (filename,))
+                    self.fail("Decode error happened in %s" % (filename,))
                 if data == self.datasets[filename]:
                     continue
                 if len(data) != len(self.datasets[filename]):
-                    self.assert_(False, "Data length is not matched %s" % (filename,))
+                    self.fail("Data length is not matched %s" % (filename,))
                 elif data != self.datasets[filename]:
                     i = 0
                     while True:
                         if data[i] != self.datasets[filename][i]:
                             print (data[max(0,i-10):i+10],)
                             print (self.datasets[filename][max(0,i-10):i+10],)
-                            self.assert_(False, "Data mismatched in %s, %d" % (filename,i ))
+                            self.fail("Data mismatched in %s, %d" % (filename,i ))
                         i += 1
 
 if __name__ == '__main__':

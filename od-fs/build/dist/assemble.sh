@@ -4,7 +4,7 @@
 # from the build that build.sh made in $FSUAE_DIST_BUILD/build/$HOST_TRIPLET, and archives it in
 # $FSUAE_DIST_BUILD/release/<version> (see common.sh). The debug symbols of FS-UAE's executable (and
 # of the crash reporting SDK's helper, in a build with it) go into a symbols archive next to the
-# dist's archive, FS-UAE-<version>-<triplet>-symbols.tar.xz (on the platforms that make them; see
+# dist's archive, FS-UAE_<version>_<triplet>_symbols.tar.xz (on the platforms that make them; see
 # SYMBOLS_DIR). The archives' paths are written to dist-archive.txt and dist-symbols.txt in the
 # build directory. Run by dist.
 
@@ -251,7 +251,6 @@ mkdir -p $FRAMEWORKS_DIR
 #cp $BUILD_ENV_PREFIX/lib/libportmidi.2.dylib $FRAMEWORKS_DIR
 #cp $BUILD_ENV_PREFIX/lib/libpython3.$PYTHON_MINOR.dylib $FRAMEWORKS_DIR
 #cp $BUILD_ENV_PREFIX/lib/libSDL3_image.0.dylib $FRAMEWORKS_DIR
-#cp $BUILD_ENV_PREFIX/lib/libSDL3_ttf.0.dylib $FRAMEWORKS_DIR
 #cp $BUILD_ENV_PREFIX/lib/libSDL3.0.dylib $FRAMEWORKS_DIR
 #cp $BUILD_ENV_PREFIX/lib/libsqlite3.dylib $FRAMEWORKS_DIR
 #cp $BUILD_ENV_PREFIX/lib/libssl.3.dylib $FRAMEWORKS_DIR
@@ -261,8 +260,11 @@ mkdir -p $FRAMEWORKS_DIR
 # # Some shared objects are marked as executable, some are not - normalize this
 # chmod a-x $LIBS_TRIPLET_DIR/*
 
+# The app icon, which the build compiled from the icon masters (od-fs/build/macos/app-icon.sh):
+# Assets.car for macOS 26 and later, FS-UAE.icns for older macOS.
 mkdir -p "$RESOURCES_DIR"
-cp "$PROJECT_DIR/od-fs/build/macos/fs-uae.icns" "$RESOURCES_DIR/FS-UAE.icns"
+cp "$BUILD_DIR/od-fs/build/macos/Assets.car" "$RESOURCES_DIR/Assets.car"
+cp "$BUILD_DIR/od-fs/build/macos/FS-UAE.icns" "$RESOURCES_DIR/FS-UAE.icns"
 
 fi
 
@@ -377,15 +379,16 @@ build_python -P -m compileall -q --invalidation-mode unchecked-hash "$PYTHON_DIR
 
 mkdir -p $FONTS_DIR
 # The font families, each in a directory of its own with its licence.
-for family in Inter JetBrainsMono; do
+for family in Inter JetBrainsMono Orbitron; do
     cp -a "$PROJECT_DIR/od-fs/Resources/Fonts/$family" "$FONTS_DIR/$family"
 done
 
 mkdir -p $IMAGES_DIR
 cp -a "$PROJECT_DIR/od-fs/Resources/Images"/* $IMAGES_DIR
 
-# Files a WHDLoad archive needs (WHDLoad, uae-configuration, SKick) and the SVG icons.
-for name in WHDLoad UAE SKick src svg-custom; do
+# FS-UAE's own icon, the files a WHDLoad archive needs (WHDLoad, uae-configuration, SKick) and the
+# SVG icons.
+for name in Icons WHDLoad UAE SKick src svg-custom; do
     cp -a "$PROJECT_DIR/od-fs/Resources/$name" "$RESOURCES_DIR/$name"
 done
 
@@ -440,7 +443,7 @@ if [ -n "$WINDOWS_HELPER" ]; then
     $STRIP "$WINDOWS_HELPER"
 fi
 
-DIST_FILE=FS-UAE-${VERSION}-$HOST_TRIPLET.zip
+DIST_FILE=FS-UAE_${VERSION}_${HOST_TRIPLET}.zip
 cd "$DIST_DIR"
 rm -f "$OUT_DIR/$DIST_FILE"
 # -n : compresses every file: by default, zip stores files named .zip as they are, which would leave
@@ -455,7 +458,7 @@ if [ "$OS" = "LINUX" ]; then
 
 # The libraries the executable, the helper and the Python extension modules need, directly or
 # through other libraries, found by walking their dependencies (linux_libs.py, which reads the ELF
-# files without running them): SDL3, SDL3_image, SDL3_ttf and Python from the env prefix, the others
+# files without running them): SDL3, SDL3_image and Python from the env prefix, the others
 # from the system (Ubuntu 24.04), except those on its exclusion list, which must come from the
 # user's system (glibc, libstdc++, GL, X11, audio and so on). It fails if a needed library is in
 # neither.
@@ -509,7 +512,7 @@ patchelf --set-rpath "\$ORIGIN" $BUNDLED_LIBRARIES ${HELPER:+"$HELPER"}
 # From Libs/<triplet>/lib/python3.X/lib-dynload.
 patchelf --set-rpath "\$ORIGIN/../../.." "${PYTHON_DYNLOAD_DIR%/}"/*
 
-DIST_FILE=FS-UAE-${VERSION}-$HOST_TRIPLET.tar.xz
+DIST_FILE=FS-UAE_${VERSION}_${HOST_TRIPLET}.tar.xz
 cd "$DIST_DIR"
 rm -f "$OUT_DIR/$DIST_FILE"
 tar Jcvf "$OUT_DIR/$DIST_FILE" *
@@ -655,7 +658,7 @@ xcrun stapler validate FS-UAE.dmg
 
 fi
 
-DIST_FILE=FS-UAE-${VERSION}-$HOST_TRIPLET.dmg
+DIST_FILE=FS-UAE_${VERSION}_${HOST_TRIPLET}.dmg
 
 mv "$APP_PARENT_DIR/FS-UAE.dmg" "$OUT_DIR/$DIST_FILE"
 
@@ -667,7 +670,7 @@ fi
 # archive and kept with it (see Distributions.md).
 SYMBOLS_FILE=""
 if [ -n "$(ls -A "$SYMBOLS_DIR")" ]; then
-    SYMBOLS_FILE=FS-UAE-${VERSION}-$HOST_TRIPLET-symbols.tar.xz
+    SYMBOLS_FILE=FS-UAE_${VERSION}_${HOST_TRIPLET}_symbols.tar.xz
     rm -f "$OUT_DIR/$SYMBOLS_FILE"
     (cd "$SYMBOLS_DIR" && tar -cJf "$OUT_DIR/$SYMBOLS_FILE" *)
 fi

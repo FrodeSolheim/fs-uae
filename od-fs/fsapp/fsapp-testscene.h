@@ -24,7 +24,7 @@
  *       The host window's background colour (alpha 255 when left out; opaque black by default).
  *   fill <r> <g> <b>
  *       The emulation surface's fill colour (black by default).
- * *   surface <x> <y> <w> <h> <r> <g> <b> <a> [translucent] [scale one|any] [<stacking>...]
+ *   surface <x> <y> <w> <h> <r> <g> <b> <a> [translucent] [scale one|any] [<stacking>...]
  *       A surface filled with one straight RGBA colour (fsapp's filled rectangle), opaque unless
  *       translucent, with the scale support "1 only" (fsapp's default) unless scale any is given.
  *       Its position and size, and the rectangles of its move, draw and commit lines, are in its
@@ -43,11 +43,17 @@
  *       content in BGRA (or RGB565 with rgb565), drawn with linear (the default) or nearest
  *       filtering, with no content until a frame line commits one, so until then nothing is drawn
  *       for it, or with filled-while-empty its whole rectangle shows the fill colour. At most one.
- *   adornment <surface index|all> <x> <y> <w> <h> <r> <g> <b> <a> [translucent]
+ *   adornment <surface index|all> <x> <y> <w> <h> <r> <g> <b> <a> [translucent] [behind]
+ *             [relative] [copy]
  *       An adornment attached to the surface with that index (counted from 0 in the file's order,
- *       the emulation surface included; one earlier in the file) or in front of everything
- *       ("all"), opaque unless translucent, with content of one colour (straight RGBA, which the
- *       scene premultiplies).
+ *       the emulation surface included; one earlier in the file), in front of it or with behind
+ *       behind it, or in front of everything ("all"), opaque unless translucent, with content of
+ *       one colour (straight RGBA, which the scene premultiplies). Its rectangle is in pixels, or
+ *       with relative (attached ones only) relative to the surface in its buffer pixels
+ *       (fsapp_adornment_set_relative_rect). With copy, its content is committed as a copy of
+ *       BGRA pixels (fsapp_adornment_commit_copy), as the surface API's adornments commit theirs.
+ *       Adornments are numbered from 0 in the file's order. One in the group of an at line (below)
+ *       is created in that group's UI frame, else in the first.
  *   grab <swap>...
  *       Swaps to grab, in increasing order (at most 32 in all, over all grab lines).
  *   idle <ms>
@@ -100,6 +106,29 @@
  *       Sets the surface's drawn rectangle or clip rectangle (fsapp_surface_set_drawn_rectangle,
  *       fsapp_surface_set_clip_rectangle; buffer pixels, numbers with fractions allowed), or with
  *       none clears it.
+ *   shadow <surface> <offset x> <offset y> <blur> <corner radius> <r> <g> <b> <a> [<edges>]|none
+ *       Sets the surface's shadow (fsapp_surface_set_shadow; buffer pixels, numbers with fractions
+ *       allowed, the blur and the corner radius 0 or more) in a straight RGBA colour, of the edges
+ *       named (top, right, bottom and left, with commas: top,left) or of all four, or with none
+ *       clears it.
+ *
+ * The changes to the adornment with that index, in the groups of at lines alike:
+ *
+ *   adornment-move <adornment> <x> <y> <w> <h>
+ *       Sets its rectangle, in pixels or relative to its surface as its adornment line says.
+ *   adornment-colour <adornment> <r> <g> <b> <a>
+ *       Commits new content of one colour, as a copy (fsapp_adornment_commit_copy).
+ *   adornment-translucent <adornment> on|off
+ *       Makes it translucent or opaque.
+ *   adornment-delete <adornment>
+ *       Destroys it. No later line may change it.
+ *
+ * And, in the groups of at lines too:
+ *
+ *   sleep <ms>
+ *       Sleeps in the UI frame for that long (milliseconds) after the changes before it, while the
+ *       host window keeps drawing, so that a change of the UI frame that showed before its record
+ *       is taken in would show in a swap without the changes after it.
  *
  * Stream instructions, also in the groups of at lines, for the emulation surface's streamed content
  * (an emulation surface earlier in the file). A scene with any sets a stand-in pacer for the

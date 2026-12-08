@@ -17,6 +17,14 @@ def load(path: str, /) -> object:
         RuntimeError: If the image cannot be loaded.
     """
 
+def load_data(data: bytes | bytearray | memoryview, /) -> object:
+    """An image decoded from an image file's data in memory (PNG and the other formats SDL_image
+    reads).
+
+    Raises:
+        RuntimeError: If the data cannot be decoded.
+    """
+
 def load_sized_svg(path: str, width: int, height: int, /) -> object:
     """Loads the SVG file at the path, rendered at the size (pixels).
 

@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from math import gcd
 
 from .iff import Form, IFFError, read_form
+from .pixels import Colour, interleave, plane_row_value
 
 # CAMG (the Amiga display mode ID) bits that matter for decoding and the aspect.
 CAMG_LACE = 0x0004
@@ -77,8 +78,6 @@ CRNG_REVERSE = 2
 
 # Cycling faster than this is shown at this speed.
 MAX_STEPS_PER_SECOND = 60.0
-
-Colour = tuple[int, int, int]
 
 
 @dataclass(frozen=True)
@@ -370,31 +369,13 @@ def _unpack_byterun1(data: bytes, size: int) -> bytes:
     return bytes(out[:size])
 
 
-def _spread_table(bit: int) -> list[bytes]:
-    """For each byte value, its 8 bits as 8 bytes (the first bit first), each 0 or 1 << bit."""
-    table = []
-    for value in range(256):
-        table.append(bytes(((value >> (7 - i)) & 1) << bit for i in range(8)))
-    return table
-
-
-_SPREAD = [_spread_table(bit) for bit in range(8)]
-
-
-def _plane_row_value(plane: bytes, bit: int) -> int:
-    """A row of a bitplane as an integer whose bytes (big-endian) are the pixels' bits, each 0 or
-    1 << bit. Rows of different bits add up to the pixels' values without carries."""
-    table = _SPREAD[bit]
-    return int.from_bytes(b"".join([table[value] for value in plane]), "big")
-
-
 def _combine_planes(
     bitmap: bytes, row_offset: int, row_bytes: int, first_plane: int, count: int
 ) -> int:
     value = 0
     for bit in range(count):
         start = row_offset + (first_plane + bit) * row_bytes
-        value += _plane_row_value(bitmap[start : start + row_bytes], bit)
+        value += plane_row_value(bitmap[start : start + row_bytes], bit)
     return value
 
 
@@ -416,19 +397,10 @@ def _read_indices(
     return bytes(indices), bytes(mask) if mask is not None else None
 
 
-def _interleave(b: bytes, g: bytes, r: bytes, a: bytes) -> bytes:
-    out = bytearray(len(b) * 4)
-    out[0::4] = b
-    out[1::4] = g
-    out[2::4] = r
-    out[3::4] = a
-    return bytes(out)
-
-
 def _apply_mask(pixels: bytearray | bytes, mask: bytes) -> bytes:
     """Clears the pixels whose mask bit is 0 (transparent, premultiplied: all zero)."""
     alpha = mask.translate(bytes([0] + [255] * 255))
-    keep = _interleave(alpha, alpha, alpha, alpha)
+    keep = interleave(alpha, alpha, alpha, alpha)
     return (int.from_bytes(pixels, "big") & int.from_bytes(keep, "big")).to_bytes(
         len(pixels), "big"
     )
@@ -464,7 +436,7 @@ def _render_palette(
     indices: bytes, mask: bytes | None, colours: list[Colour], alphas: list[int]
 ) -> bytes:
     """The pixels of the palette indices in the colours (256 of each), premultiplied BGRA."""
-    pixels = _interleave(
+    pixels = interleave(
         indices.translate(bytes(c[2] for c in colours)),
         indices.translate(bytes(c[1] for c in colours)),
         indices.translate(bytes(c[0] for c in colours)),
@@ -546,7 +518,7 @@ def _direct_pixels(
         r, g, b = (_premultiply(channel, a) for channel in (r, g, b))
     else:
         a = b"\xff" * (width * height)
-    return _interleave(b, g, r, a)
+    return interleave(b, g, r, a)
 
 
 def _premultiply(channel: bytes, alpha: bytes) -> bytes:

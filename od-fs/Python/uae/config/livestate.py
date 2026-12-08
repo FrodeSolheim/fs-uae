@@ -41,10 +41,11 @@ from uae.config.liveoperations import (
     last_value,
     operation_for,
 )
+from uae.config.mediamap import MediaMap
 from uae.config.session import (
     Command,
     CommandSender,
-    Event,
+    LiveEvent,
     Outcome,
     ReportValues,
     SessionChange,
@@ -58,6 +59,7 @@ logger = logging.getLogger(__name__)
 __all__ = ["LiveState", "ReportValues", "Request"]
 
 NO_REPORT_REASON = "Not available while the configuration is starting"
+STOPPING_REASON = "The configuration is stopping"
 
 # The keys whose values in a launch's first report are taken into the store where they differ from
 # it, as changes made in the session: the floppy drive settings (not the images) and the hardware
@@ -110,9 +112,13 @@ class LiveState:
         launch: int,
         sender: CommandSender | None = None,
         devices: DeviceAssignment | None = None,
+        media: MediaMap | None = None,
     ) -> None:
         self.launch = launch
+        self._media = media
         self._sender: CommandSender = sender or _UnconnectedSender()
+        if media:
+            self._sender = media.sender(self._sender)
         self._devices: DeviceAssignment = devices or _UnconnectedDevices()
         self._applied: dict[str, tuple[str, ...]] = {}
         self._reported = False
@@ -124,6 +130,7 @@ class LiveState:
         # Each key's newest applied or processed request.
         self._newest_done: dict[StoreKey, int] = {}
         self._reasons: dict[StoreKey, str] = {}
+        self._stopping = False
 
     @property
     def applied(self) -> ReportValues:
@@ -176,11 +183,18 @@ class LiveState:
             self._subscribers.notify(ConfigChange(options=frozenset(changed)))
         return changed
 
-    def take_report(self, report: ReportValues | None, events: Sequence[Event] = ()) -> set[str]:
+    def take_report(
+        self, report: ReportValues | None, events: Sequence[LiveEvent] = ()
+    ) -> set[str]:
         """Takes a report (None: none) and the events delivered with it: processes the events in
         session order, then the report, writes the values the rule decides into the configuration
         and notifies it once. Returns the keys of applied the report changed (apply_report). An
-        ended launch's events change nothing."""
+        ended launch's events change nothing. With a media map, the report's and the events' media
+        paths are taken as the configuration's paths they map to."""
+        if self._media:
+            if report is not None:
+                report = self._media.report(report)
+            events = [self._media.event(event) for event in events]
         if self._config is None:
             if events:
                 logger.debug("Launch %d has ended: %d events dropped", self.launch, len(events))
@@ -215,6 +229,16 @@ class LiveState:
     def attach(self, config: "Configuration") -> None:
         self._config = config
 
+    def set_stopping(self) -> None:
+        """The launch's session is stopping: from now on, every live change is refused (check gives
+        STOPPING_REASON); notifies every key, so that what shows them checks again. Reports and
+        events still come until the session has stopped."""
+        if self._stopping:
+            return
+        self._stopping = True
+        if self._config is not None:
+            self._config.write_live_lines({}, everything=True)
+
     def end(self) -> None:
         """The launch has ended: its outstanding requests end with it, and live status and
         rejection reasons are cleared."""
@@ -232,6 +256,8 @@ class LiveState:
 
     def check(self, edit: Edit) -> str | None:
         """Why the edit is unavailable on the live configuration, or None."""
+        if self._stopping:
+            return STOPPING_REASON
         if not self._reported:
             return NO_REPORT_REASON
         if edit.base_model is not None:
@@ -290,7 +316,7 @@ class LiveState:
 
     # Events
 
-    def _take_event(self, event: Event) -> None:
+    def _take_event(self, event: LiveEvent) -> None:
         key = event.key
         self._confirm_started(key)
         match event:

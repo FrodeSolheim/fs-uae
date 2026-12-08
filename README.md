@@ -2,14 +2,16 @@
 
 See [od-fs/README.md](od-fs/README.md) for the full FS-UAE README file.
 
-The FS-UAE repository is now a superset of the
-[WinUAE](https://github.com/tonioni/WinUAE) repository. This makes it easier to
-merge/compare code, and also build both FS-UAE and WinUAE test builds from the
-same shared code base.
+The FS-UAE repository is now a superset of the [WinUAE](https://github.com/tonioni/WinUAE) repository. This makes it easier to merge/compare code, and also build both FS-UAE and WinUAE test builds from the same shared code base.
 
-The original README.md from the WinUAE repository follows:
+This program is free software; you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation; either version 2 of the License, or (at your option) any later version.
 
----
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with this program; if not, see [https://www.gnu.org/licenses/](https://www.gnu.org/licenses/).
+
+<!--
+Original README.md FROM WinUAE follows, kept, to make code merges easier.
 
 Optional GDB debugging is described in
 [the shared debugging guide](README_unix.md#gdb-debugging).
@@ -69,3 +71,4 @@ Optional GDB debugging is described in
 12) Switch to Test (debug build) or FullRelease (full optimized) and select either 32-bit or 64-bit. Compile.
 
 Finished. In "D:\Amiga\" you find winuae.exe and winuae64.exe
+-->

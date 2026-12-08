@@ -55,6 +55,9 @@ class SegmentedChoice(Widget):
             item.index = i
         self.enable_hover_state()
         self.enable_pressed_state()
+        self.enable_mouse_motion_events()
+        # The segment under the pointer when last painted (the flat look's hover).
+        self._hover_segment: int | None = None
         # The rendered icons, per image, pixel size and colour.
         self._icons: dict[tuple[str, int, TColour], Image] = {}
 
@@ -102,6 +105,15 @@ class SegmentedChoice(Widget):
         if not self._controlled:
             self.set_index(index)
         self.selected.emit(index)
+
+    def _hovered_segment(self) -> int | None:
+        if self.enabled and self.is_mouse_hovering():
+            return self._segment_at(self.get_mouse_position()[0])
+        return None
+
+    def on_mouse_motion(self) -> None:
+        if self._flat is not None and self._hovered_segment() != self._hover_segment:
+            self.refresh()
 
     def _pressed_segment(self) -> int | None:
         if self.enabled and self.is_mouse_pressed() and self.is_mouse_hovering():
@@ -180,20 +192,28 @@ class SegmentedChoice(Widget):
         # Inside the outline, with the box's inner corners where a segment is at its end.
         radius = max(style.radius * dc.scale - unit, 0)
 
-        def fill_segment(i: int) -> None:
+        def segment_path(i: int) -> Path:
             x = starts[i] + (unit if i == 0 else 0)
             width = ends[i] - (unit if i == last else 0) - x
             left = radius if i == 0 else 0
             right = radius if i == last else 0
-            path = Path().rounded_rectangle(
+            return Path().rounded_rectangle(
                 x, unit, width, height - 2 * unit, (left, right, right, left)
             )
-            pixels.fill_path(path)
 
         pressed = self._pressed_segment()
         if pressed is not None and pressed != self.index:
             dc.set_fill_colour(theme.flat_pressed)
-            fill_segment(pressed)
+            pixels.fill_path(segment_path(pressed))
+        self._hover_segment = self._hovered_segment()
+        hover = self._hover_segment
+        if style.gradient and hover is not None and hover not in (pressed, self.index):
+            stops = theme.flat_gradient_stops(
+                style, enabled=True, hover=True, highlight=unit / (height - 2 * unit)
+            )
+            pixels.fill_path_with_vertical_gradient(
+                segment_path(hover), unit, height - 2 * unit, stops
+            )
         chosen = 0 <= self.index <= last
         if chosen:
             if self.enabled:
@@ -203,7 +223,7 @@ class SegmentedChoice(Widget):
             else:
                 fill = theme.flat_outline_colour(style, True)
             dc.set_fill_colour(fill)
-            fill_segment(self.index)
+            pixels.fill_path(segment_path(self.index))
         if style.separator is not None:
             dc.set_fill_colour(resolve_colour(style.separator, theme))
             for x in starts[1:]:

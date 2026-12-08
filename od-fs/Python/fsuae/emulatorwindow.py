@@ -30,6 +30,9 @@ class EmulatorWindow(SurfaceWindow):
     through a drawn rectangle that maps the target (where fsemu fits its picture) onto the client
     rectangle, clipped to it."""
 
+    # A press leaves it behind the icons on the workspace's backdrop, in the background band too.
+    raise_on_press = False
+
     def __init__(self) -> None:
         super().__init__("Amiga display", fsemu.adopt_emulation_surface, band=Band.BACKGROUND)
         # Where fsgui last placed the window, in pixels in the host window.

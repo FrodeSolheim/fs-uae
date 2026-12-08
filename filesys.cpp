@@ -7620,7 +7620,14 @@ static void filesys_prepare_reset2 (void)
 			else {
 #endif
 			uae_sem_wait (&uip[i].reset_sync_sem);
+#ifdef FSUAE
+			// Joined, not detached: the thread has signalled that it is returning, and with SDL before
+			// 3.4.22, detaching a thread that returns meanwhile can read its freed SDL_Thread.
+			uae_wait_thread(uip[i].tid);
+			uip[i].tid = BAD_THREAD;
+#else
 			uae_end_thread (&uip[i].tid);
+#endif
 #ifdef FSUAE
 			}
 #endif

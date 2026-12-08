@@ -47,14 +47,18 @@
  *   and PointerEnter as the pointer focus changes; never in the raw copy. Motion is coalesced: at
  *   most one PointerMotion per surface waits for the UI thread, replaced by later motion and queued
  *   before any other event for that surface, and only the first wakes the UI thread. The middle
- *   button toggles the grab and goes nowhere.
+ *   button lets go of the grab (it does not turn it on) and goes nowhere.
  * - A press on a surface raises its tree's top-level (fsapp_surface_raise_applied), unless that
  *   top-level does not raise on a press (fsapp_surface_set_raise_on_press), and, when it is
- *   focusable, focuses the tree, before the press is queued.
- * - The click on the Amiga: a left or right press without the grab applied, on the emulation
- *   surface, focuses its tree. While a session runs (fsapp_input_set_session) and the emulation
- *   surface is then the key target, it also turns the grab on, and the press and its release go
- *   to the emulation only; otherwise, to the emulation surface.
+ *   focusable, focuses the tree, before the press is queued. A right press neither raises nor
+ *   focuses, so that it is for the focused tree (the top's menus, as the Amiga's), on the
+ *   emulation surface too.
+ * - The click on the Amiga: a left press without the grab applied, on the emulation surface, while
+ *   a session runs (fsapp_input_set_session), focuses its tree, and when the emulation surface is
+ *   then the key target, turns the grab on; the press and its release are consumed (they reach
+ *   neither the emulation, whose pointer is not where the user aimed, nor the surface), as is any
+ *   press whose focus applies the grab. Otherwise the press goes to the emulation surface. A right
+ *   press there never grabs: it only goes to the emulation surface, with or without a session.
  * - The host window's handler (_fsapp_surface.set_window_handler) gets PointerMotion, in host
  *   window pixels, wherever the pointer is and whichever surface has pointer focus, but not while
  *   the grab is applied, coalesced as a surface's (and queued before any other event), and
@@ -83,8 +87,9 @@
  * FocusOut and FocusIn, and the key target gets FocusOut when the host window loses focus and
  * FocusIn when it gets it back.
  *
- * The input grab has a wanted state, which the user toggles (Mod+G, the middle button; both do
- * nothing while the key target is a surface other than the emulation surface), and an applied state
+ * The input grab has a wanted state, which the user turns on (the click on the Amiga), off (the
+ * middle button, while the grab is applied) or toggles (Mod+G, which does nothing while the key
+ * target is a surface other than the emulation surface), and an applied state
  * (relative mouse mode, which the program sets): applied only while wanted and the emulation
  * surface is the key target. Turning it on focuses the emulation surface's tree.
  *

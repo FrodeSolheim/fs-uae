@@ -60,6 +60,12 @@ static struct {
     std::atomic<int64_t> paused_frame{-1};
     // Frame events for every n-th frame number, or 0 for none.
     std::atomic<int> frame_events_every{0};
+    // Whether the run in progress runs in warp (read by fsemu_frame_warping, on any thread).
+    std::atomic<bool> run_warp{false};
+    // FSUAE_AUTOMATION_START_PAUSED=1: every session starts paused (set at init); and the pause at
+    // the session's start is still to be taken (from the session's start until it is paused).
+    bool start_paused;
+    std::atomic<bool> pause_at_start{false};
 } g_automation;
 
 // Whether a session runs that the commands can work on. With the mutex held (for session_ended).
@@ -83,6 +89,7 @@ static void cancel_run(const char *reason)
         g_automation.run = NULL;
     }
     g_automation.run_end = -1;
+    g_automation.run_warp = false;
 }
 
 // Cancels the pending replies, or gives them done with the frame (frame >= 0). With the mutex held.
@@ -154,6 +161,7 @@ static void handle_resume(fsapp_automation_request_t *request, void *data)
 
 static const fsapp_automation_field_t g_run_fields[] = {
     {"frames", FSAPP_AUTOMATION_INTEGER, true},
+    {"warp", FSAPP_AUTOMATION_BOOLEAN, false},
     {NULL, FSAPP_AUTOMATION_STRING, false},
 };
 
@@ -161,6 +169,7 @@ static void handle_run(fsapp_automation_request_t *request, void *data)
 {
     (void)data;
     int64_t frames = fsapp_automation_request_get_integer(request, "frames", 0);
+    bool warp = fsapp_automation_request_get_boolean(request, "warp", false);
     SDL_LockMutex(g_automation.mutex);
     if (!session_runs()) {
         fsapp_automation_send_error(request, "no emulation session");
@@ -175,6 +184,9 @@ static void handle_run(fsapp_automation_request_t *request, void *data)
         // emulation thread seeing the run's end, so the run is then a frame shorter.
         g_automation.run = fsapp_automation_defer(request);
         g_automation.run_end = fsemu_frame_get_emulated_frame_number() + frames;
+        // The channel's warp, not fsemu's warp actions: the user's warp is left alone (the resume
+        // turns it off, as for any resume), and nothing of it is left when the run ends.
+        g_automation.run_warp = warp;
         fsemu_control_set_paused(false);
     }
     SDL_UnlockMutex(g_automation.mutex);
@@ -292,6 +304,11 @@ void fsemu_automation_init(void)
     g_automation.pause_waiters = new std::vector<fsapp_automation_pending_t *>();
     g_automation.resume_waiters = new std::vector<fsapp_automation_pending_t *>();
     g_automation.frame_waits = new std::vector<FrameWait>();
+    const char *start_paused = SDL_getenv("FSUAE_AUTOMATION_START_PAUSED");
+    g_automation.start_paused = start_paused != NULL && SDL_strcmp(start_paused, "1") == 0;
+    if (g_automation.start_paused) {
+        SDL_Log("Automation: sessions start paused (FSUAE_AUTOMATION_START_PAUSED=1)");
+    }
     fsapp_automation_add_command("pause", NULL, handle_pause, NULL);
     fsapp_automation_add_command("resume", NULL, handle_resume, NULL);
     fsapp_automation_add_command("run", g_run_fields, handle_run, NULL);
@@ -313,9 +330,13 @@ void fsemu_automation_on_session_started(double fps)
     }
     SDL_LockMutex(g_automation.mutex);
     g_automation.session_started = true;
+    // A session after one that has ended (FS-UAE's stop command).
+    g_automation.session_ended = false;
+    g_automation.pause_at_start = g_automation.start_paused;
     SDL_UnlockMutex(g_automation.mutex);
     fsapp_automation_reply_t *event = fsapp_automation_create_event("session-started");
     fsapp_automation_reply_add_number(event, "fps", fps);
+    fsapp_automation_reply_add_boolean(event, "paused", g_automation.start_paused);
     fsapp_automation_send_reply(event);
 }
 
@@ -346,6 +367,9 @@ void fsemu_automation_on_session_ended(void)
 
 bool fsemu_automation_should_pause(int64_t frame)
 {
+    if (g_automation.pause_at_start) {
+        return true;
+    }
     int64_t end = g_automation.run_end;
     return end >= 0 && frame >= end;
 }
@@ -356,15 +380,22 @@ void fsemu_automation_on_paused(int64_t frame)
         return;
     }
     SDL_LockMutex(g_automation.mutex);
+    g_automation.pause_at_start = false;
     g_automation.paused_frame = frame;
     int64_t end = g_automation.run_end;
     if (g_automation.run != NULL && end >= 0 && frame >= end) {
         send_done_with_frame(g_automation.run, frame);
         g_automation.run = NULL;
         g_automation.run_end = -1;
+        g_automation.run_warp = false;
     }
     complete_all(g_automation.pause_waiters, NULL, frame);
     SDL_UnlockMutex(g_automation.mutex);
+}
+
+bool fsemu_automation_run_warps(void)
+{
+    return g_automation.run_warp;
 }
 
 void fsemu_automation_on_resumed(void)

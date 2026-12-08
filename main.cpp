@@ -64,6 +64,12 @@ static int restart_launch;
 static int current_launch;
 // The base directory of restart_config ("" for none), the session's base when it is parsed.
 static TCHAR restart_base[MAX_DPATH];
+// The stop command (uae_fs_stop_session) was given: once the session has been shut down, the core
+// waits for the next start (uae_fs_wait_between_sessions) instead of quitting.
+static bool stop_requested;
+// The core waits between sessions: the session has been shut down, and a start begins the next
+// without another shutdown.
+static bool between_sessions;
 #endif
 
 long int version = 256 * 65536L * UAEMAJOR + 65536L * UAEMINOR + UAESUBREV;
@@ -876,8 +882,9 @@ void uae_restart(struct uae_prefs *p, int opengui, const TCHAR *cfgfile)
 {
 #ifdef FSUAE
 	// Because of reasons, FS-UAE can call uae_restart before real_main2 has started, and in that
-	// case, we cannot run uae_quit - that will cause real_main2 to stop the emulation thread.
-	if (started) {
+	// case, we cannot run uae_quit - that will cause real_main2 to stop the emulation thread. The
+	// same between sessions, where the session has been shut down already.
+	if (started && !between_sessions) {
 #endif
 	uae_quit ();
 #ifdef FSUAE
@@ -1387,6 +1394,13 @@ static void parse_cmdline_and_init_file(int argc, TCHAR **argv)
 
 	_tcscat(optionsfile, restart_config);
 
+#ifdef FSUAE
+	// The default options file (default.uae) is found and loaded by FS-UAE's Python side, like
+	// any other configuration; the core starts from its defaults.
+	if (default_config) {
+		write_log(_T("Not loading the default options file '%s'\n"), optionsfile);
+	} else
+#endif
 	if (! target_cfgfile_load(&currprefs, optionsfile, CONFIG_TYPE_DEFAULT, default_config)) {
 		write_log(_T("failed to load config '%s'\n"), optionsfile);
 #ifdef OPTIONS_IN_HOME
@@ -1655,6 +1669,19 @@ void real_main (int argc, TCHAR **argv)
 			restart_program = 1;
 		leave_program ();
 		quit_program = 0;
+#ifdef FSUAE
+		if (stop_requested) {
+			// The stop command: the session has been shut down. Instead of quitting (or a restart
+			// the core asked for meanwhile), wait for the next start, which sets restart_program
+			// (uae_fs_restart_with_launch), or a quit.
+			stop_requested = false;
+			restart_program = 0;
+			restart_launch = 0;
+			between_sessions = true;
+			uae_fs_wait_between_sessions(current_launch);
+			between_sessions = false;
+		}
+#endif
 	}
 	zfile_exit ();
 }
@@ -1689,6 +1716,12 @@ void uae_fs_restart_with_launch(const char *cfgfile, int launch, const char *bas
 int uae_fs_current_launch(void)
 {
 	return current_launch;
+}
+
+void uae_fs_stop_session(void)
+{
+	stop_requested = true;
+	uae_quit();
 }
 
 #endif

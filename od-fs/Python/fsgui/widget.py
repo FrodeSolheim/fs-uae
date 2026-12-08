@@ -522,7 +522,8 @@ class Widget(WidgetOrLayout):
 
     def get_click_count(self) -> int:
         """The click count of the press being handled (in on_left_press or on_right_press): 1 for a
-        single click, 2 for a double click and so on."""
+        single click, 2 for a double click and so on, counting only quick presses on this widget (a
+        press after one on another widget is a first click)."""
         from .windowmanager import WindowManager
 
         return WindowManager.get().get_click_count()
@@ -619,13 +620,13 @@ class Widget(WidgetOrLayout):
             if self._refresh_on_pressed_state:
                 self.refresh()
 
-    def on_mouse_enter(self):
+    def on_mouse_enter(self) -> None:
         if self._hover_state_enabled:
             self._is_mouse_hovering = True
             if self._refresh_on_hover_state:
                 self.refresh()
 
-    def on_mouse_leave(self):
+    def on_mouse_leave(self) -> None:
         if self._hover_state_enabled:
             self._is_mouse_hovering = False
             if self._refresh_on_hover_state:

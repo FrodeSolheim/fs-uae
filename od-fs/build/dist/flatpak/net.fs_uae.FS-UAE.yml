@@ -34,8 +34,8 @@ modules:
       - -DCMAKE_BUILD_TYPE=Release
     sources:
       - type: archive
-        url: https://github.com/libsdl-org/SDL/releases/download/release-3.2.20/SDL3-3.2.20.tar.gz
-        sha256: 467600ae090dd28616fa37369faf4e3143198ff1da37729b552137e47f751a67
+        url: https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz
+        sha256: 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
 
   - name: SDL3_image
     buildsystem: cmake
@@ -45,15 +45,6 @@ modules:
       - type: archive
         url: https://github.com/libsdl-org/SDL_image/releases/download/release-3.2.4/SDL3_image-3.2.4.tar.gz
         sha256: a725bd6d04261fdda0dd8d950659e1dc15a8065d025275ef460d32ae7dcfc182
-
-  - name: SDL3_ttf
-    buildsystem: cmake
-    config-opts:
-      - -DCMAKE_BUILD_TYPE=Release
-    sources:
-      - type: archive
-        url: https://github.com/libsdl-org/SDL_ttf/releases/download/release-3.2.2/SDL3_ttf-3.2.2.tar.gz
-        sha256: 63547d58d0185c833213885b635a2c0548201cc8f301e6587c0be1a67e1e045d
 
   - name: fs-uae
     buildsystem: autotools

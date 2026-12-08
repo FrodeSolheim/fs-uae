@@ -5,14 +5,15 @@ that reverts them, and a bottom bar with Save (and Save as…, Revert to saved) 
 
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from app.dock import DOCK_HEIGHT
 from app.filedialog import FileDialog
 from app.launch import (
     ConfigurationFile,
     StartError,
-    base_directory,
+    missing_rom,
+    show_error_notification,
     start_configuration,
     start_problem,
 )
@@ -22,6 +23,7 @@ from fsgui.heading import Heading
 from fsgui.label import Label
 from fsgui.layout import HorizontalLayout, VerticalLayout
 from fsgui.scrollarea import ScrollArea
+from fsgui.signal import Signal
 from fsgui.spacer import Spacer
 from fsgui.widget import Widget
 from fsgui.windowmanager import get_client_size
@@ -36,12 +38,13 @@ from uae.config.configuration import (
     port_device_key,
     port_mode_key,
 )
-from uae.config.files import Format, load_configuration, save_configuration
-from uae.config.liveoperations import FLOPPY_DRIVES
+from uae.config.files import Format, load_configuration, rebase_paths, save_configuration
+from uae.config.liveoperations import FLOPPY_DRIVES, SWAP_LIST_SIZE
 from uae.config.problems import Problem, port_problems
-from uae.config.settings import CD_MODELS, whdload_configuration
+from uae.config.settings import CD_MODELS, floppy_configuration, whdload_configuration
 
-from fsuae import hardware
+from fsuae import hardware, openconfigurations
+from fsuae.alertservice import Alert, AlertService, Scope, Severity
 from fsuae.configbottombar import BottomBar
 from fsuae.configrows import (
     ChipsetCompatibilityRow,
@@ -59,17 +62,28 @@ from fsuae.configrows import (
     detected_whdload_arguments,
 )
 from fsuae.configsidebar import CATEGORIES, Sidebar
+from fsuae.gui.errorrequester import ErrorReports
+from fsuae.gui.theme import content_background
 from fsuae.gui.workspacewindow import WorkspaceWindow
 from fsuae.machinebar import ColumnLabel, MachineBar
+from fsuae.playable import CONFIGURATION_FILE, FLOPPY, PLAYABLE, RP9, WHDLOAD, disk_order
+from fsuae.roms.rommanagerwindow import KICKSTART_TAB, ROMManagerWindow
+from fsuae.rp9.configuration import KickstartMissingError
+from fsuae.rp9.opening import error_message, log_error, title_configuration
+from fsuae.servicecontainer import ServiceContainer
 from fsuae.services.pathservice import PathService
 from fsuae.services.settingsservice import SettingsService
+from fsuae.startfolders import FileKind, remember, save_folder, start_folder
 from fsuae.summarypage import CDCard, FloppyCard, PortRow
 from fsuae.whdload.runpreparation import whdload_versions
 
 logger = logging.getLogger(__name__)
 
-# What the open dialog offers.
-CONFIGURATION_FILE_TYPE = ("FS-UAE configurations", "fs-uae;uae")
+# What the open dialog offers (one filter: the file dialog takes one).
+# What the dock's Open offers: configuration files and the playable kinds, named by their
+# extensions (".fs-uae, .uae, .lha, ...": the kinds' names are too long for a file type).
+OPEN_EXTENSIONS = [e[1:] for kind in (CONFIGURATION_FILE, *PLAYABLE) for e in kind.extensions]
+CONFIGURATION_FILE_TYPE = (", ".join("." + e for e in OPEN_EXTENSIONS), ";".join(OPEN_EXTENSIONS))
 
 # High enough for the machine bar and the Floppies page with the live window's reason line (wrapped)
 # and a message of two lines, and low enough for the first window to end above the session window at
@@ -253,6 +267,11 @@ class ConfigurationWindow(WorkspaceWindow):
     copy opens another window with a copy of it."""
 
     _windows: list["ConfigurationWindow"] = []
+    # The window that had the keyboard focus last, while it is open (last_focused).
+    _last_focused: "ConfigurationWindow | None" = None
+    # Emitted when another window becomes the last focused (or none is), and when the last focused
+    # window's missing ROM changes (the dock's Kickstart hint follows them).
+    last_focused_changed: Signal[[]] = Signal()
 
     def __init__(self, config: Configuration, file: ConfigurationFile | None = None) -> None:
         """file is the configuration's file identity (app/launch.py), shared: Save and Save As
@@ -261,6 +280,7 @@ class ConfigurationWindow(WorkspaceWindow):
         self.file = file if file is not None else ConfigurationFile(saved_revision=config.revision)
         warnings = self.file.warnings
         super().__init__(self._make_title(), size=WINDOW_SIZE)
+        self.style.background_color = content_background
         self._place()
 
         VerticalLayout()
@@ -302,9 +322,14 @@ class ConfigurationWindow(WorkspaceWindow):
 
         # The configuration's problems that do not block Start, for the problem banner.
         self.warnings: list[Problem] = []
+        # The base model's ROM that is missing, which AROS replaces at Start; "" for none. Not shown
+        # in the window: the dock's Kickstart hint (app/kickstarthint.py) shows it.
+        self.missing_rom = ""
         devices = InputDeviceService.instance()
         self.on(devices.device_added, lambda _device: self.mark_stale())
         self.on(devices.device_removed, lambda _device: self.mark_stale())
+        # Imported ROMs can make the missing ROM found.
+        self.on(ServiceContainer.instance().rom.changed, self.mark_stale)
 
         self._select_page(0)
         self._subscription = config.subscribe(KeySet.ALL, self._on_config_changed)
@@ -317,16 +342,18 @@ class ConfigurationWindow(WorkspaceWindow):
 
     @classmethod
     def open_file(cls, path: str) -> "ConfigurationWindow":
-        loaded, format = load_configuration(path)
-        config = loaded.configuration
-        return cls(
-            config, ConfigurationFile(path, format, config.revision, warnings=list(loaded.warnings))
-        )
+        return cls(*read_configuration_file(path))
 
     @classmethod
     def find(cls, config: Configuration | None) -> "ConfigurationWindow | None":
         """The configuration's open window, if it has one."""
         return next((w for w in cls._windows if w.config is config and not w.is_destroyed()), None)
+
+    @classmethod
+    def last_focused(cls) -> "ConfigurationWindow | None":
+        """The open window that had the keyboard focus last, if any."""
+        window = cls._last_focused
+        return window if window is not None and not window.is_destroyed() else None
 
     @classmethod
     def unused_windows(cls) -> list["ConfigurationWindow"]:
@@ -359,9 +386,9 @@ class ConfigurationWindow(WorkspaceWindow):
         self.move_window((round(left), round(top)))
 
     def base_directory(self) -> str | None:
-        """Where the configuration's relative paths are from: its file's directory, or else the
-        one it was given."""
-        return base_directory(self.file.path) if self.file.path else self.file.base_dir
+        """Where the configuration's relative paths are from: its file's base directory, or else
+        the one it was given."""
+        return self.file.base_directory()
 
     def _make_title(self) -> str:
         name = self.file.display_name()
@@ -387,6 +414,9 @@ class ConfigurationWindow(WorkspaceWindow):
 
     def on_focus(self) -> None:
         super().on_focus()
+        if ConfigurationWindow._last_focused is not self:
+            ConfigurationWindow._last_focused = self
+            self.last_focused_changed.emit()
         self.sidebar.set_window_focused(True)
 
     def on_blur(self) -> None:
@@ -429,11 +459,25 @@ class ConfigurationWindow(WorkspaceWindow):
         modified = self.config.revision != self.file.saved_revision
         self.bottom_bar.set_modified(modified and self.file.path is not None)
         problem = start_problem(self.config)
-        self.bottom_bar.start_button.set_blocked(problem is not None)
+        self.bottom_bar.start_button.set_state(running=live, blocked=problem is not None)
         self.problem_banner.set_problem(problem.description if problem is not None else None)
+        # The ROMs it needs may have changed (the ROM manager and the dock's ROMs tile follow).
+        openconfigurations.update(self, self.file.display_name(), self.config)
+        missing = missing_rom(self.config)
+        if missing != self.missing_rom:
+            self.missing_rom = missing
+            if ConfigurationWindow._last_focused is self:
+                self.last_focused_changed.emit()
         # REVIEW: Not shown yet: the problem banner is to show them.
         connected = [device.name for device in InputDeviceService.instance().devices]
         self.warnings = port_problems(self.config, connected)
+
+    def import_kickstart(self) -> None:
+        """Opens the ROM manager on its Kickstart tab, over this window."""
+        ROMManagerWindow.open(KICKSTART_TAB, over=self)
+
+    def report_error(self, alert: Alert) -> None:
+        ErrorReports.instance().report(alert)
 
     def show_message(self, text: str) -> None:
         self.message.set_text(text)
@@ -445,14 +489,20 @@ class ConfigurationWindow(WorkspaceWindow):
         self,
         on_accept: Callable[[str], None],
         *,
+        kind: FileKind,
         file_type: tuple[str, str] | None = None,
         directory: str | None = None,
     ) -> None:
+        def accept(dialog: FileDialog) -> None:
+            path = dialog.get_file()
+            remember(kind, path)
+            on_accept(path)
+
         FileDialog(
             self,
-            on_accept=lambda dialog: on_accept(dialog.get_file()),
+            on_accept=accept,
             file_type=file_type,
-            directory=directory,
+            directory=directory or start_folder(kind),
         ).show()
 
     def _start_clicked(self) -> None:
@@ -460,16 +510,22 @@ class ConfigurationWindow(WorkspaceWindow):
             self.start()
 
     def start(self) -> None:
-        try:
-            start_configuration(
-                self.config,
-                self.file.path,
-                base_dir=self.base_directory(),
-                file=self.file,
-                front_end=True,
-            )
-        except StartError as e:
-            self.show_message(e.description)
+        """Starts the window's configuration (with a session running, once it has stopped); an
+        error is shown in the window, or as an error notification if it has been closed since."""
+        start_configuration(
+            self.config,
+            self.file.path,
+            base_dir=self.base_directory(),
+            file=self.file,
+            front_end=True,
+            on_error=self._start_failed,
+        )
+
+    def _start_failed(self, error: StartError) -> None:
+        if self.is_destroyed():
+            show_error_notification(error)
+            return
+        self.show_message(error.description)
 
     def save(self) -> None:
         if self.file.path is None or self.file.format is None:
@@ -484,7 +540,9 @@ class ConfigurationWindow(WorkspaceWindow):
                 path += ".fs-uae"
             self._save_to(path, "fs-uae")
 
-        FileDialog(self, on_accept=on_accept, save=True).show()
+        FileDialog(
+            self, on_accept=on_accept, save=True, directory=save_folder(self.file.path)
+        ).show()
 
     def revert_to_saved(self) -> None:
         """Makes the configuration what its file has (as one edit, which a live configuration
@@ -512,21 +570,38 @@ class ConfigurationWindow(WorkspaceWindow):
         self.mark_stale()
 
     def _save_to(self, path: str, format: Format) -> None:
+        """Saves the configuration to path. When the file's base directory is another than the
+        configuration's, its relative paths are written again for the new one, in the file and in
+        the configuration."""
+        old_base = self.file.base_directory()
+        rebase = rebase_paths(self.config, old_base, self.file.base_directory_for(path))
+        if rebase is not None and self.config.live is not None:
+            # REVIEW: Refusing was chosen here, not specified. The session resolves relative paths
+            # against the base directory it was started with, so they cannot change while it
+            # runs. Check whether refusing is right, or whether the save should write the file
+            # rebased and leave the running configuration (and the window) on the old base.
+            self.show_message(
+                "Stop the configuration to save it in another folder: "
+                "its paths must be written again for that folder."
+            )
+            return
+        saved = self.config if rebase is None else self.config.preview(rebase)
         try:
-            save_configuration(self.config, path, format)
+            save_configuration(saved, path, format)
         except OSError as e:
             logger.error("Could not save %s: %s", path, e)
             return
         logger.info("Saved %s", path)
-        self.file.path = path
-        self.file.format = format
+        self.file.saved_to(path, format)
+        if rebase is not None:
+            self.config.apply(rebase)
         not_saved = not_saved_in_uae_file(self.config) if format == "uae" else []
         if not_saved:
             # The file does not have what the window shows: still modified.
             them = "them" if len(not_saved) > 1 else "it"
             self.show_message(
                 f"Not saved in the .uae file: {', '.join(not_saved)}. "
-                f"Save as... keeps {them} in an .fs-uae file."
+                f"Save as… keeps {them} in an .fs-uae file."
             )
         else:
             self.file.saved_revision = self.config.revision
@@ -537,18 +612,23 @@ class ConfigurationWindow(WorkspaceWindow):
         self._subscription.close()
         if self in self._windows:
             self._windows.remove(self)
+        if ConfigurationWindow._last_focused is self:
+            ConfigurationWindow._last_focused = None
+            self.last_focused_changed.emit()
+        openconfigurations.remove(self)
         super().destroy()
 
 
 class ProblemBanner(Widget):
-    """The place of the banner for a configuration's problem, above the bottom bar.
+    """The place of the banner for a configuration's blocking problem, above the bottom bar. A
+    missing Kickstart is not one: AROS takes its place, and the dock's Kickstart hint says so.
     REVIEW: A stand-in until the banner is made: the blocking problem's text, plain."""
 
     def __init__(self) -> None:
         super().__init__(padding=(0, CONTENT_PADDING[1], 0, CONTENT_PADDING[3]))
         with VerticalLayout():
             Spacer().expand()
-            self.label = Label()
+            self.label = Label(elide=True).fill()
             Spacer().expand()
 
     def calculate_min_height(self, width: float) -> float:
@@ -584,17 +664,41 @@ def new_configuration() -> None:
     ConfigurationWindow.new().show()
 
 
-def open_configuration_dialog(parent: Widget) -> None:
-    """Asks for a .fs-uae or .uae file and opens it in a configuration window."""
+def open_configuration_dialog(parent: Widget, alerts: AlertService) -> None:
+    """Asks for files, .fs-uae or .uae files or playable ones (PLAYABLE), and opens them in new
+    configuration windows: the floppy images chosen together in one (open_floppy_images), and each
+    other file in its own, as a drop does; a refused package is an error alert
+    (rp9_title_configuration)."""
 
     def on_accept(dialog: FileDialog) -> None:
-        path = dialog.get_file()
-        try:
-            ConfigurationWindow.open_file(path).show()
-        except OSError as e:
-            logger.error("Could not open %s: %s", path, e)
+        paths = dialog.get_files()
+        if paths:
+            remember(FileKind.OPEN, paths[0])
+        floppies = [path for path in paths if FLOPPY.matches(path)]
+        for path in paths:
+            if FLOPPY.matches(path):
+                continue
+            if RP9.matches(path):
+                opened = rp9_title_configuration(path, alerts)
+                if opened is not None:
+                    open_new_configuration(*opened)
+            elif WHDLOAD.matches(path):
+                open_whdload_archive(path)
+            else:
+                try:
+                    open_configuration_file(path)
+                except OSError as e:
+                    logger.error("Could not open %s: %s", path, e)
+        if floppies:
+            open_floppy_images(floppies)
 
-    FileDialog(parent, on_accept=on_accept, file_type=CONFIGURATION_FILE_TYPE).show()
+    FileDialog(
+        parent,
+        on_accept=on_accept,
+        file_type=CONFIGURATION_FILE_TYPE,
+        directory=start_folder(FileKind.OPEN),
+        allow_many=True,
+    ).show()
 
 
 def open_whdload_archive(
@@ -606,9 +710,80 @@ def open_whdload_archive(
     logged) when it is not a WHDLoad archive or cannot be read."""
     config = whdload_configuration(path, detected_whdload_arguments(path))
     file = ConfigurationFile(saved_revision=config.revision, name=os.path.basename(path))
+    return open_new_configuration(config, file, in_place_of)
+
+
+def open_floppy_images(
+    paths: Sequence[str], in_place_of: ConfigurationWindow | None = None
+) -> ConfigurationWindow:
+    """Opens a new configuration for the floppy images (floppy_configuration: an A500, the images in
+    the swap list in the order of their names, the first in DF0) in a window named after the first
+    (with no file: Save asks for one), shown and focused: where in_place_of was, which is closed,
+    when given. Images beyond the swap list's places are logged."""
+    paths = sorted(paths, key=disk_order)
+    if len(paths) > SWAP_LIST_SIZE:
+        logger.warning(
+            "%d floppy images: the swap list has the first %d, not %s",
+            len(paths),
+            SWAP_LIST_SIZE,
+            ", ".join(paths[SWAP_LIST_SIZE:]),
+        )
+    config = floppy_configuration(paths)
+    file = ConfigurationFile(saved_revision=config.revision, name=os.path.basename(paths[0]))
+    return open_new_configuration(config, file, in_place_of)
+
+
+def read_configuration_file(path: str) -> tuple[Configuration, ConfigurationFile]:
+    """The configuration in the .fs-uae or .uae file, and its file. Raises OSError when it cannot be
+    read."""
+    loaded, format = load_configuration(path)
+    config = loaded.configuration
+    return config, ConfigurationFile(path, format, config.revision, warnings=list(loaded.warnings))
+
+
+def open_configuration_file(path: str) -> ConfigurationWindow:
+    """Opens the .fs-uae or .uae file in a new window, shown and focused. Raises OSError, with
+    nothing opened, when it cannot be read."""
+    return open_new_configuration(*read_configuration_file(path))
+
+
+def open_new_configuration(
+    config: Configuration, file: ConfigurationFile, in_place_of: ConfigurationWindow | None = None
+) -> ConfigurationWindow:
+    """Opens a configuration (read from a file, or made from a WHDLoad archive, floppy images or an
+    RP9 package) in a window, shown and focused: where in_place_of was, which is closed, when
+    given."""
     window = ConfigurationWindow(config, file)
     if in_place_of is not None:
         window.move(in_place_of.get_position())
         in_place_of.close()
     window.show()
     return window
+
+
+def rp9_title_configuration(
+    path: str, alerts: AlertService
+) -> tuple[Configuration, ConfigurationFile] | None:
+    """A new configuration for the RP9 package's title and its file, named after the title, with no
+    path (Save asks for one); or None when the package is refused (not a valid package, a newer
+    RetroPlatform Player needed, what FS-UAE cannot run yet, nothing to run, a Kickstart not found):
+    then the reason is logged and an error alert says it."""
+    try:
+        config, title = title_configuration(path, hardware.find_rom)
+    except Exception as e:
+        log_error(logger, "Cannot open", path, e)
+        alerts.add(rp9_refusal_alert(path, e, PathService.instance().kickstart_dir))
+        return None
+    return config, ConfigurationFile(saved_revision=config.revision, name=title)
+
+
+def rp9_refusal_alert(path: str, error: Exception, kickstart_dir: str) -> Alert:
+    """The error alert for an RP9 package (path) that is refused, with the start error's title and
+    reason. Its id has the path, so that each refused package has its own alert. The path is the
+    package's, or for a Kickstart not found the folder to add it to."""
+    # REVIEW: the start error names the Kickstart folder in its text; an alert's body has no paths,
+    # so the folder is the alert's path here (shown, and opened by its button).
+    missing_kickstart = isinstance(error, KickstartMissingError)
+    title, body = error_message(path, error, None if missing_kickstart else kickstart_dir)
+    alert_path = kickstart_dir if missing_kickstart else path
+    return Alert(f"rp9-refused:{path}", Severity.ERROR, title, body, Scope.GENERAL, path=alert_path)

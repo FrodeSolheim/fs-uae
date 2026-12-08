@@ -1,6 +1,8 @@
-"""The UI over the session: the UI's windows are hidden at Start (closing none), and F12 shows them
-again as they were, with the F12 session window while a session runs, and hides them again, with or
-without a session. Neither pauses nor resumes the session.
+"""The UI over the session: the UI's windows are hidden at Start (closing none), shown again when a
+Start fails (no session runs then), and F12 shows them again as they were, with the F12 session
+window while a session runs, and hides them again, with or without a session. Neither pauses nor
+resumes the session. Stop on the session window goes back to the workspace once the launch has
+ended: the session window hides, and the UI is shown with the configuration that ran focused.
 
 The UI's windows are fsgui's top-level windows in the normal band, such as the configuration
 windows. Notifications (overlays), the main window's chrome (panels to fsgui, in fsapp's chrome
@@ -15,7 +17,7 @@ focus only when clicked or reached by navigation's menu input on a UI window or 
 or menu on it (or Mod+B) gives it back to the UI window that had it."""
 
 import logging
-from collections.abc import Callable
+from typing import Protocol
 
 import _fsapp
 from fsapp.surfaceapi.v1 import Band, Keycode, Keymod, Role
@@ -28,8 +30,10 @@ from fsuae.configwindow import ConfigurationWindow
 
 from app.dock import Dock
 from app.launch import (
+    add_start_failure_listener,
     add_start_listener,
     launch_file,
+    remove_start_failure_listener,
     remove_start_listener,
     started_from_front_end,
 )
@@ -58,10 +62,13 @@ def is_ui_window(window: Window) -> bool:
     )
 
 
-def new_configuration_window() -> Window:
-    """Opens a window with a new configuration (shown), whose menu has New, Open and Open WHDLoad
-    archive."""
-    return ConfigurationWindow.new().show()
+class F12Panel(Protocol):
+    """What F12 opens with the UI, when it wants to: it takes the keyboard focus from the window
+    the UI would focus, and gives it back to it when it closes."""
+
+    def wanted(self) -> bool: ...
+
+    def open(self, previous_focus: Window | None) -> None: ...
 
 
 def raise_and_focus(window: Window) -> None:
@@ -74,14 +81,11 @@ class UIWindows:
         self,
         amiga_window: Window,
         pause: Pause,
-        new_window: Callable[[], Window] = new_configuration_window,
     ) -> None:
         """amiga_window is the emulator window, which gets the focus when the UI hides; pause is
-        fsemu's pause state, for the session window; new_window opens a window (shown) when the UI
-        is shown with nothing to show."""
+        fsemu's pause state, for the session window."""
         self._amiga_window = amiga_window
         self._pause = pause
-        self._new_window = new_window
         self._shown = True
         # Whether the UI hides when the start zoom ends (no F12 since its Start).
         self._hide_after_zoom = False
@@ -99,29 +103,32 @@ class UIWindows:
         # How far above the client area's bottom edge the session window is (the dock's height when
         # the dock is below it), set before it is made.
         self.session_window_margin: float = 0
-        # Emitted when the UI has been shown or hidden.
+        # Emitted when the UI has been shown or hidden, or is to hide when the start zoom ends.
         self.shown_changed = Signal[[]]()
+        # What F12 opens with the UI, when it wants to (the Alerts panel, app/maindock.py).
+        self.f12_panel: F12Panel | None = None
         # Emitted when title_bar_slide() may have changed.
         self.title_bar_slide_changed = Signal[[]]()
         WindowManager.get().window_focused.connect(self._on_window_focused)
         WindowManager.get().menu_navigation.connect(self._on_menu_navigation)
+        launches.stopped.connect(self._on_stopped)
 
     @classmethod
     def setup(
         cls,
         amiga_window: Window,
         pause: Pause,
-        new_window: Callable[[], Window] = new_configuration_window,
         start_zoom: StartZoom | None = None,
     ) -> "UIWindows":
         """The UI over the session, hidden at every Start (after the start zoom, when given, for
         Start in the default front end), toggled by F12, with Mod+B for the session window."""
         global _current
-        ui = cls(amiga_window, pause, new_window)
+        ui = cls(amiga_window, pause)
         ui._start_zoom = start_zoom
         if start_zoom is not None:
             start_zoom.moved.connect(ui.title_bar_slide_changed.emit)
         add_start_listener(ui._on_start)
+        add_start_failure_listener(ui._on_start_failed)
         _fsapp.register_shortcut(Keycode.F12, Keymod.NONE, ui.toggle)
         _fsapp.register_shortcut(Keycode.B, _fsapp.SHORTCUT_MOD, ui.session_window_shortcut)
         _current = ui
@@ -130,11 +137,17 @@ class UIWindows:
     def close(self) -> None:
         """Stops following the Starts and the focus (the shortcuts stay registered)."""
         remove_start_listener(self._on_start)
+        remove_start_failure_listener(self._on_start_failed)
         WindowManager.get().window_focused.disconnect(self._on_window_focused)
         WindowManager.get().menu_navigation.disconnect(self._on_menu_navigation)
+        launches.stopped.disconnect(self._on_stopped)
 
     def is_shown(self) -> bool:
         return self._shown
+
+    def hides_after_zoom(self) -> bool:
+        """Whether the UI hides when the start zoom ends (it is shown until then)."""
+        return self._hide_after_zoom
 
     def title_bar_slide(self) -> float | None:
         """While the UI is to hide when the start zoom ends, how far the fullscreen title bar has
@@ -165,9 +178,32 @@ class UIWindows:
             self._hide_after_zoom = True
             zoom.start(on_end=self._on_zoom_end)
             self._amiga_window.focus()
+            self.shown_changed.emit()
         else:
             zoom.skip()
             self.hide()
+
+    def _on_start_failed(self) -> None:
+        """A Start has failed, which leaves no session (also when one ran before it, since a Start
+        stops it first): the UI shows, so that the error and the configurations can be seen."""
+        if not self._shown or self._hide_after_zoom:
+            self.show()
+
+    def _on_stopped(self, launch: launches.Launch) -> None:
+        """Stop has ended the launch, with no Start after it: back to the workspace. The session
+        window hides, the UI shows if it is hidden, and the window of the configuration that ran
+        gets the focus, else the UI window that had it last; with neither, the workspace is empty
+        (the drop panel shows) and the focus stays with the emulator window."""
+        if self._session_window is not None:
+            self._session_window.set_visible(False)
+        self._session_window_focused_last = False
+        if not self._shown or self._hide_after_zoom:
+            self.show()
+        target: Window | None = ConfigurationWindow.find(launch.config)
+        if target is None or not target.visible:
+            target = self.last_focused_window()
+        if target is not None:
+            raise_and_focus(target)
 
     def _on_zoom_end(self) -> None:
         if self._hide_after_zoom:
@@ -178,6 +214,12 @@ class UIWindows:
         opens over the zoom, and the UI stays when it ends), else hides it."""
         if self._shown and not self._hide_after_zoom:
             self.hide()
+            return
+        panel = self.f12_panel
+        if panel is not None and panel.wanted():
+            # One focus request, the panel's: fsapp grants requests in order, and the FocusIn of a
+            # window focused before it would take the focus from the panel.
+            panel.open(self.show(focus=False))
         else:
             self.show()
 
@@ -197,12 +239,12 @@ class UIWindows:
         self._amiga_window.focus()
         self.shown_changed.emit()
 
-    def show(self, *, focus_session_window: bool = False, new_window: bool = True) -> None:
+    def show(self, *, focus_session_window: bool = False, focus: bool = True) -> Window | None:
         """Shows the windows hide() hid, as they were, with the session window while a session runs,
-        and focuses one of them (the session window when asked to). With no session and no UI
-        window to show, a window with a new configuration is opened, so that New and Open stay
-        reachable, unless new_window is False (the caller opens a window of its own). During the
-        start zoom, the emulator window goes behind them."""
+        and focuses one of them (the session window when asked to), or without focus, only raises
+        it; returns it. With no session and no UI
+        window to show, the workspace is empty: the drop panel shows, and New and Open are on the
+        dock. During the start zoom, the emulator window goes behind them."""
         self._hide_after_zoom = False
         if self._start_zoom is not None:
             self._start_zoom.lower()
@@ -215,13 +257,15 @@ class UIWindows:
             session_window = self._show_session_window()
         self._shown = True
         target = self._focus_target()
-        if target is None and session_window is None and new_window:
-            target = self._new_window()
         if focus_session_window and session_window is not None:
             target = session_window
         if target is not None:
-            raise_and_focus(target)
+            if focus:
+                raise_and_focus(target)
+            else:
+                target.raise_()
         self.shown_changed.emit()
+        return target
 
     def session_window_shortcut(self) -> None:
         """Mod+B: with no session, nothing; with the UI hidden, shows it with the session window
@@ -308,7 +352,7 @@ class UIWindows:
         if last is not None:
             return last
         # REVIEW: With no window that had the focus left, the live window if shown, else the UI
-        # window made last (the F12 window had it before the session window replaced it).
+        # window made last (the old F12 window had it before the session window replaced it).
         live_window = ConfigurationWindow.find(launches.current_configuration())
         if live_window is not None and live_window.visible:
             return live_window

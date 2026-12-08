@@ -72,6 +72,7 @@ PYTHON_PACKAGES: dict[str, str | None] = {
     "uae": TOP,
     "app": TOP,
     "sdl3": None,
+    "amitools": None,
     "lhafile": None,
     # A development build's third-party packages (od-fs/Makefile, ignored by git).
     "Packages": None,

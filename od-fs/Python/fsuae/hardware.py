@@ -44,6 +44,22 @@ def add_rom(path: str, crc32: str) -> bool:
     return _fsuae_main.add_rom(path, int(crc32, 16))
 
 
+def is_known_rom(crc32: int) -> bool:
+    """Whether the core knows the ROM with this CRC32 (as add_rom finds it)."""
+    return _fsuae_main.is_known_rom(crc32)
+
+
+def rom_id(crc32: str) -> int:
+    """The WinUAE ROM ID of the ROM with this CRC32 (in hex), or -1 when the core does not know
+    it."""
+    return _fsuae_main.rom_id(int(crc32, 16))
+
+
+def clear_roms() -> None:
+    """Empties the core's ROM list (add_rom adds to it)."""
+    _fsuae_main.clear_roms()
+
+
 def find_rom(ids: tuple[int, ...]) -> str:
     """The path of the first ROM found among those FS-UAE has scanned, by WinUAE ROM ID; empty
     when none was found."""

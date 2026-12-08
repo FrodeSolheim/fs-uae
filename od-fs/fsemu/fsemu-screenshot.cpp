@@ -15,7 +15,6 @@
 #include "fsemu-glib.h"
 #include "fsemu-module.h"
 #include "fsemu-option.h"
-#include "fsemu-screenshotdir.h"
 
 int fsemu_screenshot_log_level = SDL_LOG_PRIORITY_INFO;
 
@@ -29,10 +28,11 @@ static struct {
     SDL_Mutex *mutex;
 } fsemu_screenshot;
 
-// screenshots_output_dir, set from the UI thread, and the directory screenshots go to, found when
-// the next screenshot is taken (empty until then).
+// The application's default directory, screenshots_output_dir (set from the UI thread), and the
+// directory screenshots go to, found when the next screenshot is taken (empty until then).
 static struct {
     std::mutex mutex;
+    std::string default_dir;
     std::string output_dir;
     std::string dir;
 } fsemu_screenshot_dir;
@@ -127,6 +127,16 @@ const char *fsemu_screenshot_path(void)
     return fsemu_screenshot_path_for_type("");
 }
 
+void fsemu_screenshot_set_default_dir(const char *dir)
+{
+    std::lock_guard<std::mutex> lock(fsemu_screenshot_dir.mutex);
+    std::string default_dir = dir != NULL ? dir : "";
+    if (default_dir != fsemu_screenshot_dir.default_dir) {
+        fsemu_screenshot_dir.default_dir = default_dir;
+        fsemu_screenshot_dir.dir.clear();
+    }
+}
+
 void fsemu_screenshot_set_output_dir(const char *dir)
 {
     std::lock_guard<std::mutex> lock(fsemu_screenshot_dir.mutex);
@@ -146,14 +156,10 @@ static std::string fsemu_screenshot_find_dir_locked(void)
     if (!fsemu_screenshot_dir.output_dir.empty()) {
         return fsemu_screenshot_dir.output_dir;
     }
-    char *default_dir = fsemu_screenshotdir_get_default(fsemu_application_name());
-    if (default_dir == NULL) {
-        fsemu_screenshot_log_error("No screenshots directory: %s\n", SDL_GetError());
-        return "";
+    if (fsemu_screenshot_dir.default_dir.empty()) {
+        fsemu_screenshot_log_error("No screenshots directory\n");
     }
-    std::string dir = default_dir;
-    SDL_free(default_dir);
-    return dir;
+    return fsemu_screenshot_dir.default_dir;
 }
 
 char *fsemu_screenshot_find_dir(void)

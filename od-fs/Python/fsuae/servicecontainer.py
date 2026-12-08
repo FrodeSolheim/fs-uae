@@ -4,6 +4,7 @@ from fsapp.eventservice import EventService
 from fsemu.inputdeviceservice import InputDeviceService
 from fsemu.inputportservice import InputPortService
 
+from fsuae.alertservice import AlertService
 from fsuae.input.devicerobotservice import DeviceRobotService
 from fsuae.roms.romservice import ROMService
 from fsuae.services.pathservice import PathService
@@ -35,6 +36,7 @@ class ServiceContainer:
     rom: ROMService
     settings: SettingsService
     uae_config: UAEConfigService
+    alerts: AlertService
 
     def __init__(self) -> None:
         pass

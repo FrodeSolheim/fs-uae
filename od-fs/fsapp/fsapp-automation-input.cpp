@@ -550,8 +550,8 @@ static void send_grab_done(void *pending)
     fsapp_automation_send_reply(reply);
 }
 
-// grab: the input grab on or off, toggled as the shortcut (Mod+G) and the middle button do, which
-// change nothing while a UI surface is the key target: then err.
+// grab: the input grab on or off, toggled as the shortcut (Mod+G) does, which changes nothing
+// while a UI surface is the key target: then err.
 // REVIEW: err rather than done with the state unchanged, so that a test cannot go on unaware. Off
 // while the grab is suspended (wanted, but a UI surface has the keys) gives err too, since the
 // toggle does nothing then.

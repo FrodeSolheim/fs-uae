@@ -33,8 +33,9 @@ from fsapp.surfaceapi.v1 import Surface as SurfaceHandle
 from . import _stale, _uitree
 from .internal.api import get_api
 from .internal.surface import Surface
+from .keys import has_shortcut_modifiers
 from .scale import get_scale, position_from_pixels, size_to_pixels, to_pixels
-from .theme import Theme
+from .theme import BoxShadow, Theme
 from .types import (
     Borders,
     PaddingParam,
@@ -461,9 +462,7 @@ class Window(Widget):
     def _handle_tab(self, event: KeyDown) -> bool:
         """Tab and Shift+Tab (without the other modifiers) move focus along the focus chain, when
         it has a widget; returns whether the key was taken."""
-        if event.keycode != Keycode.TAB or event.modifiers & (
-            Keymod.CTRL | Keymod.ALT | Keymod.GUI
-        ):
+        if event.keycode != Keycode.TAB or has_shortcut_modifiers(event):
             return False
         return self.focus_next(backwards=bool(event.modifiers & Keymod.SHIFT))
 
@@ -523,6 +522,21 @@ class Window(Widget):
     def get_surface(self) -> SurfaceHandle:
         """The window's surface (version 1 of the surface API), for calls that take one."""
         return self._surface.handle
+
+    def get_shadow(self) -> BoxShadow | None:
+        """The shadow the window casts, which it asks fsapp for in every UI frame: by default the
+        theme's window shadow for a top-level with a title bar in the normal band, none while it is
+        zoomed, and none for other windows. The same focused or not (the title bar shows the
+        focus). A window class that casts another shadow, or one where it has none, overrides
+        this."""
+        if (
+            self._title_bar is None
+            or self._role != Role.TOP_LEVEL
+            or self._band != Band.NORMAL
+            or self._unzoomed is not None
+        ):
+            return None
+        return self.theme.window_shadow
 
     def get_surface_size(self) -> PixelSize:
         """The window's size (with its borders) in pixels: its surface's size, rounded as the
@@ -817,6 +831,9 @@ class Window(Widget):
         # REVIEW: The layout runs in every UI frame; it could run only when something asks for it
         # (a widget added, removed or resized, its text or the window's size changed).
         self.layout_children()
+
+        shadow = self.get_shadow()
+        self._surface.set_shadow(None if shadow is None else shadow.to_shadow(get_scale()))
 
         surface_size = self.get_surface_size()
         if self._surface.get_size() != surface_size:

@@ -11,12 +11,16 @@
 #include <string.h>
 #include <uae/uae.h>
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 #include "fs/path.h"
 #include "fsemu-module.h"
 #include "fsuae-init.h"
 #include "fsuae-path.h"
+#include "fsuae-report.h"
+#include "uae/fs.h"
 
 #define NEW_PLUGINS 1
 
@@ -87,7 +91,7 @@ static const char *lookup_plugin(const char *name)
     std::string module_name = std::string(name) + LT_MODULE_EXT;
     SDL_Log("[PLUGINS] Looking up module \"%s\"\n", name);
 
-    // The user's plugins directory (Paths.ini's plugins_dir).
+    // The user's plugins directory, Plugins in the base directory.
     const char *user_plugins_dir = fsuae_init_get_known_dir(FSUAE_DIRECTORIES_PLUGINS_DIR);
     if (user_plugins_dir != NULL) {
         result = lookup_plugin_in_dir(name, module_name, user_plugins_dir);
@@ -99,7 +103,7 @@ static const char *lookup_plugin(const char *name)
     // The plugins that come with FS-UAE: <root>/Plugins in the dist layout,
     // Contents/Resources/Plugins in a macOS app bundle (see fsuae-path.cpp and
     // build/dist/assemble.sh).
-    const char *plugins_dir = fsuae_path_get_plugins_dir();
+    const char *plugins_dir = fsuae_init_get_known_dir(FSUAE_DIRECTORIES_PLUGINS_DIR);
     if (plugins_dir != NULL) {
         result = lookup_plugin_in_dir(name, module_name, plugins_dir);
         if (result) {
@@ -145,26 +149,20 @@ static char *plugin_path_if_exists_lower_case(const std::string &path, size_t st
 }
 #endif
 
-static char *lookup_plugin_in_dir(const char *name, const std::string &module_name,
-                                  const std::string &directory)
+// Looks for the module directly in dir: on macOS first as a framework, <name>.framework/<name>,
+// then <dir>/<name><ext>, and on Linux and others with a lower-case file name too.
+static char *lookup_plugin_at(const char *name, const std::string &module_name,
+                              const std::string &dir)
 {
-    SDL_Log("[PLUGINS] Looking up module \"%s\" in \"%s\"", name, directory.c_str());
     char *result;
-
-    // <directory>/<name>/<OS>/<arch>/
-    std::string arch_dir = take_string(FS_JoinPath(directory.c_str(), name, OS_NAME_3, ARCH_NAME));
-
 #ifdef MACOSX
-    // <name>.framework/<name>
     std::string framework = std::string(name) + ".framework";
-    result =
-        plugin_path_if_exists(take_string(FS_JoinPath(arch_dir.c_str(), framework.c_str(), name)));
+    result = plugin_path_if_exists(take_string(FS_JoinPath(dir.c_str(), framework.c_str(), name)));
     if (result) {
         return result;
     }
 #endif
-
-    std::string path = take_string(FS_JoinPath(arch_dir.c_str(), module_name.c_str()));
+    std::string path = take_string(FS_JoinPath(dir.c_str(), module_name.c_str()));
     result = plugin_path_if_exists(path);
     if (result) {
         return result;
@@ -175,6 +173,94 @@ static char *lookup_plugin_in_dir(const char *name, const std::string &module_na
         return result;
     }
 #endif
+    return NULL;
+}
+
+// Looks for the module in a plugin folder: in Libs/<triplet>/, as the dists keep their own
+// libraries (QEMU-UAE/Libs/x86_64-linux-gnu/qemu-uae.so), then in <OS>/<arch>/, the earlier layout,
+// which installed plugins still have (CAPSImg/Linux/x86-64/capsimg.so), then in the folder itself.
+static char *lookup_plugin_in_folder(const char *name, const std::string &module_name,
+                                     const std::string &folder)
+{
+    char *result;
+    std::string libs_dir = take_string(FS_JoinPath(folder.c_str(), "Libs", HOST_TRIPLET));
+    result = lookup_plugin_at(name, module_name, libs_dir);
+    if (result) {
+        return result;
+    }
+    std::string arch_dir = take_string(FS_JoinPath(folder.c_str(), OS_NAME_3, ARCH_NAME));
+    result = lookup_plugin_at(name, module_name, arch_dir);
+    if (result) {
+        return result;
+    }
+    return lookup_plugin_at(name, module_name, folder);
+}
+
+static SDL_EnumerationResult SDLCALL add_directory_entry(void *userdata, const char *dirname,
+                                                         const char *fname)
+{
+    (void)dirname;
+    static_cast<std::vector<std::string> *>(userdata)->push_back(fname);
+    return SDL_ENUM_CONTINUE;
+}
+
+// Whether folder is a plugin folder: one with a Plugin.ini, or the Version.txt of older plugin
+// packages, as FS-UAE 3 finds them.
+static bool is_plugin_folder(const std::string &folder)
+{
+    for (const char *file : {"Plugin.ini", "Version.txt"}) {
+        if (FS_IsFile(take_string(FS_JoinPath(folder.c_str(), file)).c_str())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The plugin folders in directory, whatever their names (so that QEMU-UAE has qemu-uae), sorted by
+// name.
+static std::vector<std::string> find_plugin_folders(const std::string &directory)
+{
+    std::vector<std::string> names;
+    if (!SDL_EnumerateDirectory(directory.c_str(), add_directory_entry, &names)) {
+        return {};
+    }
+    std::sort(names.begin(), names.end());
+    std::vector<std::string> folders;
+    for (const std::string &name : names) {
+        std::string folder = take_string(FS_JoinPath(directory.c_str(), name.c_str()));
+        if (is_plugin_folder(folder)) {
+            folders.push_back(folder);
+        }
+    }
+    return folders;
+}
+
+// Looks for the module in a plugins directory: in each plugin folder in it, then in the folder
+// named as the module if that is not a plugin folder, and then in the directory itself, for plugin
+// files shared with WinUAE (qemu-uae_x64.dll, capsimg.so).
+static char *lookup_plugin_in_dir(const char *name, const std::string &module_name,
+                                  const std::string &directory)
+{
+    SDL_Log("[PLUGINS] Looking up module \"%s\" in \"%s\"", name, directory.c_str());
+    char *result;
+
+    // REVIEW: when several plugin folders have the module (an old QEMU-UAE and a newer one under
+    // another name), the first by name wins, not the newest version in Plugin.ini.
+    for (const std::string &folder : find_plugin_folders(directory)) {
+        result = lookup_plugin_in_folder(name, module_name, folder);
+        if (result) {
+            return result;
+        }
+    }
+
+    // <directory>/<name>/ without a Plugin.ini.
+    std::string named_folder = take_string(FS_JoinPath(directory.c_str(), name));
+    if (!is_plugin_folder(named_folder)) {
+        result = lookup_plugin_in_folder(name, module_name, named_folder);
+        if (result) {
+            return result;
+        }
+    }
 
 #ifdef _WIN64
     // Special case for WinUAE compatibility (can share DLLs), prefer name_x64.dll on 64-bit
@@ -186,7 +272,7 @@ static char *lookup_plugin_in_dir(const char *name, const std::string &module_na
     }
 #endif
 
-    path = take_string(FS_JoinPath(directory.c_str(), module_name.c_str()));
+    std::string path = take_string(FS_JoinPath(directory.c_str(), module_name.c_str()));
     result = plugin_path_if_exists(path);
     if (result) {
         return result;
@@ -349,4 +435,23 @@ void fsuae_plugins_init()
         }
         SDL_free(path);
     }
+}
+
+void uae_fs_caps_open_failed(bool old_library)
+{
+    // Without the plugins folder: the alert's Open Plugins folder opens it.
+    const char *title = old_library ? "CAPSImg plugin too old" : "CAPSImg plugin not found";
+    const char *body = old_library
+                           ? "The IPF floppy image could not be inserted, as the CAPSImg plugin is "
+                             "too old. Install a newer one in your Plugins folder, then insert the "
+                             "image again."
+                           : "The IPF floppy image could not be inserted, as IPF images need the "
+                             "CAPSImg plugin. Install it in your Plugins folder, then insert the "
+                             "image again.";
+    const char *plugins_dir = fsuae_init_get_known_dir(FSUAE_DIRECTORIES_PLUGINS_DIR);
+    SDL_Log("%s: %s (plugins folder %s)", title,
+            old_library ? "it lacks CAPSLockImageMemory or CAPSGetVersionInfo"
+                        : "no CAPSImg library in the plugin search path",
+            plugins_dir ? plugins_dir : "(none)");
+    fsuae_report_add_warning(uae_fs_current_launch(), "capsimg-plugin", title, body, "");
 }

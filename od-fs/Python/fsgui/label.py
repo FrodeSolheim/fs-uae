@@ -1,5 +1,5 @@
 from .font import Font
-from .scale import fitting_pixels, get_scale, units_from_pixel_size
+from .scale import fitting_pixels, get_scale, units_from_pixel_size, wrapped_line_height
 from .theme import ThemeColour, resolve_colour
 from .types import Size, TColour
 from .widget import Widget
@@ -17,15 +17,18 @@ class Label(Widget):
         text_color: ThemeColour | None = None,
         upper: bool = False,
         elide: bool = False,
+        line_height: float = 0,
         name: str | None = None,
     ):
         """With upper, the text is shown in capitals (the text itself is kept, for translation).
         With elide, the label is on one line as wide as it is laid out (no minimum width), its text
-        cut short with an ellipsis when it is wider."""
+        cut short with an ellipsis when it is wider. A wrapped label's lines are line_height apart
+        (in design units, whole pixels at the scale; 0 for the font's own line spacing)."""
         super().__init__(font=font, parent=parent, size=size, name=name)
         self._text = text
         self.wrap = wrap
         self._elide = elide
+        self._line_height = line_height
         self._text_color = text_color
         self._upper = upper
 
@@ -52,7 +55,11 @@ class Label(Widget):
             return line_height
         # Wrapped at the same width as DrawingContext.draw_text_wrapped wraps it.
         scale = get_scale()
-        wrapped_size = font.font.measure_wrapped(self._shown_text(), fitting_pixels(width, scale))
+        wrapped_size = font.font.measure_wrapped(
+            self._shown_text(),
+            fitting_pixels(width, scale),
+            wrapped_line_height(self._line_height, scale),
+        )
 
         # FIXME: Cache...
         # _, th = _fsapp_font.measure_text(font.font, "Åg")
@@ -102,7 +109,7 @@ class Label(Widget):
         # print(self._text, self.font.size)
         if self.wrap:
             # print(self._size, self.width)
-            dc.draw_text_wrapped(self._shown_text(), (0, 0), self.width)
+            dc.draw_text_wrapped(self._shown_text(), (0, 0), self.width, self._line_height)
         else:
             dc.draw_text_centred(self._shown_text(), (0, 0), self.size, elide=self._elide)
 

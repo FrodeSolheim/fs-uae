@@ -17,7 +17,8 @@ Raises:
 
 def get_mouse_grab() -> bool: ...
 
-"""Get whether the user wants the input grab (Mod+G, the middle button).
+"""Get whether the user wants the input grab (the click on the Amiga, Mod+G; the middle button
+lets go of it).
 
 Returns:
     True if the grab is wanted, False otherwise. A wanted grab is suspended (not applied) while a
@@ -83,6 +84,20 @@ Returns:
 def set_window_background_color(window: object, colour: tuple[int, int, int, int], /) -> None: ...
 
 """Set the colour the host window is cleared with (RGBA), where no surface covers it."""
+
+def set_window_background_dots(
+    window: object,
+    spacing: int,
+    area: tuple[int, int, int, int],
+    radii: tuple[float, float],
+    colour: tuple[int, int, int, int],
+    /,
+) -> None: ...
+
+"""Set the dots drawn on the background colour, where no surface covers it (fsapp-window.h's
+fsapp_background_dots_t), in pixels: a grid spacing apart from the area's top left corner (x, y,
+width, height), each dot's radius growing from the first of radii to the second along the area's
+diagonal, in colour (RGBA, not premultiplied). No dots with spacing 0."""
 
 def open_url(url: str, /) -> None: ...
 
@@ -200,6 +215,7 @@ __all__: Final = [
     "TITLE_BAR_HEIGHT",
     "create_window",
     "set_window_background_color",
+    "set_window_background_dots",
     "open_url",
     "minimize_window",
     "maximize_window",

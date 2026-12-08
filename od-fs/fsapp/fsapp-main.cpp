@@ -110,12 +110,18 @@ fsapp_channel_t *g_fsapp_main_channel;
 typedef struct {
     SDL_Window *window;
     PyObject *dialog;
-    char *selected_path;
+    // The paths chosen (a NULL-terminated array), or NULL when the dialog was cancelled.
+    char **selected_paths;
     // A dialog that chooses where to save a file, instead of a file to open.
     bool save;
-    // The file type the dialog offers, if any: SDL keeps a pointer to it until the callback.
-    SDL_DialogFileFilter filter;
-    bool has_filter;
+    // A dialog that chooses a folder, instead of a file to open.
+    bool folder;
+    // Whether more than one file or folder may be chosen.
+    bool allow_many;
+    // The file types the dialog offers, the first chosen at the start, or NULL: SDL keeps a
+    // pointer to them until the callback.
+    SDL_DialogFileFilter *filters;
+    int nfilters;
     // Where the dialog starts (a folder), or NULL.
     char *default_location;
 } dialog_data_type;
@@ -131,9 +137,14 @@ void fsapp_main_handle_dialog_result(void)
         dialog_data_type *dialog_data = (dialog_data_type *)item->data;
 
         const char *callable_name;
-        if (dialog_data->selected_path) {
-            PyObject_CallMethod(dialog_data->dialog, "_add_file", "s", dialog_data->selected_path);
-            g_free(dialog_data->selected_path);
+        if (dialog_data->selected_paths) {
+            for (char **path = dialog_data->selected_paths; *path; path++) {
+                PyObject *result =
+                    PyObject_CallMethod(dialog_data->dialog, "_add_file", "s", *path);
+                Py_XDECREF(result);
+                SDL_free(*path);
+            }
+            SDL_free(dialog_data->selected_paths);
             callable_name = "on_accept";
         } else {
             callable_name = "on_cancel";
@@ -143,8 +154,11 @@ void fsapp_main_handle_dialog_result(void)
         PyObject_CallMethod(dialog_data->dialog, callable_name, "");
 
         Py_DECREF(dialog_data->dialog);
-        SDL_free((void *)dialog_data->filter.name);
-        SDL_free((void *)dialog_data->filter.pattern);
+        for (int i = 0; i < dialog_data->nfilters; i++) {
+            SDL_free((void *)dialog_data->filters[i].name);
+            SDL_free((void *)dialog_data->filters[i].pattern);
+        }
+        SDL_free(dialog_data->filters);
         SDL_free(dialog_data->default_location);
         SDL_free(dialog_data);
 
@@ -169,11 +183,14 @@ static void SDLCALL open_file_dialog_callback(void *userdata, const char *const 
         SDL_Log("Most likely, the dialog was canceled.");
         // return;
     } else {
-        // FIXME: For now, only one path is supported
-        dialog_data->selected_path = g_strdup(*filelist);
-        while (*filelist) {
-            SDL_Log("Full path to selected file: '%s'", *filelist);
-            filelist++;
+        int count = 0;
+        while (filelist[count]) {
+            SDL_Log("Full path to selected file: '%s'", filelist[count]);
+            count++;
+        }
+        dialog_data->selected_paths = (char **)SDL_calloc(count + 1, sizeof(char *));
+        for (int i = 0; i < count; i++) {
+            dialog_data->selected_paths[i] = SDL_strdup(filelist[i]);
         }
     }
 
@@ -194,11 +211,14 @@ static void SDLCALL open_file_dialog_run_in_main(void *userdata)
     dialog_data_type *dialog_data = (dialog_data_type *)userdata;
 
     SDL_Window *window = dialog_data->window;
-    const SDL_DialogFileFilter *filters = dialog_data->has_filter ? &dialog_data->filter : NULL;
-    int nfilters = dialog_data->has_filter ? 1 : 0;
+    const SDL_DialogFileFilter *filters = dialog_data->filters;
+    int nfilters = dialog_data->nfilters;
     const char *default_location = dialog_data->default_location;
-    bool allow_many = false;
-    if (dialog_data->save) {
+    bool allow_many = dialog_data->allow_many;
+    if (dialog_data->folder) {
+        SDL_ShowOpenFolderDialog(open_file_dialog_callback, userdata, window, default_location,
+                                 allow_many);
+    } else if (dialog_data->save) {
         SDL_ShowSaveFileDialog(open_file_dialog_callback, userdata, window, filters, nfilters,
                                default_location);
     } else {
@@ -212,19 +232,45 @@ static PyObject *fsapp_py_open_file_dialog(PyObject *self, PyObject *args)
     PyObject *capsule;
     PyObject *dialog;
     int save = 0;
-    // A file type: its name and its extensions, separated by semicolons ("fs-uae;uae"), or None.
+    // A file type: its name and its extensions, separated by semicolons ("fs-uae;uae"); a list of
+    // them, the first chosen at the start; or None.
     PyObject *file_type = Py_None;
-    const char *filter_name = NULL;
-    const char *filter_pattern = NULL;
     // The folder the dialog starts in, or None.
     const char *default_location = NULL;
-    if (!PyArg_ParseTuple(args, "OO|pOz", &capsule, &dialog, &save, &file_type,
-                          &default_location)) {
+    // Whether more than one may be chosen, and whether the dialog chooses folders.
+    int allow_many = 0;
+    int folder = 0;
+    if (!PyArg_ParseTuple(args, "OO|pOzpp", &capsule, &dialog, &save, &file_type, &default_location,
+                          &allow_many, &folder)) {
         return NULL;
     }
-    if (!Py_IsNone(file_type) &&
-        !PyArg_ParseTuple(file_type, "ss", &filter_name, &filter_pattern)) {
-        return NULL;
+    PyObject *file_types = NULL;
+    if (PyList_Check(file_type)) {
+        file_types = PySequence_Fast(file_type, "file types");
+    } else if (!Py_IsNone(file_type)) {
+        file_types = PyTuple_Pack(1, file_type);
+    }
+    int nfilters = 0;
+    SDL_DialogFileFilter *filters = NULL;
+    if (file_types != NULL) {
+        nfilters = (int)PySequence_Fast_GET_SIZE(file_types);
+        filters = (SDL_DialogFileFilter *)SDL_calloc(nfilters, sizeof(SDL_DialogFileFilter));
+        for (int i = 0; i < nfilters; i++) {
+            const char *name;
+            const char *pattern;
+            if (!PyArg_ParseTuple(PySequence_Fast_GET_ITEM(file_types, i), "ss", &name, &pattern)) {
+                for (int j = 0; j < i; j++) {
+                    SDL_free((void *)filters[j].name);
+                    SDL_free((void *)filters[j].pattern);
+                }
+                SDL_free(filters);
+                Py_DECREF(file_types);
+                return NULL;
+            }
+            filters[i].name = SDL_strdup(name);
+            filters[i].pattern = SDL_strdup(pattern);
+        }
+        Py_DECREF(file_types);
     }
     Py_INCREF(dialog);
 
@@ -241,11 +287,10 @@ static PyObject *fsapp_py_open_file_dialog(PyObject *self, PyObject *args)
     dialog_data->dialog = dialog;
     dialog_data->window = window;
     dialog_data->save = save != 0;
-    if (filter_name != NULL) {
-        dialog_data->filter.name = SDL_strdup(filter_name);
-        dialog_data->filter.pattern = SDL_strdup(filter_pattern);
-        dialog_data->has_filter = true;
-    }
+    dialog_data->allow_many = allow_many != 0;
+    dialog_data->folder = folder != 0;
+    dialog_data->filters = filters;
+    dialog_data->nfilters = nfilters;
     if (default_location != NULL && default_location[0]) {
         dialog_data->default_location = SDL_strdup(default_location);
     }
@@ -421,6 +466,45 @@ void fsapp_main_set_window_background_color(fsapp_window_t *window, SDL_Color co
 {
     // REVIEW: Written on the UI thread and read on the main thread without a lock, as before.
     window->background_color = color;
+}
+
+fsapp_background_dots_t fsapp_main_get_background_dots(void)
+{
+    FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE();
+    SDL_LockSpinlock(&g_fsapp_window->background_dots_lock);
+    fsapp_background_dots_t dots = g_fsapp_window->background_dots;
+    SDL_UnlockSpinlock(&g_fsapp_window->background_dots_lock);
+    return dots;
+}
+
+void fsapp_main_set_window_background_dots(fsapp_window_t *window,
+                                           const fsapp_background_dots_t *dots)
+{
+    SDL_LockSpinlock(&window->background_dots_lock);
+    bool changed = SDL_memcmp(&window->background_dots, dots, sizeof(*dots)) != 0;
+    window->background_dots = *dots;
+    SDL_UnlockSpinlock(&window->background_dots_lock);
+    if (changed) {
+        fsapp_frame_wake();
+    }
+}
+
+static PyObject *emb_set_window_background_dots(PyObject *self, PyObject *args)
+{
+    PyObject *window_capsule;
+    fsapp_background_dots_t dots = {};
+    int r, g, b, a;
+    if (!PyArg_ParseTuple(args, "Oi(iiii)(ff)(iiii):set_window_background_dots", &window_capsule,
+                          &dots.spacing, &dots.area.x, &dots.area.y, &dots.area.w, &dots.area.h,
+                          &dots.min_radius, &dots.max_radius, &r, &g, &b, &a)) {
+        return NULL;
+    }
+    fsapp_window_t *window = (fsapp_window_t *)PyCapsule_GetPointer(window_capsule, "fsapp_window");
+    SDL_assert(window != NULL);
+    dots.spacing = SDL_max(dots.spacing, 0);
+    dots.color = {(Uint8)r, (Uint8)g, (Uint8)b, (Uint8)a};
+    fsapp_main_set_window_background_dots(window, &dots);
+    Py_RETURN_NONE;
 }
 
 static PyObject *emb_set_window_background_color(PyObject *self, PyObject *args)
@@ -694,6 +778,7 @@ static PyObject *fsapp_main_python_register_menu_input(PyObject *self, PyObject 
 static PyMethodDef EmbMethods[] = {
     {"create_window", emb_create_window, METH_VARARGS, "..."},
     {"set_window_background_color", emb_set_window_background_color, METH_VARARGS, "..."},
+    {"set_window_background_dots", emb_set_window_background_dots, METH_VARARGS, "..."},
     // { "set_surface_position", emb_set_surface_position, METH_VARARGS,
     // "..." },
     {"maximize_window", fsapp_py_maximize_window, METH_VARARGS, "..."},
@@ -701,10 +786,12 @@ static PyMethodDef EmbMethods[] = {
     {"minimize_window", fsapp_py_minimize_window, METH_VARARGS, "..."},
     {"close_window", fsapp_py_close_window, METH_VARARGS, "..."},
     {"open_file_dialog", fsapp_py_open_file_dialog, METH_VARARGS,
-     "open_file_dialog(surface, dialog, save=False, file_type=None, default_location=None): a "
-     "file dialog that calls the dialog's _add_file and on_accept, or on_cancel; with save, it "
-     "chooses where to save a file. file_type is (name, extensions), the extensions separated by "
-     "semicolons; default_location is the folder it starts in."},
+     "open_file_dialog(surface, dialog, save=False, file_type=None, default_location=None, "
+     "allow_many=False, folder=False): a file dialog that calls the dialog's _add_file for each "
+     "path chosen and on_accept, or on_cancel; with save, it chooses where to save a file, with "
+     "folder, folders. file_type is (name, extensions), the extensions separated by semicolons, "
+     "or a list of them, the first chosen at the start; default_location is the folder it starts "
+     "in; allow_many lets more than one be chosen."},
     {"open_url", fsapp_py_open_url, METH_VARARGS, "..."},
     {"set_fullscreen", fsapp_py_set_fullscreen, METH_VARARGS, "..."},
     {"quit", fsapp_main_python_quit, METH_VARARGS, "..."},

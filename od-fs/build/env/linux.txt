@@ -1,6 +1,6 @@
 # Env packages on Linux (read by setup). The dists and the SDL3 overlay for development builds get
-# SDL3, SDL3_image, SDL3_ttf and Python from the env recipes, so they have the same versions as on
-# macOS, and everything else from the system (Ubuntu 24.04 is the baseline). sentry-native is linked
+# SDL3, SDL3_image and Python from the env recipes, so they have the same versions as on macOS, and
+# everything else from the system (Ubuntu 24.04 is the baseline). sentry-native is linked
 # only into builds configured with --with-sentry (the official dists).
 #
 # [build]: the packages setup builds (with their dependencies) when run without arguments. The
@@ -13,7 +13,6 @@
 python
 sdl3
 sdl3_image
-sdl3_ttf
 sentry-native
 
 [system]

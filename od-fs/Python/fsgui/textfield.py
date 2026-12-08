@@ -14,6 +14,7 @@ from fsapp.surfaceapi.v1 import (
 
 from .drawingcontext import DrawingContext, pop_clip
 from .internal.api import get_api
+from .keys import command_modifier
 from .scale import get_scale, rect_to_pixels, to_pixels
 from .signal import Signal
 from .types import Size, TColour
@@ -305,7 +306,7 @@ class TextField(Widget):
         text, caret = self._edit, self._caret
         start, end = self.selection
         shift = bool(modifiers & Keymod.SHIFT)
-        command = bool(modifiers & (Keymod.GUI if MACOS else Keymod.CTRL))
+        command = bool(modifiers & command_modifier(MACOS))
         word = bool(modifiers & (Keymod.ALT if MACOS else Keymod.CTRL))
         line = MACOS and bool(modifiers & Keymod.GUI)
         match keycode:

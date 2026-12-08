@@ -1,7 +1,8 @@
 /*
  * fsemu's automation commands (fsapp-automation.h; od-fs/Docs/Development/Automation channel.md):
- * pause, resume, run, wait.frame and events, status's paused, frame and fps, the session's events
- * (session-started, session-stopped) and frame events, the frame number in every done while a
+ * pause, resume, run (with warp), wait.frame and events, status's paused, frame and fps, the
+ * session's events (session-started, session-stopped) and frame events, sessions that start paused
+ * (FSUAE_AUTOMATION_START_PAUSED), the frame number in every done while a
  * session runs (fsemu_frame_get_emulated_frame_number), and for screenshot, the screenshots
  * directory and the frame number of the emulated picture shown (fsapp-automation-screenshot.h).
  *
@@ -40,8 +41,11 @@ void fsemu_automation_on_session_started(double fps);
 void fsemu_automation_on_session_ended(void);
 
 // At the start of the frame with the frame number, before the pause check: whether a run has run
-// its frames, so that the emulation pauses at this frame's start.
+// its frames, or the session starts paused, so that the emulation pauses at this frame's start.
 bool fsemu_automation_should_pause(int64_t frame);
+
+// Whether a run with warp is in progress (fsemu_frame_warping; any thread, an atomic read).
+bool fsemu_automation_run_warps(void);
 
 // The emulation is paused at the start of the frame with the frame number (it has not run), and
 // resumed again.

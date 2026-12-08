@@ -26,8 +26,9 @@ void fsapp_font_unref(fsapp_font_t *font);
 // optical_size (the size the text is meant to be read at, in points) set those axes; 0 leaves an
 // axis at the font's default, and a static font ignores both. letter_spacing (in pixels, also
 // negative) is added between characters, with optional ligatures turned off unless it is 0.
+// Without hinting, glyphs keep their outlines' heights instead of being fitted to the pixel grid.
 fsapp_font_t *fsapp_font_load(const char *name, int size, int weight, float optical_size,
-                              float letter_spacing);
+                              float letter_spacing, bool hinting);
 
 #ifdef __cplusplus
 }

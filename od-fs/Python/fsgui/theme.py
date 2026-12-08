@@ -4,14 +4,18 @@ subclasses it and overrides only what differs. A widget finds its theme through 
 (Widget.theme): its own, else its parent's, else its window's (a child or popup window's parent
 window's), else the default theme (get_default_theme)."""
 
+import colorsys
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from .drawingcontext import DrawingContext
+from fsapp.surfaceapi.v1 import Edge, Shadow
+
+from .drawingcontext import DrawingContext, GradientStops
 from .image import Image
 from .item import Item
 from .path import Path
+from .scale import to_pixels
 from .types import Colour, PixelRect, Position, Size, TColour
 
 # A colour, or a role: a function giving the colour from a theme, resolved when painting with the
@@ -40,6 +44,30 @@ def lightened(colour: TColour, amount: float) -> TColour:
         round(b + (255 - b) * amount),
         a,
     )
+
+
+def mixed(colour: TColour, other: TColour, amount: float) -> TColour:
+    """The colour mixed with the other (opaque) colour, by amount from 0 to 1."""
+    return (
+        round(colour[0] + (other[0] - colour[0]) * amount),
+        round(colour[1] + (other[1] - colour[1]) * amount),
+        round(colour[2] + (other[2] - colour[2]) * amount),
+        colour[3],
+    )
+
+
+def darkened(colour: TColour, amount: float) -> TColour:
+    """The colour mixed with black, by amount from 0 to 1."""
+    return mixed(colour, Colour.BLACK, amount)
+
+
+def with_lightness_raised(colour: TColour, amount: float) -> TColour:
+    """The colour with its HSL lightness raised by amount (0 to 1), its hue and saturation kept."""
+    r, g, b, a = colour
+    hue, lightness, saturation = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+    lightness = min(lightness + amount, 1.0)
+    r2, g2, b2 = colorsys.hls_to_rgb(hue, lightness, saturation)
+    return (round(r2 * 255), round(g2 * 255), round(b2 * 255), a)
 
 
 def faded(colour: TColour, opacity: float, background: TColour) -> TColour:
@@ -72,40 +100,73 @@ class FlatStyle:
     disabled_opacity: float | None = None
     # The lines between a segmented choice's segments (None: no lines).
     separator: ThemeColour | None = None
+    # The box as a vertical gradient (Theme.flat_gradient; flat_gradient_hover under the pointer)
+    # with a highlight line along the top inside the outline, instead of flat_background; pressed,
+    # flat_pressed without the highlight.
+    gradient: bool = False
+    # The box's colour when it is not a gradient (None: the theme's flat_background).
+    background: ThemeColour | None = None
 
 
 @dataclass(frozen=True)
 class BoxShadow:
-    """A shadow under a box, as CSS's box-shadow: the offset (x, y) and the blur in design units,
-    and the colour (RGB) at alpha (0 to 1). A blur of b is a Gaussian with a standard deviation of
-    b / 2, reaching b beyond the offset box."""
+    """A shadow under a box, as CSS's box-shadow: the offset (x, y), the blur and the box's corner
+    radius in design units, and the colour (RGB) at alpha (0 to 1). A blur of b is a Gaussian with
+    a standard deviation of b / 2. fsapp draws it outside the box (to_shadow, Surface.set_shadow),
+    out to 1.5 b beyond the offset box, from the box's edges in edges (all four by default; of the
+    top edge only, a bar's shadow is as strong at its ends as in its middle: Shadow.edges)."""
 
     offset: tuple[float, float] = (0, 12)
     blur: float = 30
-    colour: tuple[int, int, int] = (0x14, 0x1C, 0x2D)
+    colour: tuple[int, int, int] = (0x1A, 0x1E, 0x27)
     alpha: float = 0.25
+    corner_radius: float = 0
+    edges: Edge = Edge.ALL
 
-    def margins(self) -> tuple[float, float, float, float]:
-        """How far the shadow reaches beyond the box (top, right, bottom, left)."""
+    def to_shadow(self, scale: float) -> Shadow:
+        """The shadow for a surface (Surface.set_shadow) in pixels at the scale: the offset rounded
+        as positions are, the blur and the corner radius with fractions."""
         dx, dy = self.offset
-        blur = self.blur
-        return (max(blur - dy, 0), max(blur + dx, 0), max(blur + dy, 0), max(blur - dx, 0))
+        alpha = min(max(self.alpha, 0.0), 1.0)
+        return Shadow(
+            offset_x=to_pixels(dx, scale),
+            offset_y=to_pixels(dy, scale),
+            blur=self.blur * scale,
+            corner_radius=self.corner_radius * scale,
+            colour=(*self.colour, int(alpha * 255 + 0.5)),
+            edges=self.edges,
+        )
 
 
 @dataclass(frozen=True)
 class MenuStyle:
-    """A menu's own look, instead of a choice's list look: items of item_height in a box with an
-    outline, padding inside the outline, and a shadow outside it (the menu's window is translucent,
-    and larger by the shadow's margins). Its colours are the theme's (Theme.menu_outline and its
-    siblings); the highlighted item (the pointer's, or navigation's) is filled with
-    Theme.menu_highlight."""
+    """A menu's own look, instead of a choice's list look: items of item_height (separators of
+    separator_height, a line across the middle) in a box with an outline, padding inside the
+    outline, and a shadow outside it (the menu's window is the box, and asks fsapp for the shadow
+    around it). Its colours are the theme's (Theme.menu_outline and its
+    siblings); the highlighted item (the pointer's, or navigation's) is filled with highlight and
+    its text is highlight_text, or by default Theme.menu_highlight and Theme.menu_text."""
 
     item_height: float = 32
+    separator_height: float = 9
     padding: float = 4
     text_left: float = 12
     text_right: float = 12
     min_width: float = 200
     shadow: BoxShadow | None = BoxShadow()
+    highlight: ThemeColour | None = None
+    highlight_text: ThemeColour | None = None
+
+
+def menu_rows(items: Sequence[Item], style: MenuStyle) -> list[tuple[float, float]]:
+    """Each item's row in a styled menu (its top, from the first item's, and its height)."""
+    rows = []
+    top = 0.0
+    for item in items:
+        height = style.separator_height if item.is_separator else style.item_height
+        rows.append((top, height))
+        top += height
+    return rows
 
 
 class Theme:
@@ -133,8 +194,17 @@ class Theme:
     # How far the band that an edited text field's caret and selection fill is from the field's top
     # and bottom edges.
     text_band_inset: float = 6
+    # The shadow of a window with a title bar in the normal band (Window.get_shadow), the same
+    # focused or not; None for none.
+    window_shadow: BoxShadow | None = BoxShadow()
 
     # --- Colours ---
+
+    # The accent: the focused window's title bar and a chosen item's background (title_bar_focused,
+    # selection), with text and glyphs on it in selection_text. The accent as text and lines on the
+    # theme's own backgrounds (links, a focus outline, the caret) is accent_foreground, the accent
+    # itself unless a theme sets it (a dark theme's is lighter, to read on dark surfaces).
+    accent: TColour = (0x60, 0x2C, 0x68, 0xFF)
 
     # Text, and disabled text.
     text: TColour = Colour.BLACK
@@ -142,17 +212,15 @@ class Theme:
     # The background of a window that has none of its own.
     window_background: TColour = (0xE4, 0xE4, 0xE4, 0xFF)
     # A decorated window's title bar and border, and the outline around them, while the window has
-    # keyboard focus (focused) and not.
-    title_bar_focused: TColour = (0x3F, 0x67, 0xAD, 0xFF)
-    title_bar_unfocused: TColour = (0xD5, 0xDA, 0xE2, 0xFF)
-    window_outline_focused: TColour = (0x1D, 0x45, 0x8B, 0xFF)
+    # keyboard focus (title_bar_focused, window_outline_focused: from the accent) and not.
+    title_bar_unfocused: TColour = (0xD8, 0xD8, 0xD8, 0xFF)
     window_outline_unfocused: TColour = (0x55, 0x33, 0x66, 0xFF)
     # A title bar button under the pointer, and pressed, on a light title bar (on a dark one, the
     # bar's colour lightened).
     title_button_hover: TColour = (0xDD, 0xDD, 0xDD, 0xFF)
     title_button_pressed: TColour = (0xEE, 0xEE, 0xEE, 0xFF)
-    # A chosen item (in a list view, a choice's menu or a segmented choice), and its text.
-    selection: TColour = (0x3F, 0x67, 0xAD, 0xFF)
+    # The text on a chosen item (in a list view, a choice's menu or a segmented choice), whose
+    # background is the accent (selection), and on the focused window's title bar.
     selection_text: TColour = Colour.WHITE
     # A field: the box of a text field, a choice, a check box, a slider's track and a list. Its
     # text, a disabled item's text, its background and outline (and while disabled), the shade
@@ -168,13 +236,11 @@ class Theme:
     field_shade_inner: TColour = (0xF6, 0xF6, 0xF6, 0xFF)
     field_corner: TColour = (0xD2, 0xD2, 0xD2, 0xFF)
     field_corner_inner: TColour = (0xCC, 0xCC, 0xCC, 0xFF)
-    # An edited text field: its outline while it has focus (in a focused window), the caret, the
-    # selection's background (while the window has keyboard focus, and while it does not), and the
-    # placeholder's text (in an empty field).
-    focus_outline: TColour = (0x3F, 0x67, 0xAD, 0xFF)
-    caret: TColour = (0x3F, 0x67, 0xAD, 0xFF)
-    text_selection: TColour = (0xB8, 0xCE, 0xF2, 0xFF)
-    text_selection_inactive: TColour = (0xDD, 0xDF, 0xE3, 0xFF)
+    # An edited text field: its outline while it has focus (in a focused window) and the caret (both
+    # accent_foreground), the selection's background (text_selection, from the accent, while the
+    # window has keyboard focus, and this while it does not), and the placeholder's text (in an
+    # empty field).
+    text_selection_inactive: TColour = (0xDF, 0xDF, 0xDF, 0xFF)
     placeholder_text: TColour = Colour.GREY_99
     # A check box's mark, and while disabled.
     check_mark: TColour = Colour.GREY_33
@@ -183,21 +249,30 @@ class Theme:
     slider_stop: TColour = Colour.GREY_99
     # The flat look (FlatStyle): the outline, the text, the box, the box while pressed, and the
     # disabled box's background and outline (its text is disabled_text).
-    flat_outline: TColour = (0xAA, 0xB1, 0xBD, 0xFF)
-    flat_text: TColour = (0x1C, 0x22, 0x30, 0xFF)
+    flat_outline: TColour = (0xC8, 0xC8, 0xC8, 0xFF)
+    flat_text: TColour = (0x26, 0x26, 0x26, 0xFF)
     flat_background: TColour = Colour.WHITE
-    flat_pressed: TColour = (0xE6, 0xEA, 0xF1, 0xFF)
-    flat_disabled_background: TColour = (0xF3, 0xF4, 0xF6, 0xFF)
-    flat_disabled_outline: TColour = (0xD3, 0xD7, 0xDE, 0xFF)
+    flat_pressed: TColour = (0xE4, 0xE4, 0xE4, 0xFF)
+    flat_disabled_background: TColour = (0xF4, 0xF4, 0xF4, 0xFF)
+    flat_disabled_outline: TColour = (0xD8, 0xD8, 0xD8, 0xFF)
+    # The flat look's gradient box (FlatStyle.gradient): its top and bottom colours, and under the
+    # pointer, and the highlight line along its top.
+    flat_gradient: tuple[TColour, TColour] = ((0xF8, 0xF8, 0xF8, 0xFF), (0xEB, 0xEB, 0xEB, 0xFF))
+    flat_gradient_hover: tuple[TColour, TColour] = (
+        (0xFB, 0xFB, 0xFB, 0xFF),
+        (0xEF, 0xEF, 0xEF, 0xFF),
+    )
+    flat_highlight: TColour = Colour.WHITE
     # A scroll area's thumb.
-    scroll_thumb: TColour = (0xAA, 0xB1, 0xBD, 0xFF)
+    scroll_thumb: TColour = (0xB0, 0xB0, 0xB0, 0xFF)
     # A menu in its own style (MenuStyle): the outline, the box, the text, a disabled item's text,
-    # and the highlighted item.
-    menu_outline: TColour = (0x7D, 0x85, 0x94, 0xFF)
+    # the highlighted item, and a separator's line.
+    menu_outline: TColour = (0x88, 0x88, 0x88, 0xFF)
     menu_background: TColour = Colour.WHITE
-    menu_text: TColour = (0x1C, 0x22, 0x30, 0xFF)
-    menu_disabled_text: TColour = (0x9A, 0xA0, 0xAA, 0xFF)
-    menu_highlight: TColour = (0xD5, 0xDA, 0xE2, 0xFF)
+    menu_text: TColour = (0x26, 0x26, 0x26, 0xFF)
+    menu_disabled_text: TColour = (0xA0, 0xA0, 0xA0, 0xFF)
+    menu_highlight: TColour = (0xDC, 0xDC, 0xDC, 0xFF)
+    menu_separator: TColour = (0xD8, 0xD8, 0xD8, 0xFF)
 
     # --- Images ---
 
@@ -217,6 +292,37 @@ class Theme:
         if "_images" not in cls.__dict__:
             cls._images = {n: Image.from_resource(n) for n in self.image_names}
         return cls._images[name]
+
+    # --- Colours from the accent ---
+
+    @property
+    def accent_foreground(self) -> TColour:
+        return self.accent
+
+    @property
+    def title_bar_focused(self) -> TColour:
+        return self.accent
+
+    @property
+    def window_outline_focused(self) -> TColour:
+        return darkened(self.accent, 0.4)
+
+    @property
+    def selection(self) -> TColour:
+        return self.accent
+
+    @property
+    def focus_outline(self) -> TColour:
+        return self.accent_foreground
+
+    @property
+    def caret(self) -> TColour:
+        return self.accent_foreground
+
+    @property
+    def text_selection(self) -> TColour:
+        """Selected text's background: a light tint of the accent, under dark text."""
+        return mixed(self.field_background, self.accent, 0.3)
 
     # --- Derived colours ---
 
@@ -256,8 +362,25 @@ class Theme:
 
     def flat_fill_colour(self, style: FlatStyle, enabled: bool) -> TColour:
         if enabled or style.disabled_opacity is not None:
+            if style.background is not None:
+                return resolve_colour(style.background, self)
             return self.flat_background
         return self.flat_disabled_background
+
+    def flat_gradient_stops(
+        self, style: FlatStyle, *, enabled: bool, hover: bool, highlight: float
+    ) -> GradientStops:
+        """The gradient box's stops (FlatStyle.gradient), from its top inside the outline to its
+        bottom, the highlight line taking the first highlight (0 to 1) of it; disabled, the enabled
+        look faded as flat_outline_colour fades it (assumes disabled_opacity)."""
+        top, bottom = self.flat_gradient_hover if hover and enabled else self.flat_gradient
+        line = self.flat_highlight
+        if not enabled and style.disabled_opacity is not None:
+            opacity = style.disabled_opacity
+            top, bottom, line = (
+                faded(c, opacity, self.flat_background) for c in (top, bottom, line)
+            )
+        return ((0, line), (highlight, line), (highlight, top), (1, bottom))
 
     def flat_text_colour(self, style: FlatStyle, enabled: bool) -> TColour:
         text = self.flat_text if style.text is None else resolve_colour(style.text, self)
@@ -345,12 +468,13 @@ class Theme:
         corners: tuple[bool, bool, bool, bool] = (True, True, True, True),
         sides: tuple[bool, bool, bool, bool] = (True, True, True, True),
         pressed: bool = False,
+        hover: bool = False,
     ) -> None:
         """A flat box filling size: its outline (a line) with rounded corners, antialiased, and the
-        box inside it (flat_fill_colour; flat_pressed when pressed). For a box that is part of a
-        group (a split button), corners says which corners are rounded (top left, top right,
-        bottom right, bottom left) and sides which sides have the outline (top, right, bottom,
-        left)."""
+        box inside it (flat_fill_colour, or the style's gradient, the hover gradient under the
+        pointer; flat_pressed when pressed). For a box that is part of a group (a split button),
+        corners says which corners are rounded (top left, top right, bottom right, bottom left)
+        and sides which sides have the outline (top, right, bottom, left)."""
         x, y, width, height = dc.rect_to_view_pixels((0, 0), size)
         unit = dc.design_line_to_pixels(1)
         radius = style.radius * dc.scale
@@ -359,71 +483,57 @@ class Theme:
         dc.set_fill_colour(self.flat_outline_colour(style, enabled))
         radii = tuple(radius if rounded else 0 for rounded in corners)
         pixels.fill_path(Path().rounded_rectangle(x, y, width, height, radii))
-        dc.set_fill_colour(self.flat_pressed if pressed else self.flat_fill_colour(style, enabled))
         top, right, bottom, left = (unit if side else 0 for side in sides)
         inside = (x + left, y + top, width - left - right, height - top - bottom)
         inner_radii = tuple(inner_radius if rounded else 0 for rounded in corners)
-        pixels.fill_path(Path().rounded_rectangle(*inside, inner_radii))
-
-    def paint_box_shadow(
-        self, dc: DrawingContext, position: Position, size: Size, shadow: BoxShadow
-    ) -> None:
-        """The shadow of the box at position and size: rectangles from the blur's outer edge
-        inwards, rounded as far as they reach beyond the box, each adding to the alpha so that it
-        follows the Gaussian's falloff from the offset box's edges."""
-        x = position[0] + shadow.offset[0]
-        y = position[1] + shadow.offset[1]
-        width, height = size
-        sigma = shadow.blur / 2
-        layers = max(round(shadow.blur / 2), 1)
-        step = 2 * shadow.blur / layers
-        covered = 0.0
-        for layer in range(layers):
-            # How far the rectangle reaches beyond the box (negative: inside it).
-            spread = shadow.blur - (layer + 0.5) * step
-            target = shadow.alpha * 0.5 * math.erfc(spread / (sigma * math.sqrt(2)))
-            alpha = 1 - (1 - target) / (1 - covered)
-            covered = target
-            w = width + 2 * spread
-            h = height + 2 * spread
-            if w <= 0 or h <= 0 or alpha <= 0:
-                continue
-            radius = min(max(spread, 0), w / 2, h / 2)
-            dc.set_fill_colour((*shadow.colour, round(alpha * 255)))
-            dc.fill_path(Path().rounded_rectangle(x - spread, y - spread, w, h, (radius,) * 4))
+        box = Path().rounded_rectangle(*inside, inner_radii)
+        if not pressed and style.gradient and (enabled or style.disabled_opacity is not None):
+            stops = self.flat_gradient_stops(
+                style, enabled=enabled, hover=hover, highlight=unit / inside[3]
+            )
+            pixels.fill_path_with_vertical_gradient(box, inside[1], inside[3], stops)
+            return
+        dc.set_fill_colour(self.flat_pressed if pressed else self.flat_fill_colour(style, enabled))
+        pixels.fill_path(box)
 
     def paint_styled_menu(
         self,
         dc: DrawingContext,
         items: list[Item],
-        box: tuple[float, float, float, float],
         style: MenuStyle,
         highlighted: int | None,
     ) -> None:
-        """A menu in its own style in a translucent window: the shadow around the box (x, y, width,
-        height), the box in its outline, and the items inside its padding, the highlighted one
-        filled."""
-        x, y, width, height = box
-        dc.set_fill_colour((0, 0, 0, 0))
-        dc.draw_filled_rectangle((0, 0), dc.size)
-        if style.shadow is not None:
-            self.paint_box_shadow(dc, (x, y), (width, height), style.shadow)
+        """A menu in its own style, filling the drawing context: the box in its outline, and the
+        items inside its padding (menu_rows), the highlighted one filled. The style's shadow is not
+        painted: the menu's window asks fsapp for it."""
+        width, height = dc.size
         dc.set_pen_colour(self.menu_outline)
         dc.set_fill_colour(self.menu_background)
-        dc.draw_filled_rectangle_with_outline((x, y), (width, height))
+        dc.draw_filled_rectangle_with_outline((0, 0), (width, height))
         inset = 1 + style.padding
         item_width = width - 2 * inset
         text_width = item_width - style.text_left - style.text_right
-        for i, item in enumerate(items):
-            item_y = y + inset + i * style.item_height
+        highlight = resolve_colour(style.highlight or self.menu_highlight, self)
+        highlight_text = resolve_colour(style.highlight_text or self.menu_text, self)
+        for i, (item, (row_top, row_height)) in enumerate(
+            zip(items, menu_rows(items, style), strict=True)
+        ):
+            item_y = inset + row_top
+            if item.is_separator:
+                dc.set_fill_colour(self.menu_separator)
+                line_y = item_y + (row_height - 1) / 2
+                dc.draw_filled_rectangle((inset, line_y), (item_width, 1))
+                continue
+            text_colour = self.menu_text if item.enabled else self.menu_disabled_text
             if i == highlighted and item.enabled:
-                dc.set_fill_colour(self.menu_highlight)
-                dc.draw_filled_rectangle((x + inset, item_y), (item_width, style.item_height))
-            dc.set_text_colour(self.menu_text if item.enabled else self.menu_disabled_text)
+                dc.set_fill_colour(highlight)
+                dc.draw_filled_rectangle((inset, item_y), (item_width, row_height))
+                text_colour = highlight_text
+            dc.set_text_colour(text_colour)
             dc.draw_text_centred(
                 item.text,
-                (x + inset + style.text_left, item_y),
-                (text_width, style.item_height),
+                (inset + style.text_left, item_y),
+                (text_width, row_height),
                 elide=True,
             )
 
@@ -571,61 +681,71 @@ def set_default_theme(theme: Theme) -> None:
 
 class DarkTheme(Theme):
     """fsgui's generic look in a dark colour scheme: the same metrics and drawing, light text on
-    dark greys with a blue cast, and buttons and menu arrows drawn in code (the button images are
-    made for a light background)."""
+    dark greys with a faint cool cast, and buttons and menu arrows drawn in code (the button images
+    are made for a light background)."""
 
-    text: TColour = (0xE6, 0xE8, 0xEC, 0xFF)
-    disabled_text: TColour = (0x6E, 0x75, 0x81, 0xFF)
-    window_background: TColour = (0x1E, 0x21, 0x27, 0xFF)
-    title_bar_focused: TColour = (0x35, 0x5A, 0x9C, 0xFF)
-    title_bar_unfocused: TColour = (0x2B, 0x30, 0x39, 0xFF)
-    window_outline_focused: TColour = (0x1B, 0x33, 0x5E, 0xFF)
-    window_outline_unfocused: TColour = (0x0E, 0x10, 0x14, 0xFF)
-    title_button_hover: TColour = (0x3A, 0x40, 0x4C, 0xFF)
-    title_button_pressed: TColour = (0x46, 0x4D, 0x5B, 0xFF)
-    selection: TColour = (0x3F, 0x67, 0xAD, 0xFF)
+    text: TColour = (0xE8, 0xE9, 0xEB, 0xFF)
+    disabled_text: TColour = (0x73, 0x76, 0x7C, 0xFF)
+    window_background: TColour = (0x20, 0x22, 0x25, 0xFF)
+    # Lighter than the light theme's: that plum barely stands out from dark surfaces.
+    accent: TColour = (0x8B, 0x40, 0x96, 0xFF)
+    accent_foreground: TColour = (0xD6, 0xA6, 0xDD, 0xFF)
+
+    @property
+    def text_selection(self) -> TColour:
+        return mixed(self.field_background, self.accent, 0.45)
+
+    title_bar_unfocused: TColour = (0x2F, 0x31, 0x36, 0xFF)
+    window_outline_unfocused: TColour = (0x10, 0x10, 0x12, 0xFF)
+    title_button_hover: TColour = (0x3E, 0x42, 0x48, 0xFF)
+    title_button_pressed: TColour = (0x4B, 0x4F, 0x56, 0xFF)
     selection_text: TColour = Colour.WHITE
-    field_text: TColour = (0xDA, 0xDD, 0xE3, 0xFF)
-    field_disabled_item_text: TColour = (0x6E, 0x75, 0x81, 0xFF)
-    field_background: TColour = (0x2A, 0x2E, 0x36, 0xFF)
-    field_outline: TColour = (0x4A, 0x50, 0x5C, 0xFF)
-    field_disabled_background: TColour = (0x23, 0x26, 0x2D, 0xFF)
-    field_disabled_outline: TColour = (0x36, 0x3B, 0x45, 0xFF)
+    field_text: TColour = (0xDC, 0xDE, 0xE1, 0xFF)
+    field_disabled_item_text: TColour = (0x73, 0x76, 0x7C, 0xFF)
+    field_background: TColour = (0x2D, 0x2F, 0x33, 0xFF)
+    field_outline: TColour = (0x4E, 0x52, 0x58, 0xFF)
+    field_disabled_background: TColour = (0x26, 0x27, 0x2A, 0xFF)
+    field_disabled_outline: TColour = (0x3A, 0x3C, 0x41, 0xFF)
     # Darker than the field inside its top and left edges, as the light theme's shade is.
-    field_shade: TColour = (0x24, 0x28, 0x2F, 0xFF)
-    field_shade_inner: TColour = (0x27, 0x2B, 0x33, 0xFF)
-    field_corner: TColour = (0x36, 0x3B, 0x44, 0xFF)
-    field_corner_inner: TColour = (0x3C, 0x41, 0x4B, 0xFF)
-    focus_outline: TColour = (0x5A, 0x82, 0xC8, 0xFF)
-    caret: TColour = (0x7F, 0xA6, 0xE8, 0xFF)
-    text_selection: TColour = (0x2F, 0x4C, 0x7E, 0xFF)
-    text_selection_inactive: TColour = (0x3A, 0x3F, 0x49, 0xFF)
-    placeholder_text: TColour = (0x6E, 0x75, 0x81, 0xFF)
-    check_mark: TColour = (0xD0, 0xD4, 0xDA, 0xFF)
-    check_mark_disabled: TColour = (0x5A, 0x60, 0x6B, 0xFF)
-    slider_stop: TColour = (0x6E, 0x75, 0x81, 0xFF)
-    flat_outline: TColour = (0x4B, 0x52, 0x60, 0xFF)
-    flat_text: TColour = (0xE3, 0xE6, 0xEB, 0xFF)
-    flat_background: TColour = (0x2A, 0x2E, 0x36, 0xFF)
-    flat_pressed: TColour = (0x34, 0x3A, 0x45, 0xFF)
-    flat_disabled_background: TColour = (0x24, 0x27, 0x2E, 0xFF)
-    flat_disabled_outline: TColour = (0x35, 0x3A, 0x44, 0xFF)
-    scroll_thumb: TColour = (0x4B, 0x52, 0x60, 0xFF)
-    menu_outline: TColour = (0x50, 0x57, 0x66, 0xFF)
-    menu_background: TColour = (0x2A, 0x2E, 0x36, 0xFF)
-    menu_text: TColour = (0xE3, 0xE6, 0xEB, 0xFF)
-    menu_disabled_text: TColour = (0x6E, 0x75, 0x81, 0xFF)
-    menu_highlight: TColour = (0x3A, 0x40, 0x4C, 0xFF)
+    field_shade: TColour = (0x27, 0x29, 0x2C, 0xFF)
+    field_shade_inner: TColour = (0x2A, 0x2C, 0x30, 0xFF)
+    field_corner: TColour = (0x39, 0x3C, 0x40, 0xFF)
+    field_corner_inner: TColour = (0x40, 0x42, 0x47, 0xFF)
+    text_selection_inactive: TColour = (0x3E, 0x40, 0x45, 0xFF)
+    placeholder_text: TColour = (0x73, 0x76, 0x7C, 0xFF)
+    check_mark: TColour = (0xD2, 0xD4, 0xD8, 0xFF)
+    check_mark_disabled: TColour = (0x5E, 0x61, 0x67, 0xFF)
+    slider_stop: TColour = (0x73, 0x76, 0x7C, 0xFF)
+    flat_outline: TColour = (0x50, 0x54, 0x5B, 0xFF)
+    flat_text: TColour = (0xE5, 0xE6, 0xE9, 0xFF)
+    flat_background: TColour = (0x2D, 0x2F, 0x33, 0xFF)
+    flat_pressed: TColour = (0x38, 0x3B, 0x41, 0xFF)
+    flat_disabled_background: TColour = (0x26, 0x28, 0x2C, 0xFF)
+    flat_disabled_outline: TColour = (0x39, 0x3B, 0x40, 0xFF)
+    # REVIEW: Stand-ins: only the light theme's gradient is designed.
+    flat_gradient: tuple[TColour, TColour] = ((0x35, 0x37, 0x3B, 0xFF), (0x2D, 0x2F, 0x33, 0xFF))
+    flat_gradient_hover: tuple[TColour, TColour] = (
+        (0x3B, 0x3D, 0x42, 0xFF),
+        (0x33, 0x35, 0x39, 0xFF),
+    )
+    flat_highlight: TColour = (0x40, 0x43, 0x48, 0xFF)
+    scroll_thumb: TColour = (0x50, 0x54, 0x5B, 0xFF)
+    menu_outline: TColour = (0x56, 0x59, 0x60, 0xFF)
+    menu_background: TColour = (0x2D, 0x2F, 0x33, 0xFF)
+    menu_text: TColour = (0xE5, 0xE6, 0xE9, 0xFF)
+    menu_disabled_text: TColour = (0x73, 0x76, 0x7C, 0xFF)
+    menu_highlight: TColour = (0x3E, 0x42, 0x48, 0xFF)
+    menu_separator: TColour = (0x3A, 0x3C, 0x41, 0xFF)
 
     # A button drawn in code: its box, pressed, disabled, its outline and disabled outline, and the
     # menu arrow (a chevron) and while disabled.
-    button_background: TColour = (0x33, 0x38, 0x42, 0xFF)
-    button_pressed: TColour = (0x27, 0x2B, 0x33, 0xFF)
-    button_disabled_background: TColour = (0x26, 0x29, 0x30, 0xFF)
-    button_outline: TColour = (0x4F, 0x56, 0x63, 0xFF)
-    button_disabled_outline: TColour = (0x36, 0x3B, 0x45, 0xFF)
-    arrow: TColour = (0xC8, 0xCD, 0xD5, 0xFF)
-    arrow_disabled: TColour = (0x5A, 0x60, 0x6B, 0xFF)
+    button_background: TColour = (0x37, 0x39, 0x3E, 0xFF)
+    button_pressed: TColour = (0x2A, 0x2C, 0x30, 0xFF)
+    button_disabled_background: TColour = (0x28, 0x2A, 0x2E, 0xFF)
+    button_outline: TColour = (0x54, 0x58, 0x5E, 0xFF)
+    button_disabled_outline: TColour = (0x3A, 0x3C, 0x41, 0xFF)
+    arrow: TColour = (0xCB, 0xCE, 0xD2, 0xFF)
+    arrow_disabled: TColour = (0x5E, 0x61, 0x67, 0xFF)
     # The drawn button's corner radius, in design units.
     button_radius: float = 3
 

@@ -6,7 +6,7 @@
 # it when the platform has one. A failed check removes the archives and fails the dist; the dist
 # directory is kept for inspection. The dist's version comes
 # from configure.ac and git (version.py): a tag build (a commit tagged v<version>) is named
-# FS-UAE-<version>-<triplet>, other builds FS-UAE-<version>-dev.<date>T<time>+g<hash>-<triplet>.
+# FS-UAE_<version>_<triplet>, other builds FS-UAE_<version>-dev.<date>T<time>+g<hash>_<triplet>.
 #
 # Usage: dist [<triplet> [<make argument>...]]
 #
@@ -137,7 +137,7 @@ if [ "$HOST_TRIPLET" != "$(host_triplet)" ] && [ -z "$CC" ] &&
     exit 1
 fi
 
-# Linux dists get SDL3, SDL3_image, SDL3_ttf, Python (and sentry-native, with FSUAE_DIST_SENTRY=1)
+# Linux dists get SDL3, SDL3_image, Python (and sentry-native, with FSUAE_DIST_SENTRY=1)
 # from the env prefix (the [build] packages in od-fs/build/env/linux.txt), and everything else from
 # the system. Set up the prefix for the triplet (.build/env/<triplet>, see
 # od-fs/build/env/scripts/paths.sh); packages already there are reused. For another triplet than the

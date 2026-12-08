@@ -6,7 +6,7 @@
 # aarch64-linux-gnu dist with a cross toolchain, and on an arm64 host the other way round. It holds
 # only Ubuntu packages, from apt-packages.txt: the build tools for the image's own architecture, the
 # development packages for both architectures, and the cross compiler for the other one. SDL3,
-# SDL3_image, SDL3_ttf and Python are not in the image: the dist entry script
+# SDL3_image and Python are not in the image: the dist entry script
 # (od-fs/build/dist/dist) builds them with the env system at dist time, into the env prefix in the
 # mounted project (.build/env/<triplet>), where later runs reuse them. A cross-compiled dist uses
 # the toolchain files and config.site in this directory.

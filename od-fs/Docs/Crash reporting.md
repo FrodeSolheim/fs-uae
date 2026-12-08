@@ -33,19 +33,19 @@ Under **Send crash reports**, choose how FS-UAE should handle reports at startup
 - **Always** sends new reports and any unanswered reports automatically. Use the two attachment checkboxes on this page to choose what to include.
 - **Never** skips sending and prompting, including for reports already on disk. Once you restart FS-UAE with this setting, it also stops creating new reports. You can still see the crash line and open the log when available.
 
-FS-UAE reads these settings at startup. If you switch to **Never** during a session and FS-UAE crashes before you restart, it may still save a report locally. If you switch back from **Never**, restart FS-UAE to resume capturing reports. Reports already on disk remain subject to the folder’s cleanup limits.
+FS-UAE reads these settings at startup. If you switch to **Never** during a session and FS-UAE crashes before you restart, it may still save a report locally. If you switch back from **Never**, restart FS-UAE to resume capturing reports. Reports already on disk remain subject to the folder’s clean-up limits.
 
 ## Privacy
 
 The main report records the time and type of crash, the thread that crashed and, when available, the address of the fault and the processor registers. It includes stack traces showing which functions the threads were running, and paths and build IDs for the program and libraries involved. It also includes your operating system and FS-UAE version and build. If emulation had started, the report includes the Amiga model, CPU, chipset and whether JIT compilation was enabled.
 
-Each report has its own ID. FS-UAE uses the same anonymous user ID for everyone and disables automatic session tracking. It replaces your home directory with `~` in the report text and in the log copy attached to that report. For example, `/home/alex/Games` becomes `~/Games`. File and folder names can still reveal personal details. The optional memory dump covers thread stacks and registers and can include the original paths.
+Each report has its own ID. FS-UAE uses the same anonymous user ID for everyone and disables automatic session tracking. It replaces your home folder with `~` in the report text and in the log copy attached to that report. For example, `/home/alex/Games` becomes `~/Games`. File and folder names can still reveal personal details. The optional memory dump covers thread stacks and registers and can include the original paths.
 
 ### Where reports go
 
 When you agree to send a report, FS-UAE sends it over HTTPS to the developer’s project on [Sentry](https://sentry.io/). Sentry processes reports on the developer’s behalf under its privacy terms. Only the developer has access to reports in the project and uses them only to diagnose and fix FS-UAE crashes.
 
-Sentry stores reports in the European Union and deletes them after 30 days. The project is configured to discard IP addresses. When Sentry receives a report, it removes data it recognizes as sensitive, such as passwords.
+Sentry stores reports in the European Union and deletes them after 30 days. The project is configured to discard IP addresses. When Sentry receives a report, it removes data it recognises as sensitive, such as passwords.
 
 ### Asking for a report to be deleted
 
@@ -53,13 +53,13 @@ If you’d like a report deleted before the 30 days are up, send its report ID t
 
 ## The files in the crash reports folder
 
-In builds with crash reporting, choose **Settings → Privacy → Show crash reports folder** to open the folder. In any build, you can find the `Crash reports` folder in the [logs directory](Directories.md#logs).
+In builds with crash reporting, choose **Settings → Privacy → Show crash reports folder** to open the folder. In any build, you can find the `Crash reports` folder in the [logs folder](Folders.md#logs).
 
 FS-UAE names each crash’s files with the date and time and adds the report ID when available. Files with the same name before the extension belong to the same crash.
 
 | File ending | What it contains |
 | --- | --- |
-| `.log.txt` | The crashed session’s log. If there’s no matching report, this is a copy of the original log and can include your full home directory path. |
+| `.log.txt` | The crashed session’s log. If there’s no matching report, this is a copy of the original log and can include the full path of your home folder. |
 | `.json` | The main report in the readable format that **Show report** opens. |
 | `.envelope` | The report in the format used for sending. FS-UAE adds the selected attachments at upload time. |
 | `.dmp` | The optional memory dump of the stacks, if available. |
@@ -67,7 +67,7 @@ FS-UAE names each crash’s files with the date and time and adds the report ID 
 
 Once a report has been sent, or if you choose **Don't send**, FS-UAE removes its report files and keeps the log. You can also delete an unsent report yourself by removing its files from this folder.
 
-At each startup, FS-UAE keeps files for up to 10 crashes and removes crashes older than 30 days. It always keeps the crash it just detected for that startup. The logs directory also holds `FS-UAE-5.log.txt` for the current session and, by default, `FS-UAE-5.previous.log.txt` for the previous one.
+At each startup, FS-UAE keeps files for up to 10 crashes and removes crashes older than 30 days. It always keeps the crash it just detected for that startup. The logs folder also holds `FS-UAE-5.log.txt` for the current session and, by default, `FS-UAE-5.previous.log.txt` for the previous one.
 
 ## For developers
 

@@ -25,6 +25,14 @@ uae_u8 *cfgfile_save_report(struct uae_prefs *p, size_t *len);
 void uae_fs_restart_with_launch(const char *cfgfile, int launch, const char *base);
 // The launch whose configuration the session runs with (0 before the first).
 int uae_fs_current_launch(void);
+// Stops the session (FS-UAE's stop command): it ends as uae_quit ends it, through the core's normal
+// shutdown (leave_program), and then, instead of quitting, the core calls
+// uae_fs_wait_between_sessions. A restart the core asks for before the session has ended is not
+// made.
+void uae_fs_stop_session(void);
+// Implemented by FS-UAE (od-fs/fsuae/fsuae-messages.cpp): the stopped session of the launch has
+// been shut down. Waits for the next start (uae_fs_restart_with_launch) or a quit, and returns.
+void uae_fs_wait_between_sessions(int launch);
 
 // --------- paths ---
 
@@ -53,6 +61,24 @@ void uae_fs_floppy_change_made_by(int drive, const char *path, const char *cause
 // Whether an insertion waits in the drive (the old disk to be ejected, or the delay before the new
 // one is inserted); disk.cpp.
 bool uae_fs_disk_insertion_waiting(int drive);
+
+// --------- midiemu ---
+
+// The built-in MT-32 (cm32l false) or CM-32L emulation could not be opened (midiemu.cpp's
+// midi_emu_open, when the guest set the MIDI baud rate). rom_folder is the folder the ROMs were
+// looked for in, NULL when none of the folders exists; has_control_rom and has_pcm_rom say whether
+// mt32emu recognised a ROM of each kind there. Sends the mt32-roms session warning for the current
+// launch, once per launch (fsuae-midi.cpp).
+void uae_fs_midi_emu_open_failed(bool cm32l, const char *rom_folder, bool has_control_rom,
+                                 bool has_pcm_rom);
+
+// --------- caps ---
+
+// The CAPSImg plugin, which .ipf floppy images need, could not be used (caps_win32.cpp's
+// caps_init, when such an image is inserted): it was not found, or (old_library) it is too old.
+// Sends the capsimg-plugin session warning for the current launch, once per launch
+// (fsuae-plugins.cpp).
+void uae_fs_caps_open_failed(bool old_library);
 
 // --------- bridge ---
 

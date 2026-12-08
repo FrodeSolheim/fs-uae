@@ -1,6 +1,6 @@
 import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Self
 
 from fsuae.services.amigaforeverservice import AmigaForeverService
@@ -9,8 +9,8 @@ logger = logging.getLogger()
 
 
 class PathService:
-    """The directories FS-UAE uses, as resolved at startup from Paths.ini (or by directory
-    detection) by the native code: the same values the native ROM lookup and plugin loader use."""
+    """The directories FS-UAE uses, as resolved at startup by the native code: the same values the
+    native ROM lookup and plugin loader use."""
 
     _instance: Self
 
@@ -27,11 +27,12 @@ class PathService:
         self._set_instance(self)
         return self
 
-    def __init__(self, directories: Mapping[str, str]) -> None:
-        """directories: _fsuae_main.get_directories(), keyed as Paths.ini (and data_dir)."""
+    def __init__(self, directories: Mapping[str, str], rom_dirs: Sequence[str]) -> None:
+        """directories: _fsuae_main.get_directories(); rom_dirs: _fsuae_main.get_rom_dirs()."""
         # FIXME: Inject instead
         self.amiga_forever_service = AmigaForeverService.instance()
         self._directories = dict(directories)
+        self._rom_dirs = list(rom_dirs)
         logger.info("Data directory: %r", self.data_dir)
 
     @property
@@ -41,8 +42,14 @@ class PathService:
 
     @property
     def data_dir(self) -> str:
-        """The data directory: the folder Paths.ini is in."""
+        """The data directory, where Paths.ini is, also in a chosen or portable run (which does not
+        create it); "" when it was not found."""
         return self._directories["data_dir"]
+
+    @property
+    def base_dir(self) -> str:
+        """The base directory: the folder the known directories are in, a configuration root."""
+        return self._directories["base_dir"]
 
     @property
     def cache_dir(self) -> str:
@@ -77,12 +84,30 @@ class PathService:
 
     @property
     def roms_dir(self) -> str:
+        """The ROMs directory (ROMs): where ROMs are added, and the first folder searched."""
         return self._directories["roms_dir"]
 
-    def get_kickstart_dirs(self) -> list[str]:
-        """The directories the Kickstart scan looks in (with their subdirectories): the ROMs
-        directory and Amiga Forever's ROM folder."""
-        return [self.roms_dir, self.amiga_forever_service.get_shared_rom_dir()]
+    @property
+    def rom_dirs(self) -> list[str]:
+        """The ROM search list without Amiga Forever's ROM folder: the ROMs directory, then
+        Kickstarts when the base directory has it (the ROM scan's folders: fsuae/roms/romfolders.py
+        and ROMService.folders)."""
+        return list(self._rom_dirs)
+
+    @property
+    def configurations_dir(self) -> str:
+        """The configurations directory (Configurations), where Save asks first."""
+        return self._directories["configurations_dir"]
+
+    @property
+    def plugins_dir(self) -> str:
+        """The plugins directory (Plugins), searched first for plugins."""
+        return self._directories["plugins_dir"]
+
+    @property
+    def saves_dir(self) -> str:
+        """The saves directory (Saves): the disks RP9 titles have changed, by title."""
+        return self._directories["saves_dir"]
 
     @property
     def kickstart_dir(self) -> str:

@@ -75,8 +75,21 @@ struct scene_adornment {
     SDL_Rect rect;
     SDL_Color color;
     bool translucent;
-    // Its content: premultiplied RGBA, kept for as long as the adornment lives.
+    // Attached behind its surface, else in front of it.
+    bool behind;
+    // Its rectangle relative to its surface (fsapp_adornment_set_relative_rect).
+    bool relative;
+    // Committed as a copy of BGRA content (fsapp_adornment_commit_copy).
+    bool copy;
+    // Created by the group of the at line before it, else in the first UI frame.
+    bool in_group;
+    // Whether an adornment-delete line before the one being read deletes it (while reading the
+    // file).
+    bool deleted;
+    // Its content: premultiplied RGBA (BGRA with copy), kept for as long as the adornment lives.
     std::vector<uint8_t> content;
+    // The adornment once the stand-in UI thread has created it, NULL once deleted.
+    fsapp_adornment_t *live;
 };
 
 // A change that the stand-in UI thread makes in a later UI frame, to the surface with an index.
@@ -94,16 +107,27 @@ struct scene_change {
         DRAWN,
         CLIP,
         FILLED_WHILE_EMPTY,
-        OPACITY
+        OPACITY,
+        SHADOW,
+        ADORNMENT_CREATE,
+        ADORNMENT_MOVE,
+        ADORNMENT_COLOUR,
+        ADORNMENT_TRANSLUCENT,
+        ADORNMENT_DELETE,
+        SLEEP
     } kind;
     int surface;
-    // MOVE: the new position.
+    // ADORNMENT_*: the adornment's index.
+    int adornment;
+    // SLEEP: how long, in milliseconds.
+    int sleep_ms;
+    // MOVE: the new position. ADORNMENT_MOVE: the new rectangle is in rect.
     int x;
     int y;
-    // TRANSLUCENT, FILLED_WHILE_EMPTY: on or off.
+    // TRANSLUCENT, FILLED_WHILE_EMPTY, ADORNMENT_TRANSLUCENT: on or off.
     bool on;
     // DRAW: the rectangle (surface pixels) and its colour (straight RGBA). RESIZE: the new size
-    // (w, h) and the colour to fill the new buffer with.
+    // (w, h) and the colour to fill the new buffer with. ADORNMENT_COLOUR: the new colour.
     SDL_Rect rect;
     SDL_Color color;
     // COMMIT: the damaged rectangles (none: the whole surface).
@@ -112,6 +136,8 @@ struct scene_change {
     SDL_FRect area;
     // OPACITY: the opacity.
     float opacity;
+    // SHADOW: the shadow, or none (on false).
+    fsapp_surface_shadow_t shadow;
 };
 
 // The change instructions, and the kinds of change they make.
@@ -132,6 +158,18 @@ const struct {
     {"clip", scene_change::CLIP},
     {"filled-while-empty", scene_change::FILLED_WHILE_EMPTY},
     {"opacity", scene_change::OPACITY},
+    {"shadow", scene_change::SHADOW},
+};
+
+// The change instructions for an adornment.
+const struct {
+    const char *instruction;
+    enum scene_change::kind kind;
+} g_adornment_change_instructions[] = {
+    {"adornment-move", scene_change::ADORNMENT_MOVE},
+    {"adornment-colour", scene_change::ADORNMENT_COLOUR},
+    {"adornment-translucent", scene_change::ADORNMENT_TRANSLUCENT},
+    {"adornment-delete", scene_change::ADORNMENT_DELETE},
 };
 
 // The changes of an at line: made in the stand-in UI thread's first UI frame after the swap.
@@ -228,6 +266,9 @@ class line_parser
     bool parse_at(std::string &error);
     bool parse_idle(std::string &error);
     bool parse_change(enum scene_change::kind kind, std::string &error);
+    bool parse_adornment_change(enum scene_change::kind kind, std::string &error);
+    bool parse_sleep(std::string &error);
+    bool add_change(const scene_change &change, std::string &error);
     bool parse_stream(enum scene_stream::kind kind, std::string &error);
 
     bool surface_index(size_t index, int *value, std::string &error);
@@ -236,6 +277,7 @@ class line_parser
     bool color(size_t index, int count, SDL_Color *color, std::string &error);
     bool rect(size_t index, SDL_Rect *rect, std::string &error);
     bool area(size_t index, SDL_FRect *area, std::string &error);
+    bool shadow_edges(size_t index, int *edges, std::string &error);
     bool count(size_t minimum, size_t maximum, std::string &error);
 
     fsapp_testscene_t *scene;
@@ -288,6 +330,46 @@ bool line_parser::rect(size_t index, SDL_Rect *rect, std::string &error)
 {
     return integer(index, &rect->x, error) && integer(index + 1, &rect->y, error) &&
            size(index + 2, &rect->w, error) && size(index + 3, &rect->h, error);
+}
+
+// The edges named at index (top,left), or all four when the line ends before it.
+bool line_parser::shadow_edges(size_t index, int *edges, std::string &error)
+{
+    if (index >= words.size()) {
+        *edges = FSAPP_SURFACE_SHADOW_ALL_EDGES;
+        return true;
+    }
+    static const struct {
+        const char *name;
+        int edge;
+    } names[] = {
+        {"top", FSAPP_SURFACE_SHADOW_TOP},
+        {"right", FSAPP_SURFACE_SHADOW_RIGHT},
+        {"bottom", FSAPP_SURFACE_SHADOW_BOTTOM},
+        {"left", FSAPP_SURFACE_SHADOW_LEFT},
+    };
+    *edges = 0;
+    const std::string &text = words[index];
+    size_t start = 0;
+    while (true) {
+        size_t end = text.find(',', start);
+        std::string name = text.substr(start, end == std::string::npos ? end : end - start);
+        int edge = 0;
+        for (const auto &entry : names) {
+            if (name == entry.name) {
+                edge = entry.edge;
+            }
+        }
+        if (edge == 0 || (*edges & edge) != 0) {
+            error = "not edges (top, right, bottom and left, with commas): " + text;
+            return false;
+        }
+        *edges |= edge;
+        if (end == std::string::npos) {
+            return true;
+        }
+        start = end + 1;
+    }
 }
 
 bool line_parser::area(size_t index, SDL_FRect *area, std::string &error)
@@ -437,7 +519,7 @@ bool line_parser::parse_surface(bool emulation, std::string &error)
 bool line_parser::parse_adornment(std::string &error)
 {
     scene_adornment adornment = {};
-    if (!count(10, 11, error)) {
+    if (!count(10, 14, error)) {
         return false;
     }
     if (words[1] == "all") {
@@ -450,12 +532,26 @@ bool line_parser::parse_adornment(std::string &error)
     if (!rect(2, &adornment.rect, error) || !color(6, 4, &adornment.color, error)) {
         return false;
     }
-    if (words.size() == 11) {
-        if (words[10] != "translucent") {
-            error = "unknown option: " + words[10];
+    for (size_t i = 10; i < words.size(); i++) {
+        if (words[i] == "translucent") {
+            adornment.translucent = true;
+        } else if (words[i] == "behind" && adornment.surface >= 0) {
+            adornment.behind = true;
+        } else if (words[i] == "relative" && adornment.surface >= 0) {
+            adornment.relative = true;
+        } else if (words[i] == "copy") {
+            adornment.copy = true;
+        } else {
+            error = "unknown option: " + words[i];
             return false;
         }
-        adornment.translucent = true;
+    }
+    if (!scene->groups.empty()) {
+        adornment.in_group = true;
+        scene_change change = {};
+        change.kind = scene_change::ADORNMENT_CREATE;
+        change.adornment = (int)scene->adornments.size();
+        scene->groups.back().changes.push_back(change);
     }
     scene->adornments.push_back(adornment);
     return true;
@@ -580,6 +676,35 @@ bool line_parser::parse_change(enum scene_change::kind kind, std::string &error)
         change.opacity = (float)value;
         break;
     }
+    case scene_change::SHADOW: {
+        if (words.size() == 3 && words[2] == "none") {
+            change.on = false;
+            break;
+        }
+        if (!count(10, 11, error) || !color(6, 4, &change.shadow.colour, error) ||
+            !shadow_edges(10, &change.shadow.edges, error)) {
+            return false;
+        }
+        float *values[] = {&change.shadow.offset_x, &change.shadow.offset_y, &change.shadow.blur,
+                           &change.shadow.corner_radius};
+        for (size_t i = 0; i < SDL_arraysize(values); i++) {
+            const char *text = words[2 + i].c_str();
+            char *end = NULL;
+            double value = SDL_strtod(text, &end);
+            if (end == text || *end != '\0') {
+                error = "not a number: " + words[2 + i];
+                return false;
+            }
+            // The blur and the corner radius.
+            if (i >= 2 && value < 0.0) {
+                error = "not a length (0 or above): " + words[2 + i];
+                return false;
+            }
+            *values[i] = (float)value;
+        }
+        change.on = true;
+        break;
+    }
     case scene_change::SHOW:
     case scene_change::HIDE:
     case scene_change::RAISE:
@@ -588,6 +713,10 @@ bool line_parser::parse_change(enum scene_change::kind kind, std::string &error)
             return false;
         }
         break;
+    default:
+        // Not a change to a surface (parse_adornment_change, parse_sleep).
+        SDL_assert(false);
+        return false;
     }
     if (!surface_index(1, &change.surface, error)) {
         return false;
@@ -610,12 +739,73 @@ bool line_parser::parse_change(enum scene_change::kind kind, std::string &error)
     if (change.kind == scene_change::DESTROY) {
         item.deleted = true;
     }
+    return add_change(change, error);
+}
+
+bool line_parser::add_change(const scene_change &change, std::string &error)
+{
     if (scene->groups.empty()) {
         error = "a change before the first at line";
         return false;
     }
     scene->groups.back().changes.push_back(change);
     return true;
+}
+
+bool line_parser::parse_adornment_change(enum scene_change::kind kind, std::string &error)
+{
+    scene_change change = {};
+    change.kind = kind;
+    switch (kind) {
+    case scene_change::ADORNMENT_MOVE:
+        if (!count(6, 6, error) || !rect(2, &change.rect, error)) {
+            return false;
+        }
+        break;
+    case scene_change::ADORNMENT_COLOUR:
+        if (!count(6, 6, error) || !color(2, 4, &change.color, error)) {
+            return false;
+        }
+        break;
+    case scene_change::ADORNMENT_TRANSLUCENT:
+        if (!count(3, 3, error)) {
+            return false;
+        }
+        if (words[2] != "on" && words[2] != "off") {
+            error = "not on or off: " + words[2];
+            return false;
+        }
+        change.on = words[2] == "on";
+        break;
+    default:
+        if (!count(2, 2, error)) {
+            return false;
+        }
+        break;
+    }
+    if (!integer(1, &change.adornment, error)) {
+        return false;
+    }
+    if (change.adornment < 0 || change.adornment >= (int)scene->adornments.size()) {
+        error = "no adornment " + words[1] + " earlier in the file";
+        return false;
+    }
+    scene_adornment &item = scene->adornments[change.adornment];
+    if (item.deleted) {
+        error = "adornment " + words[1] + " is deleted earlier in the file";
+        return false;
+    }
+    if (kind == scene_change::ADORNMENT_DELETE) {
+        item.deleted = true;
+    }
+    return add_change(change, error);
+}
+
+bool line_parser::parse_sleep(std::string &error)
+{
+    scene_change change = {};
+    change.kind = scene_change::SLEEP;
+    return count(2, 2, error) && size(1, &change.sleep_ms, error) && add_change(change, error);
 }
 
 bool line_parser::parse_stream(enum scene_stream::kind kind, std::string &error)
@@ -714,6 +904,8 @@ bool line_parser::parse(std::string &error)
         return parse_at(error);
     } else if (instruction == "idle") {
         return parse_idle(error);
+    } else if (instruction == "sleep") {
+        return parse_sleep(error);
     } else if (instruction == "frame") {
         return parse_stream(scene_stream::FRAME, error);
     } else if (instruction == "picture") {
@@ -728,6 +920,11 @@ bool line_parser::parse(std::string &error)
     for (const auto &change : g_change_instructions) {
         if (instruction == change.instruction) {
             return parse_change(change.kind, error);
+        }
+    }
+    for (const auto &change : g_adornment_change_instructions) {
+        if (instruction == change.instruction) {
+            return parse_adornment_change(change.kind, error);
         }
     }
     error = "unknown instruction";
@@ -864,25 +1061,85 @@ static uint8_t premultiply(uint8_t component, uint8_t alpha)
     return (uint8_t)((component * alpha + 127) / 255);
 }
 
+// Fills the content with one colour (straight RGBA), premultiplied, in BGRA when the adornment is
+// committed as a copy, else RGBA.
+static void fill_content(const scene_adornment *item, SDL_Color c, std::vector<uint8_t> *content)
+{
+    uint8_t red = premultiply(c.r, c.a);
+    uint8_t blue = premultiply(c.b, c.a);
+    const uint8_t pixel[4] = {item->copy ? blue : red, premultiply(c.g, c.a),
+                              item->copy ? red : blue, c.a};
+    content->clear();
+    for (int i = 0; i < ADORNMENT_CONTENT_SIZE * ADORNMENT_CONTENT_SIZE; i++) {
+        content->insert(content->end(), pixel, pixel + 4);
+    }
+}
+
+static void set_adornment_rect(const scene_adornment *item, const SDL_Rect &r)
+{
+    if (item->relative) {
+        fsapp_adornment_set_relative_rect(item->live, r.x, r.y, r.w, r.h);
+    } else {
+        fsapp_adornment_set_rect(item->live, r.x, r.y, r.w, r.h);
+    }
+}
+
 static void create_adornment(scene_adornment *item, const std::vector<fsapp_surface_t *> &surfaces)
 {
-    fsapp_adornment_t *adornment =
-        item->surface < 0 ? fsapp_adornment_create_in_front()
-                          : fsapp_adornment_create_in_front_of(surfaces[item->surface]);
-    fsapp_adornment_set_rect(adornment, item->rect.x, item->rect.y, item->rect.w, item->rect.h);
-    fsapp_adornment_set_opaque(adornment, !item->translucent);
-    const SDL_Color c = item->color;
-    const uint8_t pixel[4] = {premultiply(c.r, c.a), premultiply(c.g, c.a), premultiply(c.b, c.a),
-                              c.a};
-    item->content.clear();
-    for (int i = 0; i < ADORNMENT_CONTENT_SIZE * ADORNMENT_CONTENT_SIZE; i++) {
-        item->content.insert(item->content.end(), pixel, pixel + 4);
+    if (item->surface < 0) {
+        item->live = fsapp_adornment_create_in_front();
+    } else {
+        item->live = fsapp_adornment_create_attached(surfaces[item->surface], item->behind);
     }
-    // The adornment lives until the main loop ends (fsapp_adornment_quit frees it), and its
-    // content with the scene.
-    fsapp_adornment_commit(adornment, item->content.data(), ADORNMENT_CONTENT_SIZE,
+    set_adornment_rect(item, item->rect);
+    fsapp_adornment_set_opaque(item->live, !item->translucent);
+    fill_content(item, item->color, &item->content);
+    if (item->copy) {
+        // fsapp keeps a copy: the scene's content could be changed at once.
+        fsapp_adornment_commit_copy(item->live, item->content.data(), ADORNMENT_CONTENT_SIZE,
+                                    ADORNMENT_CONTENT_SIZE, ADORNMENT_CONTENT_SIZE * 4,
+                                    FSAPP_ADORNMENT_FORMAT_BGRA, 0, ADORNMENT_CONTENT_SIZE);
+        return;
+    }
+    // The adornment lives until it is deleted or the main loop ends (fsapp_adornment_quit frees
+    // it), and its content with the scene.
+    fsapp_adornment_commit(item->live, item->content.data(), ADORNMENT_CONTENT_SIZE,
                            ADORNMENT_CONTENT_SIZE, ADORNMENT_CONTENT_SIZE * 4, 0,
                            ADORNMENT_CONTENT_SIZE);
+}
+
+// Makes a change to an adornment, with fsapp's adornment calls.
+static void make_adornment_change(fsapp_testscene_t *scene, const scene_change &change)
+{
+    scene_adornment *item = &scene->adornments[change.adornment];
+    switch (change.kind) {
+    case scene_change::ADORNMENT_CREATE:
+        create_adornment(item, scene->live_surfaces);
+        break;
+    case scene_change::ADORNMENT_MOVE:
+        set_adornment_rect(item, change.rect);
+        break;
+    case scene_change::ADORNMENT_COLOUR: {
+        // As a copy: the content committed before may not be taken in yet.
+        std::vector<uint8_t> content;
+        fill_content(item, change.color, &content);
+        fsapp_adornment_commit_copy(item->live, content.data(), ADORNMENT_CONTENT_SIZE,
+                                    ADORNMENT_CONTENT_SIZE, ADORNMENT_CONTENT_SIZE * 4,
+                                    item->copy ? FSAPP_ADORNMENT_FORMAT_BGRA
+                                               : FSAPP_ADORNMENT_FORMAT_RGBA,
+                                    0, ADORNMENT_CONTENT_SIZE);
+        break;
+    }
+    case scene_change::ADORNMENT_TRANSLUCENT:
+        fsapp_adornment_set_opaque(item->live, !change.on);
+        break;
+    case scene_change::ADORNMENT_DELETE:
+        fsapp_adornment_destroy(item->live);
+        item->live = NULL;
+        break;
+    default:
+        break;
+    }
 }
 
 void fsapp_testscene_start(fsapp_testscene_t *scene)
@@ -896,6 +1153,21 @@ void fsapp_testscene_start(fsapp_testscene_t *scene)
 // Makes a change with the same calls as fsgui.
 static void make_change(fsapp_testscene_t *scene, const scene_change &change)
 {
+    switch (change.kind) {
+    case scene_change::ADORNMENT_CREATE:
+    case scene_change::ADORNMENT_MOVE:
+    case scene_change::ADORNMENT_COLOUR:
+    case scene_change::ADORNMENT_TRANSLUCENT:
+    case scene_change::ADORNMENT_DELETE:
+        make_adornment_change(scene, change);
+        return;
+    case scene_change::SLEEP:
+        SDL_Log("Test scene: the UI frame sleeps for %d ms", change.sleep_ms);
+        SDL_Delay((Uint32)change.sleep_ms);
+        return;
+    default:
+        break;
+    }
     fsapp_surface_t *surface = scene->live_surfaces[change.surface];
     switch (change.kind) {
     case scene_change::MOVE:
@@ -939,10 +1211,15 @@ static void make_change(fsapp_testscene_t *scene, const scene_change &change)
     case scene_change::CLIP:
         fsapp_surface_set_clip_rectangle(surface, change.on ? &change.area : NULL);
         break;
+    case scene_change::SHADOW:
+        fsapp_surface_set_shadow(surface, change.on ? &change.shadow : NULL);
+        break;
     case scene_change::DESTROY:
         // The scene's reference goes with it.
         fsapp_surface_destroy(surface);
         scene->live_surfaces[change.surface] = NULL;
+        break;
+    default:
         break;
     }
 }
@@ -981,7 +1258,9 @@ void fsapp_testscene_run_ui_frame(fsapp_testscene_t *scene)
             }
         }
         for (scene_adornment &item : scene->adornments) {
-            create_adornment(&item, scene->live_surfaces);
+            if (!item.in_group) {
+                create_adornment(&item, scene->live_surfaces);
+            }
         }
     }
     // Later UI frames commit only what the scene's commit lines say.

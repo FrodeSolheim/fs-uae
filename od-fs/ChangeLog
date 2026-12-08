@@ -2,17 +2,36 @@ Version 5.0.8:
 
 * Merged the latest WinUAE code.
 * Built-in MT-32 / CM-32L emulation (mt32emu), see "MT-32 emulation" in od-fs/Docs.
-* New configuration window, shown when FS-UAE starts without a file. Opens .fs-uae and .uae files.
-* F12 shows and hides the UI: a session window (Alt+B), a dock (Alt+D) and a Settings window.
-* New look: own title bars, the Inter font, light and dark themes.
+* FS-UAE started without a file opens no configuration window: drop a game or disk on the window,
+  or choose Open in the dock (several files at once). Configuration windows open .fs-uae and .uae
+  files. Saving a configuration is disabled for now.
+* F12 shows and hides the UI: a session window (Alt+B) with Reset, Pause and Stop, a dock (Alt+D)
+  and a Settings window. A Start while a session runs stops it first, and the running
+  configuration's Start is disabled.
+* New look: own title bars, the Inter font, light and dark themes, a plum accent, a new icon and a
+  new About window.
 * Run a WHDLoad game archive directly (fs-uae Game.lha), or drop it on the window. FS-UAE prepares
   a run directory with WHDLoad and a config for it, and removes stale run directories later.
+* Open Amiga Forever's RP9 floppy titles (fs-uae Title.rp9, a drop or the dock's Open), with the
+  model, Kickstart, memory and drives the title asks for. Disks the game changes are kept in the
+  saves directory. Titles with other media than floppies, boot disks or add-ons are refused.
+* Floppy images (.adf, .adz, .dms, .ipf) dropped or opened together open one A500 configuration,
+  with the disks in the swap list and the first in DF0. A floppy drive's Insert offers the swap
+  list's disks.
+* ROM manager (the dock's ROMs tile): the Kickstart and MT-32 ROMs found or missing, and importing
+  them from files, folders and zip archives. Amiga Forever's encrypted Kickstart ROMs are
+  recognised (with rom.key next to them), see "Kickstart ROMs" in od-fs/Docs.
+* Alerts in a new look, stacked in the top right corner, and in the dock's Alerts tile with a
+  history. A warning when the MT-32 ROMs are missing.
 * MIDI output choice per configuration, with Auto MT-32 and Auto General MIDI, see "MIDI" in
   od-fs/Docs.
-* One data directory shared with FS-UAE 3 and FS-UAE Launcher (Paths.ini), see "Directories" in
-  od-fs/Docs.
+* The base directory: FS-UAE keeps your files in its data directory, and the Settings window's
+  Directories page chooses another folder (such as an FS-UAE folder of FS-UAE 3 and FS-UAE
+  Launcher) from the next start, kept in Paths.ini. --base-dir chooses one for a single run.
+  Kickstart ROMs are also found in a Kickstarts folder there, see "Directories" in od-fs/Docs.
 * PAL and NTSC shown at 4:3. High-DPI support.
-* A click on the Amiga grabs the mouse, as in FS-UAE 3.
+* A left click on the Amiga grabs the mouse, without the click reaching the Amiga, and a middle
+  click lets the grab go (Alt+G, Cmd+G on macOS, toggles it), see "Mouse input" in od-fs/Docs.
 * Also add joystick mappings for port 0 and mouse mappings for port 1.
 * Temporary fix for basic RTG output. RTG screens wider or taller than 1024 pixels are no longer
   cut off.
@@ -33,7 +52,15 @@ Version 5.0.8:
 * Wayland: SDL's double buffering is on by default, so frames are shown a refresh earlier.
 * One log for everything (also Python's output and tracebacks), on stdout and in FS-UAE-5.log.txt,
   each line with its time, thread and level, written without stalling the emulation. The last
-  lines before a crash are kept.
+  lines before a crash are kept, and the previous session's log is kept as
+  FS-UAE-5.previous.log.txt.
+* After a crash, the next start shows what crashed and the log. Builds with crash reporting can
+  send a report to the developer, after asking first (Settings > Privacy), see "Crash reporting"
+  in od-fs/Docs. The dists come with debug symbols archives for looking up crash addresses.
+* Automation channel (FSUAE_AUTOMATION=stdio): other programs can drive FS-UAE with JSON
+  requests: keys, mouse, pause, frame stepping, screenshots and the UI's contents, see
+  "Automation channel" in od-fs/Docs. Environment variables are listed in "Environment
+  variables" in od-fs/Docs.
 * A timing trace of each thread (FS_TRACE_FILE=<file>), for Perfetto.
 * JIT (x86): faults that the JIT does not handle are passed on to the handler installed before.
 * Validate Promizer 2.0 depacker sizes. Updated Italian translation.

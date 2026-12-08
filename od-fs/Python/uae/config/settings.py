@@ -24,7 +24,12 @@ from uae.config.configuration import (
     port_mode_key,
 )
 from uae.config.configurationview import ConfigurationView
-from uae.config.liveoperations import DRIVE_DISABLED, last_value
+from uae.config.liveoperations import (
+    DRIVE_DISABLED,
+    SWAP_LIST_KEYS,
+    SWAP_LIST_SIZE,
+    last_value,
+)
 
 # Model-independent options: UAE options with the same value in every base model (a test checks the
 # tables). A line at that value pins nothing, since no model change can change it, so choosing that
@@ -120,6 +125,31 @@ class FloppyDrive:
 
     def revert_edit(self, config: Configuration) -> Edit:
         return Edit.of(Revert(self.key), Revert(self.type_key))
+
+
+class SwapList:
+    """The swap list: the disks a floppy drive's Insert offers, in order (the UAE options
+    diskimage0 to diskimage19; an empty place is skipped)."""
+
+    keys = KeySet.of(options=SWAP_LIST_KEYS)
+
+    def get(self, config: Configuration) -> list[str]:
+        return [path for key in SWAP_LIST_KEYS if (path := config.get(key))]
+
+    def edit(self, config: Configuration, paths: Sequence[str]) -> Edit:
+        """The swap list with these disks, in this order, in the first places (at most
+        SWAP_LIST_SIZE), and the other places removed."""
+        if len(paths) > SWAP_LIST_SIZE:
+            raise ValueError(f"A swap list has at most {SWAP_LIST_SIZE} disks, not {len(paths)}")
+        ops: list[Op] = [Set(key, path) for key, path in zip(SWAP_LIST_KEYS, paths, strict=False)]
+        ops.extend(Revert(key) for key in SWAP_LIST_KEYS[len(paths) :] if config.is_explicit(key))
+        return Edit(tuple(ops))
+
+    def is_explicit(self, config: Configuration) -> bool:
+        return any(config.is_explicit(key) for key in SWAP_LIST_KEYS)
+
+    def revert_edit(self, config: Configuration) -> Edit:
+        return Edit(tuple(Revert(key) for key in SWAP_LIST_KEYS))
 
 
 # The base models with a CD-ROM drive and no floppy drives.
@@ -280,6 +310,23 @@ def whdload_configuration(archive_path: str, arguments: str) -> Configuration:
     config = Configuration(WHDLOAD_MODEL_ID)
     config.apply(Edit(tuple(Set(key, value) for key, value in WHDLOAD_OPTIONS)))
     config.apply(whdload_archive_edit(config, archive_path, arguments))
+    return config
+
+
+# What floppy images dropped on the workspace are played on: the Amiga 500, as it is.
+FLOPPY_MODEL_ID = "A500"
+
+
+def floppy_configuration(paths: Sequence[str]) -> Configuration:
+    """A new configuration that boots the first of these floppy images from DF0, with all of them
+    (the first SWAP_LIST_SIZE) in the swap list."""
+    config = Configuration(FLOPPY_MODEL_ID)
+    config.apply(
+        Edit.combine(
+            FloppyDrive(0).edit(config, paths[0]),
+            SwapList().edit(config, paths[:SWAP_LIST_SIZE]),
+        )
+    )
     return config
 
 

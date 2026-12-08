@@ -1,9 +1,10 @@
 """FS-UAE's global settings: those outside the configurations, chosen in the settings window and
-kept in the settings file (Paths.ini's `settings_file`, by default `Settings.ini` in the base
-directory). The file has FS-UAE Launcher's format (a `[settings]` section of `key = value` lines),
-and keys that mean the same keep the Launcher's names, so that a Launcher `Settings.ini` copied
-over works. A key that is not set has its default, which the code that reads it knows; setting a
-key to its default removes it from the file.
+kept in the settings file (`Settings.ini` in the base directory, or FS-UAE 3's and FS-UAE
+Launcher's `Data/Settings.ini` when only that exists). The file has FS-UAE Launcher's format (a
+`[settings]` section of `key = value` lines), and keys that mean the same keep the Launcher's
+names, so that a Launcher `Settings.ini` copied over works. A key that is not set has its
+default, which the code that reads it knows; setting a key to its default removes it from the
+file.
 
 FS-UAE Launcher and FS-UAE 3 use the same file, so a save merges: the file is read again, only the
 keys this process changed since it last read or saved it are applied, and every other key and

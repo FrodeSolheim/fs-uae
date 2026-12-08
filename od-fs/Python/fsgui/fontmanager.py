@@ -25,7 +25,7 @@ class FontManager:
         if sentinel != "__sentinel__":
             raise Exception("Missing __sentinel__")
 
-        self._font_cache: dict[tuple[str, int, FontWeight, float, float], LoadedFont] = {}
+        self._font_cache: dict[tuple[str, int, FontWeight, float, float, bool], LoadedFont] = {}
 
     @property
     def medium_font_14(self):
@@ -47,15 +47,18 @@ class FontManager:
         *,
         optical_size: float = 0,
         letter_spacing: float = 0,
+        hinting: bool = True,
     ) -> LoadedFont:
         """The font loaded at size in pixels, cached per name, pixel size, weight, optical size and
-        letter spacing in pixels (see Font): the variable font <name>Variable.ttf or
+        letter spacing in pixels and hinting (see Font): the variable font <name>Variable.ttf or
         <name>[<axes>].ttf if there is one, at the weight and optical size, or else the file
         <name>-<weight>.ttf."""
         if name == "UI":
             name = UI_FONT_NAME
+        # REVIEW: Temporary trial: all text unhinted.
+        hinting = False
 
-        cache_key = (name, size, weight, optical_size, letter_spacing)
+        cache_key = (name, size, weight, optical_size, letter_spacing, hinting)
         try:
             return self._font_cache[cache_key]
         except KeyError:
@@ -72,6 +75,7 @@ class FontManager:
             weight=weight.value,
             optical_size=optical_size,
             letter_spacing=letter_spacing,
+            hinting=hinting,
         )
         self._font_cache[cache_key] = font
         return font
@@ -107,6 +111,8 @@ _WEIGHT_NAMES = {
     FontWeight.MEDIUM: "Medium",
     FontWeight.SEMI_BOLD: "SemiBold",
     FontWeight.BOLD: "Bold",
+    FontWeight.EXTRA_BOLD: "ExtraBold",
+    FontWeight.BLACK: "Black",
 }
 
 

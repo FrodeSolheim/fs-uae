@@ -7,10 +7,10 @@ Usage: release_files.py --version <version> [--dev] <artifacts directory> <outpu
 The artifacts directory is laid out as actions/download-artifact leaves it when it downloads every
 artifact of a run: a directory per artifact, named for the artifact. The release files are:
 
-- the dist archive of each platform, FS-UAE-<version>-<triplet>.<extension>, from the artifact of
+- the dist archive of each platform, FS-UAE_<version>_<triplet>.<extension>, from the artifact of
   the same name (as the jobs of .github/workflows/dist.yml name them);
 - the symbols archive of each platform in SYMBOLS_TRIPLETS,
-  FS-UAE-<version>-<triplet>-symbols.tar.xz (the debug symbols of FS-UAE's executable, made next to
+  FS-UAE_<version>_<triplet>_symbols.tar.xz (the debug symbols of FS-UAE's executable, made next to
   the dist), from the artifact of the same name;
 - the source tarball, fs-uae-<version>.tar.gz (make dist names it for the version configure has,
   which for a tag is the dist version too), from the artifact named "source"
@@ -22,7 +22,7 @@ format sha256sum -c takes, with bare file names. Other artifacts are left out: t
 jobs. A missing release file is an error, so that a release never lacks a platform.
 
 With --dev, the files are those of the dev pre-release, which every push to main replaces: the
-archives under names without the version, FS-UAE-dev-<triplet>.<extension>, so that links to them
+archives under names without the version, FS-UAE_dev_<triplet>.<extension>, so that links to them
 always give the latest build, and no source tarball or symbols archives (see dev_release.py; the
 symbols of dev builds are kept as the workflow run's artifacts). SHA256SUMS then starts
 with a comment line, "# FS-UAE <version>", which sha256sum -c skips.
@@ -77,12 +77,12 @@ def release_files(version: str, dev: bool = False) -> dict[str, tuple[str, str]]
     files = {}
     for triplet in TRIPLETS:
         extension = ARCHIVE_EXTENSIONS[os_for_triplet(triplet) or ""]
-        artifact = f"FS-UAE-{version}-{triplet}{extension}"
-        name = f"FS-UAE-{DEV_NAME}-{triplet}{extension}" if dev else artifact
+        artifact = f"FS-UAE_{version}_{triplet}{extension}"
+        name = f"FS-UAE_{DEV_NAME}_{triplet}{extension}" if dev else artifact
         files[name] = (artifact, artifact)
     if not dev:
         for triplet in SYMBOLS_TRIPLETS:
-            symbols = f"FS-UAE-{version}-{triplet}{SYMBOLS_SUFFIX}"
+            symbols = f"FS-UAE_{version}_{triplet}{SYMBOLS_SUFFIX}"
             files[symbols] = (symbols, symbols)
         tarball = f"fs-uae-{version}.tar.gz"
         files[tarball] = (SOURCE_ARTIFACT, tarball)

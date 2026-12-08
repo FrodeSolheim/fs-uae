@@ -31,7 +31,8 @@ order. An item is:
   notification, and logs it ("On <key> <status> (reported "<value>"): ..." with the key's value in
   the launch's last report).
 - window:<action>: acts through a configuration window (fsuae/configwindow.py), as the user does:
-  window:open=<path> opens a window on the file, which the aid then acts on; window:live acts on the
+  window:open=<path> opens a window on the file, which the aid then acts on, and window:new one with
+  a new configuration, as the dock's New does (FS-UAE starts with none); window:live acts on the
   current launch's configuration's window from then on (as F12 shows it; logs when there is none);
   window:start clicks Start, window:save Save (a window with no file logs that it would ask where),
   window:eject<n> DF<n>'s Eject; window:insert<n>=<path> answers the file picker of DF<n>'s Insert
@@ -53,8 +54,8 @@ order. An item is:
   <enabled|disabled>", "Floppies: speed <value>, status "<status>"" and "Floppies: DF<n> sound
   <value>, status "<status>"").
 - bar:<action>: acts through the F12 session window (app/sessionwindow.py), as the user does, and
-  then logs what it shows: bar:reset, bar:pause, bar:resume and bar:configuration press its
-  buttons (pause and resume only when the pause button says so, else they log what it says), and
+  then logs what it shows: bar:reset, bar:pause, bar:resume, bar:stop and bar:configuration press
+  its buttons (pause and resume only when the pause button says so, else they log what it says), and
   bar:show only logs ("Bar: <shown|hidden>, <focused|not focused>, buttons "<label>"[ disabled],
   ..., highlight "<label>"|none, focus "<the focused window's title>"|none"). With no session
   window yet (no F12 since the first Start), each logs that ("Bar: no session window, focus
@@ -64,6 +65,23 @@ order. An item is:
   settings:show logs the widget with focus in it and, for an editable text field, what it is
   editing ("Settings: focus <class> "<text being edited>", selection <start>-<end>", or "Settings:
   focus none").
+- alerts:<action>: acts on the alert service (fsuae/alertservice.py), as the alerts' sources and
+  the user do: alerts:add=<sample> raises a sample alert (gamepad: a session warning about the
+  current launch; update and rom-folder: general alerts), alerts:event=<sample> records a quiet
+  event (screenshot, kickstart), alerts:resolve=<id> and alerts:dismiss=<id> end an open alert,
+  and alerts:show logs the open alerts and the history ("Alerts: open <id>, ...; history <n>").
+- roms:<action>: acts through the ROM manager (fsuae/roms/rommanagerwindow.py): roms:open=<tab>
+  opens it on the tab (kickstart or mt32), over the window the window items act on when there is
+  one (as the dock's ROMs tile does);
+  roms:import=<path> imports the file or folder as a drop on the import strip does;
+  roms:scan=<path> scans the folder from now on as a drop on Scanned folders does, and shows its
+  page; roms:rescan=<path> shows the folder's page and scans again as its Rescan button does;
+  roms:remove=<path> stops scanning the folder as its Remove folder button does;
+  roms:drag=<import|scan|window> shows the window as while a file is dragged over the import
+  strip, Scanned folders or elsewhere in the window;
+  roms:show logs the ROM types' and folders' statuses, the shown page's ROMs and the result line
+  ("ROMs: <item> "<status>", ...", "ROMs: <name>: <Found|Missing>[, needed by <names>]",
+  "ROMs: result <text>").
 
 The aid logs each item, and each change of the current launch's configuration it hears: "Store:
 <key> = "<value>", <live status>, revision <n>[, reason: <rejection reason>]" for each UAE option
@@ -87,6 +105,7 @@ from fsgui.textfield import TextField
 from fsgui.widget import Widget
 from fsgui.windowmanager import WindowManager
 from fsuae import launches, messages, testoptions
+from fsuae.alertservice import Alert, AlertAction, AlertService, Scope, Severity
 from fsuae.configrows import (
     ChipsetCompatibilityRow,
     CPUModelRow,
@@ -96,6 +115,8 @@ from fsuae.configrows import (
     SettingRow,
 )
 from fsuae.configwindow import ConfigurationWindow, FloppiesPage
+from fsuae.roms.rommanagerwindow import ROMManagerWindow
+from fsuae.services.pathservice import PathService
 from fsuae.settingswindow import SettingsWindow
 from fsuae.summarypage import FloppyCard, PortRow
 from fsuae.testoptions import parse_seconds, parse_timed
@@ -130,7 +151,9 @@ ITEM_FORMAT = (
     "port<n>=<device>|menu|choose=<text>>, "
     "floppies:<show|insert<n>=<path>|pick<n>|answer<n>=<path>|eject<n>|type<n>=<type>|wp<n>|"
     "speed=<value>|sound<n>=<value>>, "
-    "bar:<reset|pause|resume|configuration|show> or settings:<page=<page>|show>"
+    "bar:<reset|pause|resume|stop|configuration|show>, settings:<page=<page>|show>, "
+    "alerts:<add=<sample>|event=<sample>|resolve=<id>|dismiss=<id>|show> or "
+    "roms:<open=<tab>|import=<path>|scan=<path>|rescan=<path>|remove=<path>|drag=<target>|show>"
 )
 COMMAND_PREFIX = "command:"
 ACTION_PREFIX = "action:"
@@ -192,8 +215,10 @@ class OnItem:
 @dataclass(frozen=True)
 class ControlItem:
     """An action through a window's controls: target is "window", "floppies", "bar" (the session
-    window) or "settings"; number is the drive's or port's, and value what follows "=" (a path, a
-    device, a tab's title or a page's, a menu item's text, a drive type, a speed or a sound).
+    window), "settings", "alerts" (the alert service) or "roms" (the ROM manager); number is the
+    drive's or port's, and value what follows "=" (a path, a device, a tab's title or a page's, a
+    menu item's text, a drive type, a speed, a sound, a sample alert, an alert's id, a ROM manager
+    tab, a path to import or a folder to scan, or a drop target).
     """
 
     target: str
@@ -249,6 +274,13 @@ def _window_open(item: ControlItem) -> None:
     global _window
     _window = ConfigurationWindow.open_file(item.value)
     _window.show()
+
+
+def _window_new(item: ControlItem) -> None:
+    global _window
+    _window = ConfigurationWindow.new()
+    _window.show()
+    logger.info('Window: new, "%s"', _window.get_title())
 
 
 def _window_live(item: ControlItem) -> None:
@@ -530,6 +562,7 @@ def _bar_press(item: ControlItem, label: str | None = None) -> None:
         "reset": bar.reset_button,
         "pause": bar.pause_button,
         "resume": bar.pause_button,
+        "stop": bar.stop_button,
         "configuration": bar.configuration_button,
     }[item.action]
     if label is not None and button.text != label:
@@ -567,9 +600,146 @@ def _settings_show(item: ControlItem) -> None:
         logger.info("Settings: focus %s", type(widget).__name__)
 
 
+# --------------------------------------------------------------------------------------------------
+# The alerts (alerts:)
+
+
+def _sample_alert(name: str) -> Alert | None:
+    """A sample alert, such as the alerts' sources raise."""
+    match name:
+        case "gamepad":
+            live = launches.current()
+            return Alert(
+                "gamepad-2",
+                Severity.WARNING,
+                "Gamepad 2 disconnected",
+                "Port 2 has no device now. Reconnect the gamepad or choose another device.",
+                Scope.SESSION,
+                actions=(_sample_action("choose-device", "Choose device\u2026"),),
+                launch=live.launch if live is not None else 0,
+            )
+        case "update":
+            return Alert(
+                "update",
+                Severity.INFO,
+                "FS-UAE 5.0.9 is available",
+                "You have 5.0.8. The new version fixes floppy sounds and MIDI timing.",
+                Scope.GENERAL,
+                actions=(_sample_action("download", "Download\u2026"),),
+            )
+        case "rom-folder":
+            path = os.path.join(PathService.instance().base_dir, "Kickstarts")
+            return Alert(
+                "rom-folder",
+                Severity.WARNING,
+                "ROM folder not found",
+                "FS-UAE looks for Kickstart ROMs in a folder that does not exist.",
+                Scope.GENERAL,
+                path=path,
+                actions=(_sample_action("choose-folder", "Choose folder\u2026"),),
+            )
+    return None
+
+
+def _sample_action(name: str, text: str) -> AlertAction:
+    return AlertAction(name, text, lambda: logger.info("Alerts: %s (%s)", name, VARIABLE))
+
+
+def _alerts_add(item: ControlItem) -> None:
+    alert = _sample_alert(item.value)
+    if alert is None:
+        logger.warning('Alerts: no sample alert "%s" (%s)', item.value, VARIABLE)
+        return
+    AlertService.instance().add(alert)
+
+
+def _alerts_event(item: ControlItem) -> None:
+    alerts = AlertService.instance()
+    match item.value:
+        case "screenshot":
+            path = os.path.join(fsemu.get_screenshots_dir(), "FS-UAE 2026-12-01 14.02.11.png")
+            alerts.record(Severity.INFO, "Screenshot saved", os.path.basename(path), path)
+        case "kickstart":
+            alerts.record(Severity.INFO, "Kickstart 3.1 loaded", "Kickstart 3.1 (40.068), A1200")
+        case _:
+            logger.warning('Alerts: no sample event "%s" (%s)', item.value, VARIABLE)
+
+
+def _alerts_show(item: ControlItem) -> None:
+    alerts = AlertService.instance()
+    open_ids = ", ".join(a.id for a in alerts.alerts) or "none"
+    logger.info("Alerts: open %s; history %d", open_ids, len(alerts.history))
+
+
+# --------------------------------------------------------------------------------------------------
+# The ROM manager (roms:)
+
+
+def _rom_manager() -> ROMManagerWindow | None:
+    window = ROMManagerWindow.find()
+    if window is None:
+        logger.warning("ROMs: no ROM manager (%s)", VARIABLE)
+    return window
+
+
+def _roms_open(item: ControlItem) -> None:
+    window = _window if _window is not None and not _window.is_destroyed() else None
+    ROMManagerWindow.open(item.value, over=window)
+
+
+def _roms_import(item: ControlItem) -> None:
+    window = _rom_manager()
+    if window is not None:
+        window.queue_import(item.value)
+
+
+def _roms_scan(item: ControlItem) -> None:
+    window = _rom_manager()
+    if window is not None:
+        window.queue_scan(item.value)
+
+
+def _roms_rescan(item: ControlItem) -> None:
+    window = _rom_manager()
+    if window is not None:
+        window.show_folder(item.value)
+        window.rescan_shown_folder()
+
+
+def _roms_remove(item: ControlItem) -> None:
+    window = _rom_manager()
+    if window is not None:
+        window.show_folder(item.value)
+        window.remove_shown_folder()
+
+
+def _roms_drag(item: ControlItem) -> None:
+    window = _rom_manager()
+    if window is not None:
+        window.drag_entered(item.value)
+
+
+def _roms_show(item: ControlItem) -> None:
+    window = _rom_manager()
+    if window is None:
+        return
+    items = ", ".join(
+        f'{sidebar_item.category.label} "{sidebar_item.status}"'
+        for sidebar_item in window.sidebar.items
+    )
+    logger.info("ROMs: %s", items)
+    for status in window.shown_page().list.statuses:
+        needed = f", needed by {', '.join(status.needed_by)}" if status.needed else ""
+        found = "Found" if status.found else "Missing"
+        logger.info("ROMs: %s: %s%s", status.name, found, needed)
+    if not window.result.is_hidden():
+        logger.info("ROMs: result %s", window.result.text())
+
+
 CONTROL_ACTIONS: dict[str, dict[str, ControlAction]] = {
     "window": {
         "open": ControlAction(_window_open, value=True),
+        "new": ControlAction(_window_new),
         "live": ControlAction(_window_live),
         "start": ControlAction(_window_start),
         "save": ControlAction(_window_save),
@@ -594,6 +764,7 @@ CONTROL_ACTIONS: dict[str, dict[str, ControlAction]] = {
         "reset": ControlAction(_bar_press),
         "pause": ControlAction(lambda item: _bar_press(item, "Pause")),
         "resume": ControlAction(lambda item: _bar_press(item, "Resume")),
+        "stop": ControlAction(_bar_press),
         "configuration": ControlAction(_bar_press),
         "show": ControlAction(_bar_show),
     },
@@ -601,10 +772,37 @@ CONTROL_ACTIONS: dict[str, dict[str, ControlAction]] = {
         "page": ControlAction(_settings_page, value=True),
         "show": ControlAction(_settings_show),
     },
+    "alerts": {
+        "add": ControlAction(_alerts_add, value=True),
+        "event": ControlAction(_alerts_event, value=True),
+        "resolve": ControlAction(
+            lambda item: AlertService.instance().resolve(item.value), value=True
+        ),
+        "dismiss": ControlAction(
+            lambda item: AlertService.instance().dismiss(item.value), value=True
+        ),
+        "show": ControlAction(_alerts_show),
+    },
+    "roms": {
+        "open": ControlAction(_roms_open, value=True),
+        "import": ControlAction(_roms_import, value=True),
+        "scan": ControlAction(_roms_scan, value=True),
+        "rescan": ControlAction(_roms_rescan, value=True),
+        "remove": ControlAction(_roms_remove, value=True),
+        "drag": ControlAction(_roms_drag, value=True),
+        "show": ControlAction(_roms_show),
+    },
 }
 
 # The log lines' names of the targets.
-CONTROL_NAMES = {"window": "Window", "floppies": "Floppies", "bar": "Bar", "settings": "Settings"}
+CONTROL_NAMES = {
+    "window": "Window",
+    "floppies": "Floppies",
+    "bar": "Bar",
+    "settings": "Settings",
+    "alerts": "Alerts",
+    "roms": "ROMs",
+}
 
 
 # --------------------------------------------------------------------------------------------------

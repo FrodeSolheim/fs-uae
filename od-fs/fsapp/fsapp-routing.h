@@ -21,10 +21,11 @@
  *   with every event. When the focused tree's top-level is lowered, focus moves to the topmost
  *   focusable top-level in its band, so that only the window in front looks active. FocusOut and
  * FocusIn go to the key targets as the key target changes (focus_out and focus_in).
- * - The input grab is wanted (toggled by the user) and applied (relative mouse mode) only while
- *   wanted and the focused tree's key target is the emulation surface: focus on another tree
- *   suspends it, and focus back applies it again. The toggle changes nothing while the key target
- *   is another surface; turning the grab on focuses the emulation surface's tree.
+ * - The input grab is wanted (turned on by the click on the Amiga, off by the middle button, and
+ *   toggled by Mod+G) and applied (relative mouse mode) only while wanted and the focused tree's
+ *   key target is the emulation surface: focus on another tree suspends it, and focus back applies
+ *   it again. The toggle changes nothing while the key target is another surface; turning the grab
+ *   on focuses the emulation surface's tree.
  * - The Amiga has the input while the key target is the emulation surface or the grab is applied.
  * - A key the shortcut registry consumed goes to its shortcut. Other keys, and gamepad buttons and
  *   axes, go to the Amiga when it has the input, else to the key target (gamepads through the
@@ -48,13 +49,17 @@
  *   window's mouse leave takes the pointer focus away (after a drag), and the next event with a
  *   position gives it back (the host window's mouse enter has none); the grab applied takes it
  *   away, and the grab let go gives it back where the pointer was last.
- * - A press (any button but the middle one) on a surface raises its tree's top-level within its
- *   band, unless that top-level does not raise on a press, and, when it is focusable, gives the
- *   tree keyboard focus, before the press is delivered. A press of the middle button toggles the
- * grab instead, and goes nowhere, nor does its release. A left or right press without the grab, on
- * the emulation surface: with a session, focuses its tree and, when that makes the emulation
- * surface the key target, turns the grab on and goes to the Amiga (the click on the Amiga); without
- * a session, focuses its tree and goes to it.
+ * - A press (any button but the middle and the right one) on a surface raises its tree's top-level
+ *   within its band, unless that top-level does not raise on a press, and, when it is focusable,
+ *   gives the tree keyboard focus, before the press is delivered. A right press neither raises nor
+ *   focuses (it is for the focused tree, as the Amiga's menus are), on the emulation surface too,
+ *   and does not grab. A press of the middle button lets go of the grab when it is applied (it
+ *   never turns it on), and goes nowhere, nor does its release. A left press without the grab, on
+ *   the emulation surface: with a session, focuses its tree and, when that makes the emulation
+ *   surface the key target, turns the grab on (the click on the Amiga); without a session, it
+ *   focuses its tree and goes to it. A press that applies the grab (the click on the Amiga, or one
+ *   whose focus applies a suspended grab again) is consumed, with its release: it reaches neither
+ *   the Amiga, whose pointer is not where the user aimed, nor the surface.
  * - While any popup is open (shown, so not while its tree is hidden), a press (any button, the
  *   middle one too) without the grab applied outside every open popup is the outside click: it is
  *   consumed (no surface gets it, nothing is raised or focused, the grab is not toggled), its

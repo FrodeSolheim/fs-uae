@@ -2,18 +2,19 @@
 of categories as the configuration window's (configsidebar.py), each showing its page. A choice
 shows its setting's value, follows it when it changes, and sets it when the user chooses (saved at
 once, by the settings service). The Appearance page chooses light or dark, or the system's; the
-Directories page shows the directories FS-UAE uses and opens them in the platform's file manager;
+Folders page shows the base directory and changes it for the next start (in Paths.ini), and shows
+the directories FS-UAE uses and opens them in the platform's file manager;
 the Privacy page chooses whether crash reports are sent (in a build that reports crashes); the
-Advanced page shows the settings no other page shows, as keys and values to edit, as FS-UAE
-Launcher's Advanced page did."""
+Advanced page shows the settings no other page shows (nor another window: the ROM manager's
+scanned folders), as keys and values to edit, as FS-UAE Launcher's Advanced page did."""
 
 import logging
 import os
-from collections.abc import Callable, Mapping
-from pathlib import Path
+from collections.abc import Callable, Mapping, Sequence
 
 import _fsapp
 import fsemu
+from app.filedialog import FileDialog
 from fsapp.surfaceapi.v1 import Keycode, KeyDown, Navigation, NavigationEvent
 from fsgui.button import Button
 from fsgui.checkbox import CheckBox
@@ -35,6 +36,7 @@ from uae.config.settings import (
     MT32_DEVICE_SETTING,
 )
 
+from fsuae.alertservice import Alert, Scope, Severity
 from fsuae.configrows import (
     LABEL_WIDTH,
     MidiDevices,
@@ -57,13 +59,25 @@ from fsuae.crashreportsettings import (
     INCLUDE_MEMORY_DUMP_TEXT,
     CrashReports,
 )
+from fsuae.filemanager import open_directory
+from fsuae.gui.errorrequester import ErrorRequester
 from fsuae.gui.theme import (
     APPEARANCE_SETTING,
     APPEARANCE_VARIABLE,
+    content_background,
     get_appearance_variable,
     secondary_text,
 )
 from fsuae.gui.workspacewindow import WorkspaceWindow
+from fsuae.pathsini import (
+    PathsIniError,
+    next_base_dir,
+    paths_ini_file,
+    read_base_dir,
+    remove_base_dir,
+    set_base_dir,
+)
+from fsuae.roms.romfolders import SETTING as ROM_FOLDERS_SETTING
 from fsuae.screenshots import SCREENSHOTS_OUTPUT_DIR
 from fsuae.services.pathservice import PathService
 from fsuae.services.settingsservice import SettingsService
@@ -291,49 +305,47 @@ class MidiPage(Page):
         self.general_midi.set_items(general_midi_items(devices))
 
 
-# The directories the Directories page shows, by their get_directories() keys, with their labels.
+# The directories the Folders page lists under the base directory, by their get_directories() keys
+# (kickstarts_dir is Kickstarts from the ROM search list), with their labels (the UI says folder,
+# the keys say dir). The Screenshots row shows where screenshots go, which screenshots_output_dir
+# can move out of the base directory.
 DIRECTORIES = (
-    ("data_dir", "Data directory"),
-    ("base_dir", "Base directory"),
     ("roms_dir", "ROMs"),
+    ("kickstarts_dir", "Kickstarts"),
     ("configurations_dir", "Configurations"),
-    ("floppies_dir", "Floppies"),
-    ("hard_drives_dir", "Hard drives"),
-    ("cdroms_dir", "CD-ROMs"),
-    ("save_states_dir", "Save states"),
-    ("saves_dir", "Saves"),
-    ("whdload_dir", "WHDLoad"),
-    ("controllers_dir", "Controllers"),
-    ("keyboards_dir", "Keyboards"),
-    ("themes_dir", "Themes"),
-    ("shaders_dir", "Shaders"),
     ("plugins_dir", "Plugins"),
-    ("floppy_sounds_dir", "Floppy sounds"),
-    ("images_dir", "Images"),
-    ("databases_dir", "Databases"),
+    ("saves_dir", "Saves"),
     ("cache_dir", "Cache"),
     ("logs_dir", "Logs"),
+    ("screenshots_dir", "Screenshots"),
+    ("settings_file", "Settings file"),
 )
 DIRECTORY_LABEL_WIDTH = 120
-
-
-def open_directory(path: str) -> None:
-    """Opens the directory in the platform's file manager, made first when it does not exist."""
-    try:
-        os.makedirs(path, exist_ok=True)
-    except OSError as e:
-        logger.warning("Could not create %s: %s", path, e)
-        return
-    _fsapp.open_url(Path(path).as_uri())
+# What the Folders page says chose the base directory, by get_directories()'s base_dir_source,
+# when it was chosen for the run and cannot be changed on the page.
+CHOSEN_FOR_THE_RUN = {
+    "option": "--base-dir chooses the base folder for this run, so it cannot be changed here.",
+    "environment": (
+        "FS_UAE_BASE_DIR in the environment chooses the base folder for this run, so it "
+        "cannot be changed here."
+    ),
+    "portable": (
+        "FS-UAE runs in portable mode: its portable folder is the base folder, so it "
+        "cannot be changed here."
+    ),
+}
 
 
 class DirectoryRow(Widget):
     """A directory's label, its path, and a button that opens it in the platform's file manager
-    (made first when it does not exist yet). Hidden while there is no path."""
+    (made first when it does not exist yet), or for a file, the folder it is in. Hidden while there
+    is no path."""
 
-    def __init__(self, label: str, path: str) -> None:
+    def __init__(self, label: str, path: str, *, is_file: bool = False) -> None:
         super().__init__()
+        self.label = label
         self.path = ""
+        self.is_file = is_file
         with HorizontalLayout(gap=8):
             WideLabel(label, DIRECTORY_LABEL_WIDTH)
             self.path_label = Label("", wrap=True).set_min_width(CHOICE_MIN_WIDTH).expand()
@@ -347,37 +359,136 @@ class DirectoryRow(Widget):
         self.set_hidden(not path)
 
     def _open(self) -> None:
-        open_directory(self.path)
+        open_directory(os.path.dirname(self.path) if self.is_file else self.path)
+
+
+def same_path(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
 
 
 class DirectoriesPage(Page):
-    """Every directory FS-UAE uses, as resolved at startup, and where screenshots go (following
-    screenshots_output_dir), each with a button that opens it."""
+    """The base directory, which Change… and Use default change in the data directory's Paths.ini
+    for the next start (not when it was chosen for the run), and below it every directory FS-UAE
+    uses, as resolved at startup, each with a button that opens it. Screenshots shows where
+    screenshots go: screenshots_output_dir when it is set, else Screenshots in the base directory
+    (followed as the setting changes)."""
 
     id = "directories"
-    title = "Directories"
+    title = "Folders"
 
     def create_rows(self) -> None:
-        Label(
-            "Where FS-UAE keeps your files. Paths.ini in the data directory says where the "
-            "others are; FS-UAE reads it when it starts. Screenshots go where "
-            f"{SCREENSHOTS_OUTPUT_DIR} on the Advanced page says, or to the default folder.",
+        directories = self.window.directories
+        self.base_dir = directories.get("base_dir", "")
+        self.data_dir = directories.get("data_dir", "")
+        self.paths_ini = paths_ini_file(self.data_dir) if self.data_dir else ""
+        self.chosen_for_the_run = CHOSEN_FOR_THE_RUN.get(directories.get("base_dir_source", ""))
+
+        self.text = Label(
+            "FS-UAE keeps your files in the base folder. Change… uses another folder from the "
+            "next start; nothing is moved, so move your files and Settings.ini yourself if you "
+            "want to keep them.",
             wrap=True,
         ).fill()
-        directories = self.window.directories
-        self.rows = {
-            key: DirectoryRow(label, directories.get(key, "")).fill() for key, label in DIRECTORIES
-        }
-        self.screenshots_row = DirectoryRow("Screenshots", "").fill()
+        Spacer(height=8)
+        # On lines of their own: a horizontal layout does not give wrapped text its height.
+        Heading("Base folder")
+        self.base_dir_label = Label(self.base_dir, wrap=True).fill()
+        self.next_start_label = Label("", wrap=True).fill()
+        self.source_label = Label(
+            self.chosen_for_the_run or "", wrap=True, text_color=secondary_text
+        ).fill()
+        self.source_label.set_hidden(not self.chosen_for_the_run)
+        self.default_label = Label(
+            f"Default: {self.data_dir}", wrap=True, text_color=secondary_text
+        ).fill()
+        self.default_label.set_hidden(not self.data_dir)
+        self.error_label = Label("", wrap=True).fill()
+        with HorizontalLayout(gap=8):
+            self.base_dir_open_button = Button("Open").on_activate(
+                lambda: open_directory(self.base_dir)
+            )
+            self.change_button = Button("Change…").on_activate(self._change)
+            self.use_default_button = Button("Use default").on_activate(self._use_default)
+        self._update_base_dir()
+
+        Spacer(height=16)
+        # The ROM search list's folders after the ROMs directory: Kickstarts, when it has it.
+        kickstarts_dirs = self.window.rom_dirs[1:]
+        paths = {**directories, "kickstarts_dir": kickstarts_dirs[0] if kickstarts_dirs else ""}
+        self.rows: dict[str, DirectoryRow] = {}
+        for key, label in DIRECTORIES:
+            path = paths.get(key, "")
+            self.rows[key] = DirectoryRow(label, path, is_file=key == "settings_file").fill()
         self.on(self.settings.changed, self._changed)
         self.mark_stale()
+
+    def _update_base_dir(self, error: str = "") -> None:
+        """Shows what Paths.ini now says: the base directory of the next start when it is another
+        one, whether Use default has a base_dir to remove, and the error (or the given one)."""
+        upcoming = ""
+        has_base_dir = False
+        if self.paths_ini and not self.chosen_for_the_run:
+            try:
+                has_base_dir = bool(read_base_dir(self.paths_ini))
+                upcoming = next_base_dir(self.data_dir)
+            except PathsIniError as e:
+                error = error or f"Paths.ini is not valid: {e}"
+        waiting = bool(upcoming) and not same_path(upcoming, self.base_dir)
+        self.next_start_label.set_text(f"From the next start: {upcoming}")
+        self.next_start_label.set_hidden(not waiting)
+        self.error_label.set_text(error)
+        self.error_label.set_hidden(not error)
+        can_change = bool(self.paths_ini) and not self.chosen_for_the_run
+        self.change_button.set_enabled(can_change)
+        self.use_default_button.set_enabled(can_change and has_base_dir)
+
+    def _change_paths_ini(self, change: Callable[[], None]) -> bool:
+        """Changes Paths.ini; when it cannot, shows why and returns False."""
+        try:
+            change()
+        except PathsIniError as e:
+            self._update_base_dir(f"Paths.ini is not valid, so it was not changed: {e}")
+            return False
+        except OSError as e:
+            self._update_base_dir(f"Could not change {self.paths_ini}: {e.strerror or e}")
+            return False
+        return True
+
+    def _change(self) -> None:
+        FileDialog(self, on_accept=self._chosen, directory=self.base_dir, folder=True).show()
+
+    def _chosen(self, dialog: FileDialog) -> None:
+        folders = dialog.get_files()
+        if not folders:
+            return
+        folder = os.path.abspath(folders[0])
+        if not self._change_paths_ini(lambda: set_base_dir(self.paths_ini, folder)):
+            return
+        logger.info("Base directory from the next start: %s (%s)", folder, self.paths_ini)
+        self._update_base_dir()
+        ErrorRequester.open(
+            Alert(
+                "base-dir-changed",
+                Severity.INFO,
+                "Base folder changed",
+                "FS-UAE uses the folder as its base folder from the next start. Restart "
+                "FS-UAE for the change to take effect. Your files and settings are not moved.",
+                Scope.GENERAL,
+            )
+        )
+
+    def _use_default(self) -> None:
+        if not self._change_paths_ini(lambda: remove_base_dir(self.paths_ini)):
+            return
+        logger.info("Base directory from the next start: the data directory (%s)", self.paths_ini)
+        self._update_base_dir()
 
     def _changed(self, key: str) -> None:
         if key == SCREENSHOTS_OUTPUT_DIR:
             self.mark_stale()
 
     def on_refresh(self) -> None:
-        self.screenshots_row.set_path(self.window.screenshots_dir())
+        self.rows["screenshots_dir"].set_path(self.window.screenshots_dir())
 
 
 def with_crash_reports_value(items: list[Item], value: str) -> list[Item]:
@@ -502,8 +613,9 @@ class AdvancedSetting(Widget):
 
 
 class AdvancedPage(Page):
-    """The settings no other page shows: those FS-UAE Launcher wrote that FS-UAE has no other place
-    for yet, and any added here, each with its value to edit, and a row that adds one."""
+    """The settings no other page or window shows: those FS-UAE Launcher wrote that FS-UAE has no
+    other place for yet, and any added here, each with its value to edit, and a row that adds
+    one."""
 
     id = "advanced"
     title = "Advanced"
@@ -532,8 +644,8 @@ class AdvancedPage(Page):
         self.mark_stale()
 
     def shown_keys(self) -> list[str]:
-        """The keys the page shows: those set that no other page shows."""
-        return [key for key in self.settings.keys() if key not in OTHER_PAGES_KEYS]
+        """The keys the page shows: those set that no other page or window shows."""
+        return [key for key in self.settings.keys() if key not in SHOWN_ELSEWHERE_KEYS]
 
     def on_refresh(self) -> None:
         keys = self.shown_keys()
@@ -556,7 +668,7 @@ class AdvancedPage(Page):
             return
         problem = self._key_problem(key)
         if not problem and not value:
-            problem = "Write the value to set."
+            problem = "Enter the value to set."
         self._show_message(problem)
         if problem:
             return
@@ -567,7 +679,7 @@ class AdvancedPage(Page):
 
     def _key_problem(self, key: str) -> str:
         if not key:
-            return "Write the key to set."
+            return "Enter the key to set."
         if any(c.isspace() or c in KEY_FORBIDDEN for c in key) or key[0] in "#;":
             return (
                 f"{key} cannot be a key: it has a space or one of = : [ ], or starts with # or ;."
@@ -591,8 +703,11 @@ PAGE_CLASSES: tuple[type[Page], ...] = (
     PrivacyPage,
     AdvancedPage,
 )
-# The keys the pages other than the Advanced page show.
-OTHER_PAGES_KEYS = frozenset(key for page in PAGE_CLASSES for key in page.keys)
+# The keys the pages other than the Advanced page show, and the keys other windows show (the ROM
+# manager's scanned folders).
+SHOWN_ELSEWHERE_KEYS = frozenset(key for page in PAGE_CLASSES for key in page.keys) | {
+    ROM_FOLDERS_SETTING
+}
 CATEGORIES = [Category(page.id, page.title) for page in PAGE_CLASSES]
 
 
@@ -612,6 +727,7 @@ class SettingsWindow(WorkspaceWindow):
                 paths.directories,
                 midi_devices,
                 fsemu.get_screenshots_dir,
+                rom_dirs=paths.rom_dirs,
                 reporting=is_reporting_build(),
                 crash_reports_dir=paths.crash_reports_dir,
             )
@@ -631,21 +747,25 @@ class SettingsWindow(WorkspaceWindow):
         list_midi_devices: Callable[[], MidiDevices] | None = None,
         screenshots_dir: Callable[[], str] = lambda: "",
         *,
+        rom_dirs: Sequence[str] = (),
         reporting: bool = False,
         crash_reports_dir: str = "",
     ) -> None:
         """midi_devices: the host's MIDI devices; list_midi_devices lists them again (Refresh
-        devices), and without it they stay as they are. directories: the directories resolved at
-        startup (PathService.directories); screenshots_dir gives where screenshots go. reporting:
-        whether this build reports crashes, which keeps them in crash_reports_dir."""
+        devices), and without it they stay as they are. directories and rom_dirs: the directories
+        and the ROM search list resolved at startup (PathService.directories and rom_dirs);
+        screenshots_dir gives where screenshots go. reporting: whether this build reports crashes,
+        which keeps them in crash_reports_dir."""
         self.settings = settings
         self.reporting = reporting
         self.crash_reports_dir = crash_reports_dir
         self.midi_devices = midi_devices
         self.directories = directories
+        self.rom_dirs = list(rom_dirs)
         self.screenshots_dir = screenshots_dir
         self._list_midi_devices = list_midi_devices
         super().__init__("Settings", size=WINDOW_SIZE)
+        self.style.background_color = content_background
         self.move((200, 80))
 
         HorizontalLayout()

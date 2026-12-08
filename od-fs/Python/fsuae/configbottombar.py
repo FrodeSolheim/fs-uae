@@ -18,7 +18,7 @@ from fsgui.path import Path
 from fsgui.theme import FlatStyle, MenuStyle
 from fsgui.widget import Widget
 
-from fsuae.gui.theme import fsuae_theme, panel_background, secondary_text
+from fsuae.gui.theme import fsuae_theme, secondary_text, window_background
 
 # Top, right, bottom and left; the top line is inside the top padding.
 PADDING = (12, 16, 12, 16)
@@ -28,7 +28,7 @@ BUTTON_RADIUS = 2
 
 
 SAVE_FONT = Font("UI", 13, Font.SEMI_BOLD)
-SAVE_STYLE = FlatStyle(height=BUTTON_HEIGHT, radius=BUTTON_RADIUS)
+SAVE_STYLE = FlatStyle(height=BUTTON_HEIGHT, radius=BUTTON_RADIUS, gradient=True)
 MENU_PART_WIDTH = 32
 MENU_GAP = 4
 MENU_STYLE = MenuStyle()
@@ -44,6 +44,7 @@ REASON_GAP = 16
 
 START_TOOLTIP = "Start the Amiga"
 START_BLOCKED_TOOLTIP = "Fix the problem above to start"
+START_RUNNING_TOOLTIP = "The configuration is running"
 
 
 class SaveButton(BaseButton):
@@ -70,6 +71,8 @@ class SaveButton(BaseButton):
             enabled=self.enabled,
             corners=(True, False, False, True),
             sides=(True, False, True, True),
+            pressed=self.enabled and self.is_mouse_pressed() and self.is_mouse_hovering(),
+            hover=self.is_mouse_hovering(),
         )
         dc.set_text_colour(theme.flat_text_colour(SAVE_STYLE, self.enabled))
         dc.draw_text_centred(self.text, (0, 0), self.size, horizontally=True)
@@ -92,14 +95,21 @@ class SaveMenuButton(MenuButton):
         dc = self.create_dc()
         theme = self.theme
         theme.paint_flat_box(
-            dc, self.size, SAVE_STYLE, enabled=self.enabled, corners=(False, True, True, False)
+            dc,
+            self.size,
+            SAVE_STYLE,
+            enabled=self.enabled,
+            corners=(False, True, True, False),
+            pressed=self.enabled and self.pressed,
+            hover=self.is_mouse_hovering(),
         )
         colour = theme.flat_text_colour(SAVE_STYLE, self.enabled)
         theme.paint_chevron(dc, (0, 0), self.size, colour)
 
 
 class StartButton(BaseButton):
-    """The window's default button. Disabled while the configuration has a blocking problem."""
+    """The window's default button. Disabled while the configuration runs or has a blocking
+    problem."""
 
     def __init__(self) -> None:
         super().__init__(name="start")
@@ -107,9 +117,12 @@ class StartButton(BaseButton):
         self.text = "Start"
         self.tooltip = START_TOOLTIP
 
-    def set_blocked(self, blocked: bool) -> None:
-        self.set_enabled(not blocked)
-        self.tooltip = START_BLOCKED_TOOLTIP if blocked else START_TOOLTIP
+    def set_state(self, *, running: bool, blocked: bool) -> None:
+        self.set_enabled(not running and not blocked)
+        if running:
+            self.tooltip = START_RUNNING_TOOLTIP
+        else:
+            self.tooltip = START_BLOCKED_TOOLTIP if blocked else START_TOOLTIP
 
     def _content_width(self) -> float:
         return PLAY_SIZE[0] + PLAY_GAP + self.font.measure_text(self.text)[0]
@@ -123,21 +136,25 @@ class StartButton(BaseButton):
     def on_paint(self) -> None:
         dc = self.create_dc()
         theme = fsuae_theme(self.theme)
-        if not self.enabled:
-            fill = theme.accent_disabled
-        elif self.is_mouse_pressed() and self.is_mouse_hovering():
-            fill = theme.accent_pressed
-        elif self.is_mouse_hovering():
-            fill = theme.accent_hover
-        else:
-            fill = theme.accent
         width, height = self.size
-        dc.set_fill_colour(fill)
-        dc.fill_path(Path().rounded_rectangle(0, 0, width, height, (BUTTON_RADIUS,) * 4))
+        if self.enabled:
+            theme.paint_flat_box(
+                dc,
+                self.size,
+                SAVE_STYLE,
+                enabled=True,
+                pressed=self.is_mouse_pressed() and self.is_mouse_hovering(),
+                hover=self.is_mouse_hovering(),
+            )
+            foreground = theme.flat_text_colour(SAVE_STYLE, True)
+        else:
+            # Running or blocked: flat, as it was when Start was in the accent colour.
+            dc.set_fill_colour(theme.accent_disabled)
+            dc.fill_path(Path().rounded_rectangle(0, 0, width, height, (BUTTON_RADIUS,) * 4))
+            foreground = theme.accent_disabled_text
         x = (width - self._content_width()) / 2
         y = (height - PLAY_SIZE[1]) / 2
         x, y = dc.snap_to_pixels((x, y))
-        foreground = theme.accent_text if self.enabled else theme.accent_disabled_text
         dc.set_fill_colour(foreground)
         dc.fill_path(
             Path().move_to(x + 1, y + 1).line_to(x + 11, y + 7).line_to(x + 1, y + 13).close()
@@ -159,7 +176,7 @@ class BottomBar(Widget):
         start: Callable[[], None],
     ) -> None:
         super().__init__(padding=PADDING)
-        self.style.background_color = panel_background
+        self.style.background_color = window_background
         self.save_as_item = Item("Save as…", data=save_as)
         self.revert_item = Item("Revert to saved", data=revert)
         with HorizontalLayout():
@@ -195,5 +212,5 @@ class BottomBar(Widget):
     def on_paint(self) -> None:
         super().on_paint()
         dc = self.create_dc()
-        dc.set_pen_colour(fsuae_theme(self.theme).divider)
+        dc.set_pen_colour(fsuae_theme(self.theme).bottom_bar_divider)
         dc.draw_outline((0, 0), self.size, right=False, bottom=False, left=False)

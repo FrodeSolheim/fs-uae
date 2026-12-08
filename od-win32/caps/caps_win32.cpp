@@ -14,6 +14,9 @@
 #include "gui.h"
 #include "uae.h"
 #include "uae/dlopen.h"
+#ifdef FSUAE
+#include "uae/fs.h"
+#endif
 
 #include "Comtype.h"
 #include "CapsAPI.h"
@@ -171,6 +174,10 @@ int caps_init (void)
 		h = caps_open_unix();
 #endif
 	if (!h) {
+#ifdef FSUAE
+		// Every launch that inserts an IPF image gets the warning, not only the first.
+		uae_fs_caps_open_failed(false);
+#endif
 		if (noticed)
 			return 0;
 		notify_user (NUMSG_NOCAPS);
@@ -179,6 +186,9 @@ int caps_init (void)
 	}
 
 	if (uae_dlsym(h, "CAPSLockImageMemory") == 0 || uae_dlsym(h, "CAPSGetVersionInfo") == 0) {
+#ifdef FSUAE
+		uae_fs_caps_open_failed(true);
+#endif
 		if (noticed)
 			return 0;
 		notify_user (NUMSG_OLDCAPS);

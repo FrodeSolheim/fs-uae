@@ -1,4 +1,5 @@
 import atexit
+import functools
 import logging
 import sys
 
@@ -13,12 +14,14 @@ from fsemu.pause import Pause
 from fsgui.windowmanager import WindowManager
 
 # from fsuae.input.inputdevicewindow import InputDeviceWindow
-from fsuae import crashreporter, hardware, testoptions
+from fsuae import crashreporter, hardware, launches, prerelease, testoptions
+from fsuae.alertservice import AlertService, Severity
 from fsuae.amigacontext import AmigaContext
-from fsuae.configwindow import ConfigurationWindow
 from fsuae.crashwindow import CrashWindow
 from fsuae.fsuaemainwindow import FSUAEMainWindow
+from fsuae.gui.errorrequester import ErrorReports
 from fsuae.gui.inputgrabnotification import InputGrabNotification
+from fsuae.gui.insessionalert import InSessionAlert
 from fsuae.gui.notificationservice import NotificationService
 from fsuae.gui.notificationtype import NotificationType
 from fsuae.gui.theme import follow_settings
@@ -27,6 +30,7 @@ from fsuae.messages import set_fsuae_channel
 from fsuae.multiview import can_open as multiview_can_open
 from fsuae.multiview.multiviewwindow import open_file as open_in_multiview
 from fsuae.roms.romservice import ROMService
+from fsuae.rp9.paths import is_rp9_file
 from fsuae.rundirectory import remove_stale_run_dirs
 from fsuae.screenshots import follow_screenshots_output_dir
 from fsuae.servicecontainer import ServiceContainer
@@ -34,15 +38,26 @@ from fsuae.services.pathservice import PathService
 from fsuae.services.reportservice import ReportService
 from fsuae.services.settingsservice import SettingsService
 from fsuae.startconfig import is_emulation_started
-from fsuae.svgicon import SvgIcon
 from fsuae.uaeconfigservice import UAEConfigService
 from fsuae.workspace import init_fsuae_workspace
 
 from app import testedits, testlaunches
+from app.alphapill import setup_alpha_pill
+from app.commandline import file_argument
 from app.dropfiles import DroppedFiles
-from app.launch import StartError, show_start_error, start_uae_file, start_whdload_archive
+from app.droppanel import setup_drop_panel
+from app.launch import (
+    ChannelCore,
+    StartError,
+    show_start_error,
+    show_stuck_stop,
+    start_rp9_package,
+    start_uae_file,
+    start_whdload_archive,
+)
 from app.maindock import setup_dock
 from app.map_ports import map_ports
+from app.menus import setup_menus
 from app.startzoom import StartZoom
 from app.uiwindows import UIWindows
 
@@ -57,10 +72,6 @@ def on_exit() -> None:
 
 def app_init() -> None:
     atexit.register(on_exit)
-
-    # FIXME: program name is not part of sys.argv (for some reason), injecting
-    # a dummy program name now so later code works as expected.
-    sys.argv.insert(0, "fs-uae")
 
     fullscreen = False
     for arg in sys.argv:
@@ -80,18 +91,44 @@ def app_init() -> None:
     services = ServiceContainer().set_instance()
 
     services.event = EventService.instance()
+    # The open alerts and the history; the session's expire when another launch starts.
+    services.alerts = AlertService().set_instance()
+    launches.started.connect(services.alerts.launch_started)
+    # The launch lifecycle stops sessions through the command channel.
+    launches.set_core(ChannelCore())
+    # A session that does not stop in time (launches.STOP_TIMEOUT, on the UI thread's timers): an
+    # error alert, and no session starts after it in this run.
+    launches.set_timers(TimerService.get())
+    launches.stop_stuck.connect(functools.partial(show_stuck_stop, services.alerts))
+    # Called on the main thread at exit, on every quit path, only once the emulation has stopped
+    # and been joined (so the core has flushed and closed the current launch's files, such as a
+    # WHDLoad archive's hard drive) and this thread has ended: a pending launch is dropped, and the
+    # current launch runs its finishing steps, deleting its run directory (not when its session
+    # did not stop in time). When the emulation did not stop, it is not called, and the sweep of
+    # stale run directories at the next start removes what is left.
+    _fsuae_main.set_exit_handler(launches.finish_at_exit)
     # UaeService?
-    services.uae_config = UAEConfigService(services.event).set_instance()
+    services.uae_config = UAEConfigService(services.event, services.alerts).set_instance()
     # DeviceService? Maybe to generic
     services.input_devices = InputDeviceService(services.event).set_instance()
     # PortService? Maybe to generic
     services.input_ports = InputPortService().set_instance()
-    services.path = PathService(_fsuae_main.get_directories()).set_instance()
+    services.path = PathService(
+        _fsuae_main.get_directories(), _fsuae_main.get_rom_dirs()
+    ).set_instance()
     services.settings = SettingsService(services.path.settings_file).set_instance()
     follow_screenshots_output_dir(services.settings, fsemu.set_screenshots_output_dir)
     # The appearance setting chooses the theme from now on, before the first UI frame.
     follow_settings(services.settings)
-    services.rom = ROMService(services.path)
+    services.rom = ROMService(
+        services.path,
+        hardware.is_known_rom,
+        hardware.add_rom,
+        rom_id=hardware.rom_id,
+        clear_roms=hardware.clear_roms,
+        settings=services.settings,
+        call_from_thread=TimerService.get().call_from_thread,
+    )
 
     # Remove run directories left behind by sessions that did not end cleanly (crashes). Only
     # those whose owner process has ended are removed, so this is safe with other FS-UAE
@@ -110,12 +147,9 @@ def app_init() -> None:
     ).set_instance()
     report_service.start(CrashWindow.open)
 
-    services.rom.scan_kickstart_dirs()
-
-    # Into the core's ROM list here, on the UI thread, before the emulation thread starts, so the
-    # configuration window finds the base models' ROMs before anything runs.
-    for rom in services.rom.roms:
-        hardware.add_rom(rom.path, rom.crc32)
+    # On a worker thread, into the core's ROM list when done; a start waits for it (app/launch.py),
+    # also that of a file given on the command line, below.
+    services.rom.start_scan()
 
     # fsemu's pause state, followed from now on, for the session window.
     pause = Pause(services.event).set_instance()
@@ -124,30 +158,31 @@ def app_init() -> None:
     start_zoom = StartZoom(_main_window.emulator_window, services.event)
     ui = UIWindows.setup(_main_window.emulator_window, pause, start_zoom=start_zoom)
     _main_window.follow_ui(ui)
-    setup_dock(ui)
-    DroppedFiles(ui, services.event)
+    setup_dock(ui, services.alerts)
+    dropped_files = DroppedFiles(ui, services.event, services.alerts)
 
     # A file given on the command line is started at once: a WHDLoad archive in a new configuration
-    # for it, as the configuration window's menu opens one, and a .uae file as the configuration
-    # window opens one.
+    # for it, as the configuration window's menu opens one, an RP9 package in a new configuration
+    # for its title, and a .uae file as the configuration window opens one.
     # Its config is handed to the emulation thread before it starts, so the core starts directly
     # with it. Otherwise nothing is started: the user starts a configuration from the configuration
     # window. If the file cannot be started (also when it does not exist), an
     # error notification is shown (further down, once the notification service exists).
     # A file MultiView can show (a picture, recognised by its contents) is not started but shown,
     # further down, in place of the configuration window.
-    start_error: StartError | None = None
+    # With no session yet, the start (or its error) is at once.
+    start_errors: list[StartError] = []
     multiview_path: str | None = None
-    last_arg = sys.argv[-1]
-    try:
-        if last_arg.lower().endswith(".lha"):
-            start_whdload_archive(last_arg)
-        elif last_arg.endswith(".uae"):
-            start_uae_file(last_arg)
-        elif len(sys.argv) > 1 and multiview_can_open(last_arg):
-            multiview_path = last_arg
-    except StartError as e:
-        start_error = e
+    file = file_argument(sys.argv)
+    if file is not None:
+        if file.lower().endswith(".lha"):
+            start_whdload_archive(file, start_errors.append)
+        elif is_rp9_file(file):
+            start_rp9_package(file, start_errors.append)
+        elif file.endswith(".uae"):
+            start_uae_file(file, start_errors.append)
+        elif multiview_can_open(file):
+            multiview_path = file
 
     if not is_emulation_started():
         # The main loop must render the GUI without waiting for emulation video, until a
@@ -176,7 +211,34 @@ def app_init() -> None:
         TimerService.get(),
     )
 
-    init_fsuae_workspace()
+    def workspace_shown() -> bool:
+        return ui.is_shown() and not ui.hides_after_zoom()
+
+    init_fsuae_workspace(workspace_shown, ui.shown_changed)
+
+    def drop_panel_shown() -> bool:
+        return workspace_shown() and launches.current() is None
+
+    drop_panel = setup_drop_panel(
+        drop_panel_shown,
+        ui.shown_changed,
+        dropped_files.is_dragging,
+        dropped_files.dragging_changed,
+    )
+    # Stop with the workspace already shown (F12) does not show it again: the launch's end too.
+    launches.stopped.connect(lambda launch: drop_panel.follow_shown())
+    # In alpha builds, below the title bar's ALPHA pill while the drop panel is shown.
+    alpha_pill = setup_alpha_pill(
+        prerelease,
+        drop_panel_shown,
+        ui.shown_changed,
+        services.settings,
+        _main_window.prerelease_pill_rect,
+        _main_window.prerelease_pill_changed,
+    )
+    if alpha_pill is not None:
+        launches.stopped.connect(lambda launch: alpha_pill.follow())
+    setup_menus(workspace_shown, ui.shown_changed)
     testoptions.init(TimerService.get())
     testlaunches.init(TimerService.get(), start_uae_file)
     testedits.init(TimerService.get())
@@ -189,7 +251,9 @@ def app_init() -> None:
     # InputDeviceWindow.instance().show()
 
     # Initialize notification service
-    notification_service = NotificationService().set_instance()
+    notification_service = NotificationService(
+        _main_window.emulator_window, TimerService.get()
+    ).set_instance()
 
     shortcut_mod = "Cmd" if sys.platform == "darwin" else "Alt"
 
@@ -199,17 +263,19 @@ def app_init() -> None:
         NotificationType.MOUSE_GRABBED,
         "Mouse cursor grabbed",
         f"{shortcut_mod}+G or middle click to release",
-        SvgIcon("svg-custom/mouse-locked.svg"),
+        severity=Severity.INFO,
     )
 
     InputGrabNotification(notification_service, services.event)
+    # A new alert in full over the emulation while the workspace is hidden, then the chip.
+    InSessionAlert(services.alerts, notification_service, ui, TimerService.get())
+    # Errors in answer to what the user did: a requester while the workspace is shown.
+    ErrorReports(services.alerts, workspace_shown).set_instance()
     # notification_service.show_notification(NotificationType.MOUSE_GRABBED)
     print("---------------------------------------------------------------------------------------")
 
-    if start_error is not None:
+    for start_error in start_errors:
         show_start_error(notification_service, start_error)
+    # Otherwise the workspace starts empty, with the drop panel, and New and Open on the dock.
     if multiview_path is not None:
         open_in_multiview(multiview_path)
-    elif not is_emulation_started():
-        # Temporary, until FS-UAE has a real front end.
-        ConfigurationWindow.new().show()

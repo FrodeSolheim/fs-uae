@@ -89,6 +89,108 @@ void main()
 }
 )";
 
+// The background dots: the pixel's position in the dots' area (gl_FragCoord with y down; pixel
+// centres are at half pixels, never on a cell's edge, since the spacing is whole pixels), the
+// nearest dot's centre (its cell's), the radius there, and the part of the pixel the dot covers,
+// with a one-pixel smooth edge centred on the radius. u_area is the area's top left corner, its
+// width + height and the drawable's height; u_dots the spacing, the smallest radius and how much
+// it grows.
+static const char *g_dots_shader = R"(#version 120
+uniform vec4 u_color;
+uniform vec4 u_area;
+uniform vec4 u_dots;
+void main()
+{
+    vec2 position = vec2(gl_FragCoord.x, u_area.w - gl_FragCoord.y) - u_area.xy;
+    vec2 centre = (floor(position / u_dots.x) + 0.5) * u_dots.x;
+    float t = clamp((centre.x + centre.y) / u_area.z, 0.0, 1.0);
+    float radius = u_dots.y + u_dots.z * sin(t * 1.5707963);
+    float coverage = 1.0 - smoothstep(radius - 0.5, radius + 0.5, distance(position, centre));
+    gl_FragColor = u_color * coverage;
+}
+)";
+
+// A shadow, as CSS's box-shadow: the part of a Gaussian centred on the pixel that lies in the
+// shadow's box. With square corners it is exact, the product of the part across and the part down
+// (each 0.5 * (erf((p - edge0) / (sigma * sqrt(2))) - erf((p - edge1) / (sigma * sqrt(2))))).
+// With rounded corners it is integrated down only, as browsers and GPU UI toolkits do: the box's
+// rows within three standard deviations of the pixel, in eight steps, each row's part across exact
+// (its width where the corners round it) times the Gaussian down. erf is approximated after
+// Abramowitz and Stegun 7.1.27 (an error below 5e-4). Pixels whose centres are inside the surface's
+// box (as GL rasterises a rectangle's edges, with its corners rounded by u_inside_radii) are
+// discarded: nothing of the shadow shows through it. u_box is the shadow's box (left, top, right,
+// bottom; pixels, y down), u_inside the surface's box alike, u_inside_radii its corners' radii
+// (top left, top right, bottom right, bottom left), u_erf_scale 1 / (sigma * sqrt(2)) and
+// u_height the drawable's height.
+static const char *g_shadow_shader = R"(#version 120
+uniform vec4 u_color;
+uniform vec4 u_box;
+uniform vec4 u_inside;
+uniform vec4 u_inside_radii;
+uniform float u_sigma;
+uniform float u_erf_scale;
+uniform float u_corner_radius;
+uniform float u_height;
+vec4 erf4(vec4 x)
+{
+    vec4 s = sign(x);
+    vec4 a = abs(x);
+    vec4 d = 1.0 + a * (0.278393 + a * (0.230389 + a * (0.000972 + a * 0.078108)));
+    d *= d;
+    return s - s / (d * d);
+}
+bool in_box(vec2 p, vec4 box, vec4 radii)
+{
+    if (any(lessThan(p, box.xy)) || any(greaterThanEqual(p, box.zw))) {
+        return false;
+    }
+    vec2 half_size = 0.5 * (box.zw - box.xy);
+    vec2 c = p - box.xy - half_size;
+    float radius = c.y < 0.0 ? (c.x < 0.0 ? radii.x : radii.y) : (c.x < 0.0 ? radii.w : radii.z);
+    float r = min(radius, min(half_size.x, half_size.y));
+    vec2 q = abs(c) - (half_size - r);
+    return q.x <= 0.0 || q.y <= 0.0 || dot(q, q) <= r * r;
+}
+float rounded_coverage(vec2 p)
+{
+    vec2 half_size = 0.5 * (u_box.zw - u_box.xy);
+    vec2 q = p - u_box.xy - half_size;
+    float r = min(u_corner_radius, min(half_size.x, half_size.y));
+    float k = u_erf_scale;
+    // The rows, as offsets up from the pixel, from three sigma below it to three above, in the box.
+    float start = clamp(-3.0 * u_sigma, q.y - half_size.y, q.y + half_size.y);
+    float end = clamp(3.0 * u_sigma, q.y - half_size.y, q.y + half_size.y);
+    float step = (end - start) / 8.0;
+    float value = 0.0;
+    for (int i = 0; i < 4; i++) {
+        // Two rows at a time: how far each is into a corner, and the box's half width there.
+        vec2 y = start + step * (2.0 * float(i) + vec2(0.5, 1.5));
+        vec2 d = min(half_size.y - r - abs(q.y - y), 0.0);
+        vec2 curved = half_size.x - r + sqrt(max(r * r - d * d, 0.0));
+        vec4 e = erf4((q.x + vec4(curved, -curved)) * k);
+        value += dot(0.5 * (e.xy - e.zw), exp(-(y * k) * (y * k)));
+    }
+    // The Gaussian down is exp(-(y k)^2) * k / sqrt(pi).
+    return value * step * k * 0.5641896;
+}
+void main()
+{
+    vec2 position = vec2(gl_FragCoord.x, u_height - gl_FragCoord.y);
+    if (in_box(position, u_inside, u_inside_radii)) {
+        discard;
+    }
+    float coverage;
+    if (u_corner_radius > 0.0) {
+        coverage = rounded_coverage(position);
+    } else {
+        vec4 e = erf4((position.xyxy - u_box) * u_erf_scale);
+        vec2 part = 0.5 * (e.xy - e.zw);
+        coverage = part.x * part.y;
+    }
+    gl_FragColor = u_color * coverage;
+}
+)";
+
 typedef struct {
     const char *name;
     const char *fragment_shader;
@@ -100,6 +202,8 @@ static const program_source_t g_program_sources[FSAPP_GLDRAW_PROGRAM_COUNT] = {
     {"texture translucent", g_texture_translucent_shader},
     {"fill", g_fill_shader},
     {"streamed content", g_streamed_shader},
+    {"dots", g_dots_shader},
+    {"shadow", g_shadow_shader},
 };
 
 typedef struct {
@@ -112,6 +216,15 @@ typedef struct {
     GLint clamp;
     GLint opacity;
     GLint opaque;
+    GLint area;
+    GLint dots;
+    GLint box;
+    GLint inside;
+    GLint inside_radii;
+    GLint sigma;
+    GLint erf_scale;
+    GLint corner_radius;
+    GLint height;
 } program_t;
 
 static struct {
@@ -204,6 +317,15 @@ static bool make_program(program_t *program, GLuint vertex_shader, const program
     program->clamp = fsapp_gl.GetUniformLocation(handle, "u_clamp");
     program->opacity = fsapp_gl.GetUniformLocation(handle, "u_opacity");
     program->opaque = fsapp_gl.GetUniformLocation(handle, "u_opaque");
+    program->area = fsapp_gl.GetUniformLocation(handle, "u_area");
+    program->dots = fsapp_gl.GetUniformLocation(handle, "u_dots");
+    program->box = fsapp_gl.GetUniformLocation(handle, "u_box");
+    program->inside = fsapp_gl.GetUniformLocation(handle, "u_inside");
+    program->inside_radii = fsapp_gl.GetUniformLocation(handle, "u_inside_radii");
+    program->sigma = fsapp_gl.GetUniformLocation(handle, "u_sigma");
+    program->erf_scale = fsapp_gl.GetUniformLocation(handle, "u_erf_scale");
+    program->corner_radius = fsapp_gl.GetUniformLocation(handle, "u_corner_radius");
+    program->height = fsapp_gl.GetUniformLocation(handle, "u_height");
     fsapp_gl.UseProgram(handle);
     if (program->texture >= 0) {
         // The texture is always on texture unit 0.
@@ -322,6 +444,54 @@ void fsapp_gldraw_fill_rectangle(const SDL_FRect *rect, double depth, float r, f
 {
     SDL_assert(gldraw.current != NULL && gldraw.current->color >= 0);
     fsapp_gl.Uniform4f(gldraw.current->color, r, g, b, a);
+    set_rect(rect);
+    set_depth(depth);
+    glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+}
+
+void fsapp_gldraw_draw_dots(const SDL_FRect *rect, double depth,
+                            const fsapp_background_dots_t *dots)
+{
+    SDL_assert(gldraw.current != NULL && gldraw.current->area >= 0 && gldraw.current->dots >= 0 &&
+               gldraw.current->color >= 0);
+    SDL_assert(dots->spacing >= 1);
+    float alpha = dots->color.a / 255.0f;
+    fsapp_gl.Uniform4f(gldraw.current->color, dots->color.r / 255.0f * alpha,
+                       dots->color.g / 255.0f * alpha, dots->color.b / 255.0f * alpha, alpha);
+    // At least 1, so that the shader never divides by 0.
+    float diagonal = (float)SDL_max(dots->area.w + dots->area.h, 1);
+    fsapp_gl.Uniform4f(gldraw.current->area, (float)dots->area.x, (float)dots->area.y, diagonal,
+                       (float)gldraw.pixel_height);
+    fsapp_gl.Uniform4f(gldraw.current->dots, (float)dots->spacing, dots->min_radius,
+                       dots->max_radius - dots->min_radius, 0.0f);
+    set_rect(rect);
+    set_depth(depth);
+    glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+}
+
+void fsapp_gldraw_draw_shadow(const SDL_FRect *rect, double depth,
+                              const fsapp_gldraw_shadow_t *shadow)
+{
+    const program_t *program = gldraw.current;
+    SDL_assert(program != NULL && program->box >= 0 && program->inside >= 0 &&
+               program->inside_radii >= 0 && program->sigma >= 0 && program->erf_scale >= 0 &&
+               program->corner_radius >= 0 && program->height >= 0 && program->color >= 0);
+    const float *colour = shadow->colour;
+    fsapp_gl.Uniform4f(program->color, colour[0], colour[1], colour[2], colour[3]);
+    const SDL_FRect &box = shadow->box;
+    fsapp_gl.Uniform4f(program->box, box.x, box.y, box.x + box.w, box.y + box.h);
+    const SDL_FRect &inside = shadow->inside;
+    fsapp_gl.Uniform4f(program->inside, inside.x, inside.y, inside.x + inside.w,
+                       inside.y + inside.h);
+    const float *radii = shadow->inside_radii;
+    fsapp_gl.Uniform4f(program->inside_radii, SDL_max(radii[0], 0.0f), SDL_max(radii[1], 0.0f),
+                       SDL_max(radii[2], 0.0f), SDL_max(radii[3], 0.0f));
+    // A blur of 0 is a hard edge: a tiny sigma, never a division by 0.
+    float sigma = SDL_max(shadow->sigma, 0.001f);
+    fsapp_gl.Uniform1f(program->sigma, sigma);
+    fsapp_gl.Uniform1f(program->erf_scale, 1.0f / (sigma * 1.41421356f));
+    fsapp_gl.Uniform1f(program->corner_radius, SDL_max(shadow->corner_radius, 0.0f));
+    fsapp_gl.Uniform1f(program->height, (float)gldraw.pixel_height);
     set_rect(rect);
     set_depth(depth);
     glDrawArrays(GL_TRIANGLE_FAN, 0, 4);

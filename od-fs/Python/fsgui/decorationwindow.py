@@ -1,6 +1,7 @@
 from fsapp.surfaceapi.v1 import Band, Configure, Role, SurfaceEvent
 
 from .scale import get_scale, rect_to_pixels, to_pixels
+from .theme import BoxShadow
 from .types import PixelRect, PixelSize
 from .window import Window
 
@@ -58,6 +59,12 @@ class DecorationWindow(Window):
     def set_opacity(self, opacity: float) -> None:
         """The window's opacity, from 0 to 1 (as by default)."""
         self._surface.handle.set_opacity(opacity)
+
+    def get_shadow(self) -> BoxShadow | None:
+        """The theme's window shadow, as cast by the window it stands for, also as a child or in
+        another band. It is cast outside the window's box only, so not into the client area, and
+        follows the drawn rectangle and the opacity."""
+        return self.theme.window_shadow
 
     def widget_at(self, x: float, y: float) -> str | None:
         """None: the window ignores pointer input, so no widget of it takes a press."""

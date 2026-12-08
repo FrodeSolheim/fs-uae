@@ -11,14 +11,19 @@ extern "C" {
 
 void fsemu_screenshot_init(void);
 
+// The default screenshots directory, which the application gives (FS-UAE's is Screenshots in the
+// base directory), or NULL or "" for none. Can be called from any thread, also before
+// fsemu_screenshot_init; the directory is created when the next screenshot is taken.
+void fsemu_screenshot_set_default_dir(const char *dir);
+
 // Where screenshots go (screenshots_output_dir, a global setting), or NULL or "" for the default
-// screenshots directory (fsemu-screenshotdir.h). FSEMU_SCREENSHOTS_DIR comes before both. Can be
-// called from any thread, also before fsemu_screenshot_init; the directory is created when the
-// next screenshot is taken.
+// screenshots directory. FSEMU_SCREENSHOTS_DIR comes before both. Can be called from any thread,
+// also before fsemu_screenshot_init; the directory is created when the next screenshot is taken.
 void fsemu_screenshot_set_output_dir(const char *dir);
 
-// The directory screenshots go to, as set_output_dir and FSEMU_SCREENSHOTS_DIR choose it, which
-// may not exist yet; free with SDL_free. NULL when there is none (logged). Any thread.
+// The directory screenshots go to, as FSEMU_SCREENSHOTS_DIR, set_output_dir and set_default_dir
+// choose it, which may not exist yet; free with SDL_free. NULL when there is none (logged). Any
+// thread.
 char *fsemu_screenshot_find_dir(void);
 
 void fsemu_screenshot_capture(void);

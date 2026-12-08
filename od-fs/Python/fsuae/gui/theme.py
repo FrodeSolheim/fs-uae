@@ -1,6 +1,6 @@
 """FS-UAE's look: FSUAETheme adds the roles of the top's own widgets (the configuration window's
 sidebar, bars and cards, the workspace windows and their title bar, the host window's chrome, the
-dock, the session window and notifications) to fsgui's generic Theme, whose roles it keeps. FS-UAE
+dock, the session window and the alerts) to fsgui's generic Theme, whose roles it keeps. FS-UAE
 makes it the default theme at start (fsuae/init.py).
 
 The top's widgets get it with fsuae_theme(widget.theme). Colours given to a widget to keep (a
@@ -9,6 +9,8 @@ while the widget is shown (fsgui's ThemeColour)."""
 
 import logging
 import os
+from collections.abc import Mapping
+from types import MappingProxyType
 
 from fsapp.eventservice import Event, EventService
 from fsapp.systemtheme import (
@@ -17,129 +19,309 @@ from fsapp.systemtheme import (
     get_system_theme,
     to_system_theme,
 )
-from fsgui.theme import DarkTheme, Theme, get_default_theme, set_default_theme
+from fsgui.theme import (
+    BoxShadow,
+    DarkTheme,
+    Theme,
+    get_default_theme,
+    mixed,
+    set_default_theme,
+)
 from fsgui.types import Colour, TColour
 from fsuae.services.settingsservice import SettingsService
+
+# A gadget's background: a colour (RGB) blended onto the title bar at an alpha from 0 to 1,
+# normally, under the pointer and pressed.
+Gadget = tuple[tuple[int, int, int], tuple[float, float, float]]
 
 
 class FSUAETheme(Theme):
     # --- Text ---
 
-    # Text on FS-UAE's own surfaces (names, values, labels), quieter text (descriptions, states,
-    # captions) and the quietest (an arrow between a port and its device).
-    primary_text: TColour = (0x1C, 0x22, 0x30, 0xFF)
-    secondary_text: TColour = (0x4A, 0x52, 0x63, 0xFF)
-    tertiary_text: TColour = (0x8A, 0x90, 0x9C, 0xFF)
+    # Text on FS-UAE's own surfaces (names, values, labels; also dark strokes), quieter text
+    # (descriptions, states, captions, section labels) and the quietest (an arrow between a port
+    # and its device).
+    primary_text: TColour = (0x26, 0x26, 0x26, 0xFF)
+    secondary_text: TColour = (0x56, 0x56, 0x56, 0xFF)
+    tertiary_text: TColour = (0x93, 0x93, 0x93, 0xFF)
 
     # --- Surfaces ---
 
-    # A workspace window's body and the dock; the configuration window's sidebar and bottom bar; a
-    # card, the machine bar and a dock tile.
-    surface_background: TColour = (0xF4, 0xF5, 0xF7, 0xFF)
-    panel_background: TColour = (0xEB, 0xED, 0xF0, 0xFF)
-    card_background: TColour = Colour.WHITE
+    # A workspace window's body; a panel (the Alerts panel's strip, the lines between the ROM
+    # manager's rows); a card and the machine bar. The configuration window's sidebar and bottom
+    # bar are fsgui's window_background.
+    surface_background: TColour = (0xF4, 0xF4, 0xF4, 0xFF)
+    # The pages beside a sidebar: the configuration, settings and ROM manager windows' bodies.
+    content_background: TColour = (0xEC, 0xEC, 0xEC, 0xFF)
+    panel_background: TColour = (0xED, 0xED, 0xED, 0xFF)
+    card_background: TColour = (0xF8, 0xF8, 0xF8, 0xFF)
     # Lines between areas and around cards and tiles, and stronger ones (the dock's border, the
     # host window title bar's separator).
-    divider: TColour = (0xD3, 0xD7, 0xDE, 0xFF)
-    strong_divider: TColour = (0x9A, 0xA0, 0xAA, 0xFF)
+    divider: TColour = (0xD8, 0xD8, 0xD8, 0xFF)
+    strong_divider: TColour = (0xA0, 0xA0, 0xA0, 0xFF)
+    # The line above the configuration window's bottom bar.
+    bottom_bar_divider: TColour = (0xD0, 0xD0, 0xD0, 0xFF)
+    # The dashed outline of an empty card that a file can be dropped on (an empty drive).
+    drop_target_outline: TColour = (0xB3, 0xB3, 0xB3, 0xFF)
     # An item, tile or button under the pointer, and pressed.
-    hover: TColour = (0xD5, 0xDA, 0xE2, 0xFF)
-    pressed: TColour = (0xC3, 0xC9, 0xD3, 0xFF)
-    # The accent as a fill (the chosen sidebar item, the Start button), under the pointer, pressed
-    # and disabled, and text and glyphs on it (and on the disabled fill).
-    accent: TColour = (0x3F, 0x67, 0xAD, 0xFF)
-    accent_hover: TColour = (0x36, 0x59, 0x97, 0xFF)
-    accent_pressed: TColour = (0x2E, 0x4D, 0x83, 0xFF)
-    accent_disabled: TColour = (0x8A, 0x90, 0x9C, 0xFF)
+    hover: TColour = (0xDC, 0xDC, 0xDC, 0xFF)
+    pressed: TColour = (0xCA, 0xCA, 0xCA, 0xFF)
+    # The accent (fsgui's Theme.accent) as a fill (the chosen sidebar item), the disabled fill
+    # (Start while it is blocked), and text and glyphs on them. The accent as text, glyphs and
+    # lines on FS-UAE's own backgrounds (a link, a focus ring, what a file dragged over a card
+    # does) is fsgui's accent_foreground, lighter than the fill in the dark scheme, to read on
+    # dark greys.
+    accent_disabled: TColour = (0x93, 0x93, 0x93, 0xFF)
     accent_text: TColour = Colour.WHITE
     accent_disabled_text: TColour = Colour.WHITE
-    # The accent as text, glyphs and lines on FS-UAE's own backgrounds (a focus ring, what a file
-    # dragged over a card does): lighter than the fill in the dark scheme, to read on dark greys.
-    accent_foreground: TColour = (0x3F, 0x67, 0xAD, 0xFF)
-    # A card that a dragged file can be dropped on.
-    drop_highlight: TColour = (0xE8, 0xEE, 0xF8, 0xFF)
+    # Quieter text on the accent fill (a status under a chosen sidebar item's label).
+    accent_quiet_text: TColour = (0xF3, 0xE6, 0xF4, 0xFF)
     # Shadows (RGB; the alpha is the shadow's own).
-    shadow: tuple[int, int, int] = (0x14, 0x1C, 0x2D)
+    shadow: tuple[int, int, int] = (0x00, 0x00, 0x00)
 
     # --- Workspace windows ---
 
     # The outline around a workspace window, the title bar's text and glyphs while the window is
     # focused and not (the bar is fsgui's title_bar_colour), and the gadgets' background (a colour
-    # at an alpha from 0 to 1, blended onto the bar).
-    workspace_outline: TColour = (0x7D, 0x85, 0x94, 0xFF)
+    # at an alpha from 0 to 1, blended onto the bar), with its alpha normally, under the pointer
+    # and pressed.
+    workspace_outline: TColour = (0x88, 0x88, 0x88, 0xFF)
     title_bar_focused_text: TColour = Colour.WHITE
-    title_bar_unfocused_text: TColour = (0x4A, 0x52, 0x63, 0xFF)
-    gadget_focused: tuple[tuple[int, int, int], float] = ((0xFF, 0xFF, 0xFF), 0.16)
-    gadget_unfocused: tuple[tuple[int, int, int], float] = ((0x1C, 0x22, 0x30), 0.08)
+    title_bar_unfocused_text: TColour = (0x56, 0x56, 0x56, 0xFF)
+    gadget_focused: Gadget = ((0xFF, 0xFF, 0xFF), (0.16, 0.24, 0.32))
+    gadget_unfocused: Gadget = ((0x26, 0x26, 0x26), (0.08, 0.16, 0.24))
 
     # --- The host window's chrome ---
 
-    # The title bar and borders, the outline around them (where the platform draws none), the
-    # version's text, and the close button under the pointer, pressed, and its glyph then. The
-    # client area's background behind the front end, the start zoom and after a session.
-    chrome_background: TColour = (0xF4, 0xF5, 0xF7, 0xFF)
+    # The borders, the title bar (and the menu bar over it), the outline around them (where the
+    # platform draws none), the version's text, and the close button under the pointer, pressed,
+    # and its glyph then. The client area's background behind the front end, the start zoom and
+    # after a session.
+    chrome_background: TColour = (0xF4, 0xF4, 0xF4, 0xFF)
+    chrome_title_bar: TColour = (0xF4, 0xF4, 0xF4, 0xFF)
     chrome_outline: TColour = (0x90, 0x90, 0x90, 0xFF)
-    chrome_version_text: TColour = (0x3A, 0x42, 0x52, 0xFF)
+    chrome_version_text: TColour = (0x46, 0x46, 0x46, 0xFF)
+    # The pill after the app's name in the title bar that shows the development stage (ALPHA), and
+    # its text.
+    chrome_prerelease_pill: TColour = (0xF0, 0xC4, 0x3C, 0xFF)
+    chrome_prerelease_text: TColour = (0x3D, 0x2C, 0x00, 0xFF)
+    # Notices: the hint pills (fsuae/gui/hintpill.py), the alpha pill below the title bar
+    # (app/alphapill.py) and the Kickstart hint above the dock, and the ROMs tile while it shows
+    # (app/kickstarthint.py). The background, outline, warning sign (and close button's X) and text,
+    # and a close button's background under the pointer and pressed, also a dock tile's in the
+    # warning state (app/dock.py).
+    notice_background: TColour = (0xFF, 0xF4, 0xD6, 0xFF)
+    notice_outline: TColour = (0xD9, 0xA2, 0x1B, 0xFF)
+    notice_icon: TColour = (0x8A, 0x5A, 0x00, 0xFF)
+    notice_text: TColour = (0x3D, 0x2C, 0x00, 0xFF)
+    notice_close_hover: TColour = (0xF7, 0xE1, 0xA6, 0xFF)
+    notice_close_pressed: TColour = (0xF0, 0xCF, 0x7A, 0xFF)
     danger: TColour = (0xD0, 0x47, 0x3B, 0xFF)
     danger_pressed: TColour = (0xB3, 0x3A, 0x30, 0xFF)
     danger_text: TColour = Colour.WHITE
-    client_background: TColour = (0xB8, 0xBC, 0xC4, 0xFF)
+    client_background: TColour = (0xBC, 0xBC, 0xBC, 0xFF)
+    # The dots on the client area's background (app/mainwindow.py's BackgroundDots), in design
+    # units: a grid this far apart from the client area's top left corner, the dots growing from
+    # the smallest radius there to the largest in the bottom right corner above the dock, quickly
+    # through the middle and then levelling off.
+    client_dots_spacing: float = 8
+    client_dots_min_radius: float = 0.7
+    client_dots_max_radius: float = 1.45
+    # Black at 7 %.
+    client_dots: TColour = (0x00, 0x00, 0x00, 0x12)
 
-    # --- The session window and notifications ---
+    # --- The dock ---
+
+    # The dock's background (also a disabled tile's), and a tile's: at rest, its outline, under the
+    # pointer (lighter: the tiles are raised), pressed or held (darker), and its outline while
+    # pressed (a held tile has the workspace's outline).
+    dock_background: TColour = (0xE4, 0xE4, 0xE4, 0xFF)
+    dock_tile: TColour = (0xF0, 0xF0, 0xF0, 0xFF)
+    dock_tile_outline: TColour = (0xD0, 0xD0, 0xD0, 0xFF)
+    dock_tile_hover: TColour = (0xF8, 0xF8, 0xF8, 0xFF)
+    dock_tile_pressed: TColour = (0xD0, 0xD0, 0xD0, 0xFF)
+    dock_tile_pressed_outline: TColour = (0xB8, 0xB8, 0xB8, 0xFF)
+    # The divider before the Alerts tile, a groove: its shadow line, then its highlight line.
+    dock_groove: tuple[TColour, TColour] = ((0xC8, 0xC8, 0xC8, 0xFF), (0xF2, 0xF2, 0xF2, 0xFF))
+
+    # --- The session window ---
 
     session_background: TColour = (0xF4, 0xF4, 0xF4, 0xFF)
     session_outline: TColour = (0x90, 0x90, 0x90, 0xFF)
     session_highlight: TColour = (0x33, 0x77, 0xDD, 0xFF)
-    notification_background: TColour = (0x50, 0x50, 0x50, 0xFF)
-    notification_text: TColour = Colour.WHITE
-    notification_secondary_text: TColour = (0xCC, 0xCC, 0xCC, 0xFF)
+
+    # --- Alerts in the workspace (the Alerts panel and window, the dock's dot) ---
+
+    alert_body_text: TColour = (0x46, 0x46, 0x46, 0xFF)
+    # An alert card's background, outline and icon, by severity.
+    info_card: tuple[TColour, TColour, TColour] = (
+        (0xEE, 0xF2, 0xFA, 0xFF),
+        (0x8E, 0xA6, 0xD6, 0xFF),
+        (0x2C, 0x4F, 0x97, 0xFF),
+    )
+    warning_card: tuple[TColour, TColour, TColour] = (
+        (0xFF, 0xF4, 0xD6, 0xFF),
+        (0xD9, 0xA2, 0x1B, 0xFF),
+        (0x8A, 0x5A, 0x00, 0xFF),
+    )
+    # REVIEW: Stand-ins: no error alert is designed yet.
+    error_card: tuple[TColour, TColour, TColour] = (
+        (0xFD, 0xEC, 0xEA, 0xFF),
+        (0xD0, 0x47, 0x3B, 0xFF),
+        (0xA3, 0x2A, 0x20, 0xFF),
+    )
+    alerts_dot: TColour = (0xF0, 0xBD, 0x1E, 0xFF)
+    alerts_dot_outline: TColour = (0x26, 0x26, 0x26, 0xFF)
+
+    # --- The ROM manager ---
+
+    # Body text and values (the ROM manager's explanations).
+    body_text: TColour = (0x46, 0x46, 0x46, 0xFF)
+    # A ROM's status pill (background, text): found, missing and needed by an open configuration,
+    # and missing (not needed).
+    rom_found: tuple[TColour, TColour] = ((0xDC, 0xF2, 0xE3, 0xFF), (0x1D, 0x6B, 0x38, 0xFF))
+    rom_missing: tuple[TColour, TColour] = ((0xFF, 0xF4, 0xD6, 0xFF), (0x8A, 0x5A, 0x00, 0xFF))
+    rom_optional: tuple[TColour, TColour] = ((0xE9, 0xE9, 0xE9, 0xFF), (0x46, 0x46, 0x46, 0xFF))
+    # The row of a ROM an open configuration needs and that is missing.
+    rom_needed_missing_row: TColour = (0xFF, 0xFA, 0xF0, 0xFF)
+    # A sidebar status line that calls for attention (a needed ROM missing).
+    attention_text: TColour = (0x8A, 0x5A, 0x00, 0xFF)
+    # A scanned folder's icon in the sidebar (the warning card's outline), and Amiga Forever's
+    # folder's, found automatically (the floppy drives' category colour).
+    rom_folder_icon: TColour = (0xD9, 0xA2, 0x1B, 0xFF)
+    rom_amiga_forever_icon: TColour = (0x3F, 0x6F, 0xC4, 0xFF)
+
+    # --- The configuration window's sidebar ---
+
+    # A category under the pointer, on the sidebar's window_background.
+    sidebar_hover: TColour = (0xD3, 0xD3, 0xD3, 0xFF)
+    # A category's icon (by its id), stroked in the colour and filled with it at 20 % (the icon's
+    # own fill opacity); the chosen category's in accent_text. A category not here (the settings
+    # window's) is in primary_text.
+    category_colours: Mapping[str, TColour] = MappingProxyType(
+        {
+            "summary": (0x7A, 0x44, 0x83, 0xFF),
+            "floppies": (0x3F, 0x6F, 0xC4, 0xFF),
+            "cpu": (0x2F, 0x9E, 0x55, 0xFF),
+            "chipset": (0x8A, 0x4F, 0xB0, 0xFF),
+            "hd": (0xC2, 0x7A, 0x14, 0xFF),
+            "audio": (0xD9, 0x48, 0x3B, 0xFF),
+            "expansions": (0x1F, 0x8F, 0x8A, 0xFF),
+            "other": (0x6B, 0x6B, 0x6B, 0xFF),
+        }
+    )
+
+    # --- Colours from the accent ---
+
+    @property
+    def drop_highlight(self) -> TColour:
+        """A card that a dragged file can be dropped on: a tint of the accent."""
+        return mixed(self.card_background, self.accent, 0.11)
 
 
 class FSUAEDarkTheme(FSUAETheme, DarkTheme):
     """FS-UAE's look in the dark colour scheme: fsgui's DarkTheme for the generic roles, and the
-    top's roles in the same dark greys with a blue cast."""
+    top's roles in the same dark greys with a faint cool cast."""
 
-    primary_text: TColour = (0xE3, 0xE6, 0xEB, 0xFF)
-    secondary_text: TColour = (0xA3, 0xAA, 0xB6, 0xFF)
-    tertiary_text: TColour = (0x7A, 0x81, 0x8D, 0xFF)
+    primary_text: TColour = (0xE5, 0xE6, 0xE9, 0xFF)
+    secondary_text: TColour = (0xA8, 0xAB, 0xB1, 0xFF)
+    tertiary_text: TColour = (0x7F, 0x82, 0x88, 0xFF)
 
-    surface_background: TColour = (0x1E, 0x21, 0x27, 0xFF)
-    panel_background: TColour = (0x18, 0x1B, 0x20, 0xFF)
-    card_background: TColour = (0x2A, 0x2E, 0x36, 0xFF)
-    divider: TColour = (0x36, 0x3B, 0x45, 0xFF)
-    strong_divider: TColour = (0x4B, 0x52, 0x60, 0xFF)
-    hover: TColour = (0x34, 0x3A, 0x45, 0xFF)
-    pressed: TColour = (0x3E, 0x45, 0x52, 0xFF)
-    accent: TColour = (0x3F, 0x67, 0xAD, 0xFF)
-    accent_hover: TColour = (0x4A, 0x74, 0xBD, 0xFF)
-    accent_pressed: TColour = (0x35, 0x5A, 0x9C, 0xFF)
-    accent_disabled: TColour = (0x3A, 0x40, 0x4C, 0xFF)
+    surface_background: TColour = (0x20, 0x22, 0x25, 0xFF)
+    content_background: TColour = (0x20, 0x22, 0x25, 0xFF)
+    panel_background: TColour = (0x1A, 0x1C, 0x1E, 0xFF)
+    card_background: TColour = (0x2D, 0x2F, 0x33, 0xFF)
+    divider: TColour = (0x3A, 0x3C, 0x41, 0xFF)
+    strong_divider: TColour = (0x50, 0x54, 0x5B, 0xFF)
+    bottom_bar_divider: TColour = (0x3A, 0x3C, 0x41, 0xFF)
+    # REVIEW: A stand-in: only the light theme's drop target outline is designed.
+    drop_target_outline: TColour = (0x5A, 0x5E, 0x65, 0xFF)
+    hover: TColour = (0x38, 0x3B, 0x41, 0xFF)
+    pressed: TColour = (0x43, 0x46, 0x4D, 0xFF)
+    accent_disabled: TColour = (0x3E, 0x42, 0x48, 0xFF)
     accent_text: TColour = Colour.WHITE
-    accent_disabled_text: TColour = (0x8C, 0x93, 0x9F, 0xFF)
-    accent_foreground: TColour = (0x7F, 0xA6, 0xE8, 0xFF)
-    drop_highlight: TColour = (0x25, 0x30, 0x44, 0xFF)
+    accent_disabled_text: TColour = (0x91, 0x94, 0x9A, 0xFF)
+    accent_quiet_text: TColour = (0xF3, 0xE6, 0xF4, 0xFF)
     shadow: tuple[int, int, int] = (0x00, 0x00, 0x00)
+    # Black and heavier than the light theme's, to show on the dark backgrounds.
+    # REVIEW: A first value, judged in one grab; tune on screen.
+    window_shadow: BoxShadow | None = BoxShadow(colour=(0x00, 0x00, 0x00), alpha=0.5)
 
-    workspace_outline: TColour = (0x0E, 0x10, 0x14, 0xFF)
+    workspace_outline: TColour = (0x10, 0x10, 0x12, 0xFF)
     title_bar_focused_text: TColour = Colour.WHITE
-    title_bar_unfocused_text: TColour = (0xA3, 0xAA, 0xB6, 0xFF)
-    gadget_focused: tuple[tuple[int, int, int], float] = ((0xFF, 0xFF, 0xFF), 0.16)
-    gadget_unfocused: tuple[tuple[int, int, int], float] = ((0xFF, 0xFF, 0xFF), 0.08)
+    title_bar_unfocused_text: TColour = (0xA8, 0xAB, 0xB1, 0xFF)
+    gadget_focused: Gadget = ((0xFF, 0xFF, 0xFF), (0.16, 0.24, 0.32))
+    gadget_unfocused: Gadget = ((0xFF, 0xFF, 0xFF), (0.08, 0.16, 0.24))
 
-    chrome_background: TColour = (0x23, 0x26, 0x2D, 0xFF)
-    chrome_outline: TColour = (0x0E, 0x10, 0x14, 0xFF)
-    chrome_version_text: TColour = (0xA3, 0xAA, 0xB6, 0xFF)
+    chrome_background: TColour = (0x26, 0x27, 0x2A, 0xFF)
+    chrome_title_bar: TColour = (0x26, 0x27, 0x2A, 0xFF)
+    chrome_outline: TColour = (0x10, 0x10, 0x12, 0xFF)
+    chrome_version_text: TColour = (0xA8, 0xAB, 0xB1, 0xFF)
+    # REVIEW: The light theme's: amber stands out on the dark title bar too.
+    chrome_prerelease_pill: TColour = (0xF0, 0xC4, 0x3C, 0xFF)
+    chrome_prerelease_text: TColour = (0x3D, 0x2C, 0x00, 0xFF)
+    # REVIEW: The light theme's: pale warning notices on the dark workspace too.
+    notice_background: TColour = (0xFF, 0xF4, 0xD6, 0xFF)
+    notice_outline: TColour = (0xD9, 0xA2, 0x1B, 0xFF)
+    notice_icon: TColour = (0x8A, 0x5A, 0x00, 0xFF)
+    notice_text: TColour = (0x3D, 0x2C, 0x00, 0xFF)
+    notice_close_hover: TColour = (0xF7, 0xE1, 0xA6, 0xFF)
+    notice_close_pressed: TColour = (0xF0, 0xCF, 0x7A, 0xFF)
     danger: TColour = (0xC4, 0x3E, 0x33, 0xFF)
     danger_pressed: TColour = (0xA6, 0x33, 0x2A, 0xFF)
     danger_text: TColour = Colour.WHITE
-    client_background: TColour = (0x2E, 0x32, 0x3A, 0xFF)
+    client_background: TColour = (0x31, 0x33, 0x37, 0xFF)
+    # REVIEW: The light theme's dots, not designed for the dark background.
+    client_dots: TColour = (0x00, 0x00, 0x00, 0x12)
 
-    session_background: TColour = (0x23, 0x26, 0x2D, 0xFF)
-    session_outline: TColour = (0x4B, 0x52, 0x60, 0xFF)
+    dock_background: TColour = (0x20, 0x22, 0x25, 0xFF)
+    dock_tile: TColour = (0x2D, 0x2F, 0x33, 0xFF)
+    dock_tile_outline: TColour = (0x42, 0x45, 0x4B, 0xFF)
+    dock_tile_hover: TColour = (0x38, 0x3B, 0x41, 0xFF)
+    dock_tile_pressed: TColour = (0x43, 0x46, 0x4D, 0xFF)
+    dock_tile_pressed_outline: TColour = (0x55, 0x59, 0x5F, 0xFF)
+    dock_groove: tuple[TColour, TColour] = ((0x14, 0x15, 0x17, 0xFF), (0x2E, 0x30, 0x34, 0xFF))
+
+    session_background: TColour = (0x26, 0x27, 0x2A, 0xFF)
+    session_outline: TColour = (0x50, 0x54, 0x5B, 0xFF)
     session_highlight: TColour = (0x5A, 0x8F, 0xE6, 0xFF)
-    notification_background: TColour = (0x3A, 0x3F, 0x49, 0xFF)
-    notification_text: TColour = Colour.WHITE
-    notification_secondary_text: TColour = (0xC8, 0xCD, 0xD5, 0xFF)
+
+    # REVIEW: The alerts' dark colours are stand-ins: only the light ones are designed.
+    alert_body_text: TColour = (0xCB, 0xCE, 0xD2, 0xFF)
+    info_card: tuple[TColour, TColour, TColour] = (
+        (0x22, 0x2C, 0x3E, 0xFF),
+        (0x4A, 0x62, 0x94, 0xFF),
+        (0x8F, 0xB0, 0xEC, 0xFF),
+    )
+    warning_card: tuple[TColour, TColour, TColour] = (
+        (0x3A, 0x31, 0x1A, 0xFF),
+        (0x8A, 0x6A, 0x1E, 0xFF),
+        (0xF0, 0xBD, 0x1E, 0xFF),
+    )
+    error_card: tuple[TColour, TColour, TColour] = (
+        (0x3E, 0x24, 0x24, 0xFF),
+        (0x9A, 0x3E, 0x36, 0xFF),
+        (0xF0, 0x8A, 0x80, 0xFF),
+    )
+    alerts_dot: TColour = (0xF0, 0xBD, 0x1E, 0xFF)
+    alerts_dot_outline: TColour = (0x10, 0x10, 0x12, 0xFF)
+
+    # REVIEW: Stand-ins: only the ROM manager's light colours are designed.
+    body_text: TColour = (0xCB, 0xCE, 0xD2, 0xFF)
+    rom_found: tuple[TColour, TColour] = ((0x1E, 0x3A, 0x28, 0xFF), (0x8F, 0xD8, 0xA8, 0xFF))
+    rom_missing: tuple[TColour, TColour] = ((0x3A, 0x31, 0x1A, 0xFF), (0xF0, 0xBD, 0x1E, 0xFF))
+    rom_optional: tuple[TColour, TColour] = ((0x38, 0x3B, 0x41, 0xFF), (0xCB, 0xCE, 0xD2, 0xFF))
+    rom_needed_missing_row: TColour = (0x33, 0x2D, 0x22, 0xFF)
+    attention_text: TColour = (0xF0, 0xBD, 0x1E, 0xFF)
+    # The dark warning card's icon colour, and the floppy drives' category colour lightened.
+    rom_folder_icon: TColour = (0xF0, 0xBD, 0x1E, 0xFF)
+    rom_amiga_forever_icon: TColour = (0x6E, 0x96, 0xDC, 0xFF)
+
+    sidebar_hover: TColour = (0x38, 0x3B, 0x41, 0xFF)
+
+    @property
+    def drop_highlight(self) -> TColour:
+        return mixed(self.surface_background, self.accent, 0.21)
 
 
 logger = logging.getLogger(__name__)
@@ -266,6 +448,10 @@ def tertiary_text(theme: Theme) -> TColour:
     return fsuae_theme(theme).tertiary_text
 
 
+def body_text(theme: Theme) -> TColour:
+    return fsuae_theme(theme).body_text
+
+
 def accent_foreground(theme: Theme) -> TColour:
     return fsuae_theme(theme).accent_foreground
 
@@ -278,8 +464,24 @@ def surface_background(theme: Theme) -> TColour:
     return fsuae_theme(theme).surface_background
 
 
+def dock_background(theme: Theme) -> TColour:
+    return fsuae_theme(theme).dock_background
+
+
+def content_background(theme: Theme) -> TColour:
+    return fsuae_theme(theme).content_background
+
+
 def panel_background(theme: Theme) -> TColour:
     return fsuae_theme(theme).panel_background
+
+
+def window_background(theme: Theme) -> TColour:
+    return theme.window_background
+
+
+def flat_outline(theme: Theme) -> TColour:
+    return theme.flat_outline
 
 
 def card_background(theme: Theme) -> TColour:
@@ -290,17 +492,9 @@ def chrome_background(theme: Theme) -> TColour:
     return fsuae_theme(theme).chrome_background
 
 
+def chrome_title_bar(theme: Theme) -> TColour:
+    return fsuae_theme(theme).chrome_title_bar
+
+
 def session_background(theme: Theme) -> TColour:
     return fsuae_theme(theme).session_background
-
-
-def notification_background(theme: Theme) -> TColour:
-    return fsuae_theme(theme).notification_background
-
-
-def notification_text(theme: Theme) -> TColour:
-    return fsuae_theme(theme).notification_text
-
-
-def notification_secondary_text(theme: Theme) -> TColour:
-    return fsuae_theme(theme).notification_secondary_text

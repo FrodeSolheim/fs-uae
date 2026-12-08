@@ -104,6 +104,12 @@ def position_from_pixels(position: tuple[float, float], scale: float) -> tuple[f
     return position[0] / scale, position[1] / scale
 
 
+def wrapped_line_height(line_height: float, pixels_per_unit: float) -> int:
+    """A line height of wrapped text in design units in whole pixels, the same for every line (0
+    for the font's own line spacing)."""
+    return round(line_height * pixels_per_unit) if line_height > 0 else 0
+
+
 def get_scale() -> float:
     return _scale
 

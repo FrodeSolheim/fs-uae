@@ -1,12 +1,12 @@
 import os
 from typing import TYPE_CHECKING
 
-from app.mainwindow import MainWindow
+from app.mainwindow import BackgroundDots, MainWindow
 from fsgui.theme import get_default_theme
 from fsgui.types import PointerPosition
 from fsgui.windowmanager import WindowManager, get_client_origin
 
-from fsuae import version
+from fsuae import prerelease, version
 from fsuae.emulatorwindow import EmulatorWindow
 from fsuae.gui.theme import fsuae_theme
 
@@ -34,7 +34,16 @@ def window_size_from_environment(width: int, height: int) -> tuple[int, int]:
 
 class FSUAEMainWindow(MainWindow):
     def _set_client_background(self) -> None:
-        self.set_background_colour(fsuae_theme(get_default_theme()).client_background)
+        theme = fsuae_theme(get_default_theme())
+        self.set_background_colour(theme.client_background)
+        self.set_background_dots(
+            BackgroundDots(
+                theme.client_dots_spacing,
+                theme.client_dots_min_radius,
+                theme.client_dots_max_radius,
+                theme.client_dots,
+            )
+        )
 
     def __init__(self, *, fullscreen: bool = False):
         # width, height = 1366, 768
@@ -59,7 +68,9 @@ class FSUAEMainWindow(MainWindow):
 
         # Before MainWindow, which can enter fullscreen.
         self.__ui: "UIWindows | None" = None
-        super().__init__("FS-UAE", (width, height), fullscreen=fullscreen, version=version)
+        super().__init__(
+            "FS-UAE", (width, height), fullscreen=fullscreen, version=version, prerelease=prerelease
+        )
         # self.set_background_colour(Colour.GREY_11)
         # self.set_background_colour(Colour.RED)
 

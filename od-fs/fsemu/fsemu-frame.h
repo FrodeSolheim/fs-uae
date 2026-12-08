@@ -92,8 +92,10 @@ int fsemu_frame_counter_mod(int modulus);
 void fsemu_frame_start(double hz);
 
 // The emulation session has ended (its last frame has been posted, or it ended before its first):
-// fsemu's pacer is told so, and the UI thread gets the app event FSEMU_FRAME_SESSION_ENDED_EVENT
-// (fsapp-events.h; Python's fsemu.SESSION_ENDED_EVENT). Called on the emulation thread.
+// fsemu's pacer is told so, the frames it left in the video queue are dropped, and the UI thread
+// gets the app event FSEMU_FRAME_SESSION_ENDED_EVENT (fsapp-events.h; Python's
+// fsemu.SESSION_ENDED_EVENT). A session that starts after it (FS-UAE's stop command) starts as the
+// first did, at frame number 0. Called on the emulation thread.
 void fsemu_frame_on_session_ended(void);
 #define FSEMU_FRAME_SESSION_ENDED_EVENT "FSEMU_SESSION_ENDED"
 

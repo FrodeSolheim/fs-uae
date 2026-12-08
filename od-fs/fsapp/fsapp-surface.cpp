@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "fsapp-adornment.h"
 #include "fsapp-frame.h"
 #include "fsapp-input.h"
 #include "fsapp-navigation.h"
@@ -157,10 +158,10 @@ static void fsapp_surface_python_destructor(PyObject *surface_capsule)
 
 // -------------------------------------------------------------------------------------------------
 
-static fsapp_surface_t *fsapp_surface_new(int width, int height, int special)
+// A surface struct with its client state's defaults and its buffer (none when special), in no
+// record yet.
+static fsapp_surface_t *allocate_surface(int width, int height, int special)
 {
-    fsapp_surface_log_debug("Creating %dx%d surface\n", width, height);
-
     fsapp_surface_t *surface = (fsapp_surface_t *)malloc(sizeof(fsapp_surface_t));
     memset(surface, 0, sizeof(fsapp_surface_t));
     fsapp_refable_init_with_finalizer(&surface->refable, fsapp_surface_finalize);
@@ -171,7 +172,13 @@ static fsapp_surface_t *fsapp_surface_new(int width, int height, int special)
     surface->state.opacity = 1.0f;
     surface->state.raise_on_press = true;
     fsapp_surface_actually_create(surface, width, height);
+    return surface;
+}
 
+static fsapp_surface_t *fsapp_surface_new(int width, int height, int special)
+{
+    fsapp_surface_log_debug("Creating %dx%d surface\n", width, height);
+    fsapp_surface_t *surface = allocate_surface(width, height, special);
     SDL_Log("Adding surface %dx%d", surface->state.width, surface->state.height);
     // Created in this UI frame: the surface goes with its record.
     client_changed(surface);
@@ -405,6 +412,48 @@ bool fsapp_surface_get_clip_rectangle(const fsapp_surface_t *surface, SDL_FRect 
 {
     *rectangle = surface->state.clip_rectangle;
     return surface->state.has_clip_rectangle;
+}
+
+// A length of a shadow: 0 for NaN, and for a negative one when it must not be negative.
+static float shadow_length(float value, bool signed_length)
+{
+    if (SDL_isnanf(value)) {
+        return 0.0f;
+    }
+    return signed_length || value > 0.0f ? value : 0.0f;
+}
+
+static bool same_shadow(const fsapp_surface_shadow_t *a, const fsapp_surface_shadow_t *b)
+{
+    return a->offset_x == b->offset_x && a->offset_y == b->offset_y && a->blur == b->blur &&
+           a->corner_radius == b->corner_radius && same_color(a->colour, b->colour) &&
+           a->edges == b->edges;
+}
+
+void fsapp_surface_set_shadow(fsapp_surface_t *surface, const fsapp_surface_shadow_t *shadow)
+{
+    fsapp_surface_state_t *state = &surface->state;
+    fsapp_surface_shadow_t value = {};
+    if (shadow != NULL) {
+        value.offset_x = shadow_length(shadow->offset_x, true);
+        value.offset_y = shadow_length(shadow->offset_y, true);
+        value.blur = shadow_length(shadow->blur, false);
+        value.corner_radius = shadow_length(shadow->corner_radius, false);
+        value.colour = shadow->colour;
+        value.edges = shadow->edges & FSAPP_SURFACE_SHADOW_ALL_EDGES;
+    }
+    if (state->has_shadow == (shadow != NULL) && same_shadow(&state->shadow, &value)) {
+        return;
+    }
+    state->has_shadow = shadow != NULL;
+    state->shadow = value;
+    client_changed(surface);
+}
+
+bool fsapp_surface_get_shadow(const fsapp_surface_t *surface, fsapp_surface_shadow_t *shadow)
+{
+    *shadow = surface->state.shadow;
+    return surface->state.has_shadow;
 }
 
 static bool is_scale_support(int value)
@@ -956,6 +1005,201 @@ static PyObject *fsapp_surface_python_set_opacity(PyObject *self, PyObject *args
         return NULL;
     }
     fsapp_surface_set_opacity(surface, opacity);
+    Py_RETURN_NONE;
+}
+
+static PyObject *fsapp_surface_python_set_shadow(PyObject *self, PyObject *args)
+{
+    fsapp_surface_t *surface;
+    PyObject *shadow_object;
+    if (!PyArg_ParseTuple(args, "O&O:set_shadow", convert_surface, &surface, &shadow_object)) {
+        return NULL;
+    }
+    if (shadow_object == Py_None) {
+        fsapp_surface_set_shadow(surface, NULL);
+        Py_RETURN_NONE;
+    }
+    fsapp_surface_shadow_t shadow;
+    // "b" refuses a colour component outside 0 to 255.
+    if (!PyArg_ParseTuple(shadow_object, "ffff(bbbb)i:set_shadow", &shadow.offset_x,
+                          &shadow.offset_y, &shadow.blur, &shadow.corner_radius, &shadow.colour.r,
+                          &shadow.colour.g, &shadow.colour.b, &shadow.colour.a, &shadow.edges)) {
+        return NULL;
+    }
+    fsapp_surface_set_shadow(surface, &shadow);
+    Py_RETURN_NONE;
+}
+
+// -------------------------------------------------------------------------------------------------
+// Attached adornments, and buffers for their canvases (fsapp.surfaceapi.v1.Adornment).
+
+// Frees a buffer's surface struct (_fsapp_surface.create_buffer) with its capsule.
+static void buffer_python_destructor(PyObject *capsule)
+{
+    fsapp_surface_t *surface = (fsapp_surface_t *)PyCapsule_GetPointer(capsule, "fsapp_surface_t");
+    SDL_assert(surface != NULL);
+    free_buffer(surface);
+    fsapp_surface_unref(surface);
+}
+
+// _fsapp_surface.create_buffer((width, height)): a buffer that is not a surface, cleared to
+// transparent, for drawing in with the drawing functions as in a surface's buffer: a surface
+// struct with a buffer that is never in a UI frame's record (so never commit, show or destroy it
+// as a surface). Its capsule frees it.
+// REVIEW: A surface struct, so that the drawing functions (here, fsapp-font.cpp, fsapp-image.cpp)
+// take it unchanged; a buffer type of its own would need them all to take either.
+static PyObject *fsapp_surface_python_create_buffer(PyObject *self, PyObject *args)
+{
+    int width, height;
+    if (!PyArg_ParseTuple(args, "(ii):create_buffer", &width, &height)) {
+        return NULL;
+    }
+    if (width < 1 || height < 1) {
+        PyErr_Format(PyExc_ValueError, "Not the size of a buffer: %dx%d", width, height);
+        return NULL;
+    }
+    fsapp_surface_t *surface = allocate_surface(width, height, 0);
+    SDL_memset(surface->data, 0, (size_t)width * height * 4);
+    return PyCapsule_New(surface, "fsapp_surface_t", buffer_python_destructor);
+}
+
+namespace
+{
+
+// An adornment created from Python, and its surface, which it holds a reference to, so that the
+// surface's address (which identifies it to the adornment) is not reused while it lives. Both NULL
+// once it is destroyed.
+struct python_adornment {
+    fsapp_adornment_t *adornment;
+    fsapp_surface_t *surface;
+};
+
+} // namespace
+
+static void destroy_python_adornment(python_adornment *adornment)
+{
+    if (adornment->adornment == NULL) {
+        return;
+    }
+    fsapp_adornment_destroy(adornment->adornment);
+    fsapp_surface_unref(adornment->surface);
+    adornment->adornment = NULL;
+    adornment->surface = NULL;
+}
+
+static void adornment_python_destructor(PyObject *capsule)
+{
+    python_adornment *adornment =
+        (python_adornment *)PyCapsule_GetPointer(capsule, "fsapp_adornment_t");
+    SDL_assert(adornment != NULL);
+    destroy_python_adornment(adornment);
+    delete adornment;
+}
+
+// An "O&" converter for an adornment's capsule that is not destroyed, to its python_adornment.
+static int convert_python_adornment(PyObject *object, void *address)
+{
+    python_adornment *adornment =
+        (python_adornment *)PyCapsule_GetPointer(object, "fsapp_adornment_t");
+    if (adornment == NULL) {
+        return 0;
+    }
+    if (adornment->adornment == NULL) {
+        PyErr_SetString(PyExc_RuntimeError, "The adornment is destroyed");
+        return 0;
+    }
+    *(python_adornment **)address = adornment;
+    return 1;
+}
+
+// As convert_python_adornment, to its fsapp_adornment_t.
+static int convert_adornment(PyObject *object, void *address)
+{
+    python_adornment *adornment;
+    if (!convert_python_adornment(object, &adornment)) {
+        return 0;
+    }
+    *(fsapp_adornment_t **)address = adornment->adornment;
+    return 1;
+}
+
+// _fsapp_surface.create_adornment(surface, behind): an adornment attached in front of the surface,
+// or behind it, opaque, with an empty rectangle and no content. Its capsule destroys it.
+static PyObject *fsapp_surface_python_create_adornment(PyObject *self, PyObject *args)
+{
+    fsapp_surface_t *surface;
+    int behind;
+    if (!PyArg_ParseTuple(args, "O&p:create_adornment", convert_surface, &surface, &behind)) {
+        return NULL;
+    }
+    python_adornment *adornment = new python_adornment;
+    adornment->adornment = fsapp_adornment_create_attached(surface, behind);
+    fsapp_surface_ref(surface);
+    adornment->surface = surface;
+    PyObject *capsule = PyCapsule_New(adornment, "fsapp_adornment_t", adornment_python_destructor);
+    if (capsule == NULL) {
+        destroy_python_adornment(adornment);
+        delete adornment;
+    }
+    return capsule;
+}
+
+// _fsapp_surface.set_adornment_translucent(adornment, translucent).
+static PyObject *fsapp_surface_python_set_adornment_translucent(PyObject *self, PyObject *args)
+{
+    fsapp_adornment_t *adornment;
+    int translucent;
+    if (!PyArg_ParseTuple(args, "O&p:set_adornment_translucent", convert_adornment, &adornment,
+                          &translucent)) {
+        return NULL;
+    }
+    fsapp_adornment_set_opaque(adornment, !translucent);
+    Py_RETURN_NONE;
+}
+
+// _fsapp_surface.set_adornment_rectangle(adornment, (x, y, width, height)): the rectangle relative
+// to its surface, in the surface's buffer pixels (fsapp_adornment_set_relative_rect).
+static PyObject *fsapp_surface_python_set_adornment_rectangle(PyObject *self, PyObject *args)
+{
+    fsapp_adornment_t *adornment;
+    SDL_Rect rect;
+    if (!PyArg_ParseTuple(args, "O&(iiii):set_adornment_rectangle", convert_adornment, &adornment,
+                          &rect.x, &rect.y, &rect.w, &rect.h)) {
+        return NULL;
+    }
+    fsapp_adornment_set_relative_rect(adornment, rect.x, rect.y, rect.w, rect.h);
+    Py_RETURN_NONE;
+}
+
+// _fsapp_surface.commit_adornment(adornment, buffer): commits a copy of the whole buffer
+// (create_buffer) as the adornment's content.
+static PyObject *fsapp_surface_python_commit_adornment(PyObject *self, PyObject *args)
+{
+    fsapp_adornment_t *adornment;
+    fsapp_surface_t *buffer;
+    if (!PyArg_ParseTuple(args, "O&O&:commit_adornment", convert_adornment, &adornment,
+                          convert_surface, &buffer)) {
+        return NULL;
+    }
+    if (buffer->sdl == NULL) {
+        PyErr_SetString(PyExc_ValueError, "The buffer is empty");
+        return NULL;
+    }
+    int width = buffer->state.width;
+    int height = buffer->state.height;
+    fsapp_adornment_commit_copy(adornment, buffer->data, width, height, width * 4,
+                                FSAPP_ADORNMENT_FORMAT_BGRA, 0, height);
+    Py_RETURN_NONE;
+}
+
+// _fsapp_surface.destroy_adornment(adornment): destroys it, as freeing its capsule does.
+static PyObject *fsapp_surface_python_destroy_adornment(PyObject *self, PyObject *args)
+{
+    python_adornment *adornment;
+    if (!PyArg_ParseTuple(args, "O&:destroy_adornment", convert_python_adornment, &adornment)) {
+        return NULL;
+    }
+    destroy_python_adornment(adornment);
     Py_RETURN_NONE;
 }
 
@@ -1732,6 +1976,14 @@ static PyMethodDef fsapp_surface_python_methods[] = {
     {"get_clip_rectangle", fsapp_surface_python_get_clip_rectangle, METH_VARARGS, "..."},
     {"set_translucent", fsapp_surface_python_set_translucent, METH_VARARGS, "..."},
     {"set_opacity", fsapp_surface_python_set_opacity, METH_VARARGS, "..."},
+    {"set_shadow", fsapp_surface_python_set_shadow, METH_VARARGS, "..."},
+    {"create_buffer", fsapp_surface_python_create_buffer, METH_VARARGS, "..."},
+    {"create_adornment", fsapp_surface_python_create_adornment, METH_VARARGS, "..."},
+    {"set_adornment_translucent", fsapp_surface_python_set_adornment_translucent, METH_VARARGS,
+     "..."},
+    {"set_adornment_rectangle", fsapp_surface_python_set_adornment_rectangle, METH_VARARGS, "..."},
+    {"commit_adornment", fsapp_surface_python_commit_adornment, METH_VARARGS, "..."},
+    {"destroy_adornment", fsapp_surface_python_destroy_adornment, METH_VARARGS, "..."},
     {"set_visible", fsapp_surface_python_set_visible, METH_VARARGS, "..."},
     {"set_focusable", fsapp_surface_python_set_focusable, METH_VARARGS, "..."},
     {"set_raise_on_press", fsapp_surface_python_set_raise_on_press, METH_VARARGS, "..."},
@@ -1837,6 +2089,11 @@ static PyObject *fsapp_surface_python_initfunc(void)
         {"CAP_BUTT", FSAPP_PATH_CAP_BUTT},
         {"CAP_ROUND", FSAPP_PATH_CAP_ROUND},
         {"CAP_SQUARE", FSAPP_PATH_CAP_SQUARE},
+        // The edges a shadow falls from (set_shadow), as bits.
+        {"SHADOW_TOP", FSAPP_SURFACE_SHADOW_TOP},
+        {"SHADOW_RIGHT", FSAPP_SURFACE_SHADOW_RIGHT},
+        {"SHADOW_BOTTOM", FSAPP_SURFACE_SHADOW_BOTTOM},
+        {"SHADOW_LEFT", FSAPP_SURFACE_SHADOW_LEFT},
     };
     for (const auto &entry : kinds) {
         if (PyModule_AddIntConstant(module, entry.name, entry.kind) < 0) {
@@ -1875,6 +2132,7 @@ bool same_layout(const fsapp_surface_state_t *a, const fsapp_surface_state_t *b)
            same_rectangle(&a->drawn_rectangle, &b->drawn_rectangle) &&
            a->has_clip_rectangle == b->has_clip_rectangle &&
            same_rectangle(&a->clip_rectangle, &b->clip_rectangle) &&
+           a->has_shadow == b->has_shadow && same_shadow(&a->shadow, &b->shadow) &&
            same_color(a->fill_color, b->fill_color) &&
            a->filled_while_empty == b->filled_while_empty && a->focusable == b->focusable &&
            a->raise_on_press == b->raise_on_press && a->text_input == b->text_input &&
@@ -1903,6 +2161,9 @@ static struct {
     // reference.
     std::vector<raise_request> raise_requests;
     std::vector<fsapp_surface_t *> focus_requests;
+    // The changes to attached adornments made in the current UI frame (fsapp-adornment.h),
+    // collected when it ends.
+    fsapp_adornment_changes_t *adornment_changes;
     // Whether the first record has been handed over.
     bool handed_first;
     // Whether the UI thread waits, before its next UI frame, for its last record to be taken in
@@ -1927,6 +2188,7 @@ static struct {
     std::vector<fsapp_surface_t *> destroyed;
     std::vector<raise_request> raise_requests;
     std::vector<fsapp_surface_t *> focus_requests;
+    fsapp_adornment_changes_t *adornment_changes;
     bool pending;
     // The number of the UI frame that handed over the pending record.
     uint64_t ui_frame;
@@ -1954,6 +2216,7 @@ static struct {
     std::vector<fsapp_surface_t *> destroyed;
     std::vector<raise_request> raise_requests;
     std::vector<fsapp_surface_t *> focus_requests;
+    fsapp_adornment_changes_t *adornment_changes;
     // The top-levels lowered by the record being applied, for keyboard focus.
     std::vector<fsapp_surface_t *> lowered;
     // The applied surfaces, in the order they were created (in the records), each holding a
@@ -1981,6 +2244,9 @@ static struct {
     // surfaces' ratios follow.
     float display_scale = 1.0f;
 } g_host;
+
+// Whether this thread is the UI thread inside a UI frame (fsapp_surface_is_in_ui_frame).
+static thread_local bool t_in_ui_frame;
 
 // Puts the destruction of a surface (just marked destroyed) in a record. Inside a UI frame, on its
 // thread, the buffer is freed at once (the drawing side never reads it while a UI frame runs) and
@@ -2076,8 +2342,11 @@ bool fsapp_surface_end_ui_frame(void)
     // without surfaces is drawn at all (no frame is drawn before the first record).
     std::vector<raise_request> &raise_requests = g_ui.raise_requests;
     std::vector<fsapp_surface_t *> &focus_requests = g_ui.focus_requests;
+    g_ui.adornment_changes = fsapp_adornment_end_ui_frame();
     bool hand_over = !record.empty() || !destroyed.empty() || !raise_requests.empty() ||
-                     !focus_requests.empty() || !g_ui.handed_first;
+                     !focus_requests.empty() || g_ui.adornment_changes != NULL ||
+                     !g_ui.handed_first;
+    t_in_ui_frame = false;
     SDL_LockMutex(g_slot.mutex);
     g_slot.in_ui_frame = false;
     if (hand_over) {
@@ -2087,6 +2356,8 @@ bool fsapp_surface_end_ui_frame(void)
         g_slot.destroyed.swap(destroyed);
         g_slot.raise_requests.swap(raise_requests);
         g_slot.focus_requests.swap(focus_requests);
+        g_slot.adornment_changes = g_ui.adornment_changes;
+        g_ui.adornment_changes = NULL;
         g_slot.pending = true;
         g_slot.ui_frame = g_ui.ui_frame;
         g_slot.handed += 1;
@@ -2121,8 +2392,14 @@ bool fsapp_surface_wait_for_next_ui_frame(void)
     SDL_UnlockMutex(g_slot.mutex);
     if (!stopped) {
         g_ui.ui_frame += 1;
+        t_in_ui_frame = true;
     }
     return !stopped;
+}
+
+bool fsapp_surface_is_in_ui_frame(void)
+{
+    return t_in_ui_frame;
 }
 
 uint64_t fsapp_surface_get_ui_frame(void)
@@ -2376,6 +2653,7 @@ static void build_flat_list(void)
         copy.y = device.y;
         copy.width = device.width;
         copy.height = device.height;
+        copy.ratio = ratio;
         copy.drawn = {(float)device.x, (float)device.y, (float)device.width, (float)device.height};
         if (applied.state.has_drawn_rectangle) {
             copy.drawn = scale_rectangle(&applied.state.drawn_rectangle, ratio);
@@ -2389,6 +2667,16 @@ static void build_flat_list(void)
         copy.visible = entry.shown;
         copy.translucent = applied.state.translucent;
         copy.opacity = applied.state.opacity;
+        if (applied.state.has_shadow) {
+            const fsapp_surface_shadow_t &shadow = applied.state.shadow;
+            copy.has_shadow = true;
+            copy.shadow.offset_x = (float)(shadow.offset_x * ratio);
+            copy.shadow.offset_y = (float)(shadow.offset_y * ratio);
+            copy.shadow.blur = (float)(shadow.blur * ratio);
+            copy.shadow.corner_radius = (float)(shadow.corner_radius * ratio);
+            copy.shadow.colour = shadow.colour;
+            copy.shadow.edges = shadow.edges;
+        }
         if (surface->streamed) {
             copy.streamed = true;
             copy.fill_color = applied.state.fill_color;
@@ -2563,6 +2851,8 @@ void fsapp_surface_write_snapshot(fsapp_snapshot_layout_t *layout,
         g_host.destroyed.swap(g_slot.destroyed);
         g_host.raise_requests.swap(g_slot.raise_requests);
         g_host.focus_requests.swap(g_slot.focus_requests);
+        g_host.adornment_changes = g_slot.adornment_changes;
+        g_slot.adornment_changes = NULL;
         g_slot.pending = false;
         g_host.record_ui_frame = g_slot.ui_frame;
         taken = true;
@@ -2570,6 +2860,9 @@ void fsapp_surface_write_snapshot(fsapp_snapshot_layout_t *layout,
     SDL_UnlockMutex(g_slot.mutex);
 
     if (taken) {
+        // Applied here, so that fsapp_adornment_write_snapshot writes them into the same snapshot.
+        fsapp_adornment_apply_changes(g_host.adornment_changes);
+        g_host.adornment_changes = NULL;
         // The destroyed surfaces are handed over once, with the record (carried over with it
         // while the drawing side has not taken it, above).
         for (fsapp_surface_t *surface : g_host.destroyed) {

@@ -116,6 +116,39 @@ def set_opacity(surface: object, opacity: float, /) -> None:
     """Sets the surface's opacity, from 0 to 1 (clamped; 1 by default): its content's alpha (1 when
     opaque) is multiplied by it."""
 
+def set_shadow(
+    surface: object,
+    shadow: tuple[float, float, float, float, tuple[int, int, int, int], int] | None,
+    /,
+) -> None:
+    """Sets the surface's shadow, (offset x, offset y, blur, corner radius, (r, g, b, a), edges) in
+    its buffer pixels with straight RGBA and the edges it falls from as SHADOW_* bits, or with None
+    none, as by default. Drawn only outside the surface's box; takes no input."""
+
+def create_buffer(size: tuple[int, int], /) -> object:
+    """A buffer that is not a surface (width and height at least 1), cleared to transparent, which
+    the drawing functions and get_buffer take as a surface's: for an adornment's canvas. Never
+    commit, show or destroy it as a surface; freeing the capsule frees it."""
+
+def create_adornment(surface: object, behind: bool, /) -> object:
+    """An adornment attached in front of the surface, or behind it (in front of its shadow), opaque,
+    with an empty rectangle and no content. It takes no input and follows the surface. Freeing the
+    capsule destroys it. The adornment functions raise RuntimeError once it is destroyed."""
+
+def set_adornment_translucent(adornment: object, translucent: bool, /) -> None:
+    """Whether the adornment is blended with its content's alpha (premultiplied), or opaque."""
+
+def set_adornment_rectangle(adornment: object, rectangle: tuple[int, int, int, int], /) -> None:
+    """The rectangle the adornment's content is stretched to, (x, y, width, height) in its
+    surface's buffer pixels relative to the surface's top left corner."""
+
+def commit_adornment(adornment: object, buffer: object, /) -> None:
+    """Commits a copy of the whole buffer (create_buffer) as the adornment's content; it shows with
+    fsapp's next frame."""
+
+def destroy_adornment(adornment: object, /) -> None:
+    """Destroys the adornment; it disappears with fsapp's next frame."""
+
 def set_visible(surface: object, visible: bool, /) -> None:
     """Shows or hides the surface (hidden when created)."""
 
@@ -209,6 +242,10 @@ PATH_CIRCLE: Final[int]
 CAP_BUTT: Final[int]
 CAP_ROUND: Final[int]
 CAP_SQUARE: Final[int]
+SHADOW_TOP: Final[int]
+SHADOW_RIGHT: Final[int]
+SHADOW_BOTTOM: Final[int]
+SHADOW_LEFT: Final[int]
 SCALE_ONE: Final[int]
 SCALE_ANY: Final[int]
 POINTER_SHAPE_DEFAULT: Final[int]

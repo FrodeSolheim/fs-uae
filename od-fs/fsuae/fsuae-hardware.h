@@ -25,9 +25,21 @@ PyObject *fsuae_hardware_python_has_midi_devices(PyObject *self, PyObject *args)
 // (a tuple of ints; romdata in rommgr.cpp), or "" when none was found.
 PyObject *fsuae_hardware_python_find_rom(PyObject *self, PyObject *args);
 
+// is_known_rom(crc32) -> whether the core knows the ROM with this CRC32, as add_rom finds it; adds
+// nothing.
+PyObject *fsuae_hardware_python_is_known_rom(PyObject *self, PyObject *args);
+
 // add_rom(path, crc32) -> whether the core knows the ROM; adds it to the core's ROM list. Called on
 // the UI thread before the emulation thread starts (as _fsuae_main.init sets up the core there).
 PyObject *fsuae_hardware_python_add_rom(PyObject *self, PyObject *args);
+
+// rom_id(crc32) -> the WinUAE ROM ID of the ROM with this CRC32 (romdata in rommgr.cpp), or -1 when
+// the core does not know it.
+PyObject *fsuae_hardware_python_rom_id(PyObject *self, PyObject *args);
+
+// clear_roms() -> empties the core's ROM list, before the ROMs that are left are added again
+// (add_rom), when a ROM folder is no longer scanned.
+PyObject *fsuae_hardware_python_clear_roms(PyObject *self, PyObject *args);
 
 #ifdef __cplusplus
 }

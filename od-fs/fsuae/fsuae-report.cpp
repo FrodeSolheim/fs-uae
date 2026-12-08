@@ -6,9 +6,10 @@
  * with its launch, into a report that the last report sent and the slot share; it is never changed.
  * The events of a frame are kept on the emulation thread until the frame's report is sent, and then
  * moved to the end of the slot's events; each is logged when it is added, or, after an outcome that
- * waits for its value, when the values are filled in. The slot holds one report and the events not
+ * waits for its value, when the values are filled in. The ids of the warnings added for the launch
+ * are kept, so that each is added once per launch. The slot holds one report and the events not
  * taken behind a mutex; the UI thread takes both when woken, and a report sent before then replaces
- * the report.
+ * the report. Events sent outside a frame go into the slot without a report.
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -19,6 +20,7 @@
 #include <SDL3/SDL.h>
 
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,21 +43,31 @@ typedef std::shared_ptr<const launch_report> shared_launch_report;
 enum session_event_type {
     SESSION_EVENT_OUTCOME,
     SESSION_EVENT_CHANGE,
+    SESSION_EVENT_WARNING,
+    SESSION_EVENT_STOPPED,
 };
 
-// An outcome (with its request, kind and a rejection's reason) or a change made in the session
-// (with its cause).
+// An outcome of a request, a change made in the session, a warning or the session's stopped event;
+// each sets only its own fields.
 struct session_event {
     session_event_type type;
     int launch;
-    int request;
-    std::string key;
-    fsuae_report_outcome_kind_t kind;
-    std::string value;
+    // An outcome's and a change's.
+    std::string key = {};
+    std::string value = {};
+    // An outcome's.
+    int request = 0;
+    fsuae_report_outcome_kind_t kind = FSUAE_REPORT_OUTCOME_APPLIED;
     // An outcome's value that fsuae_report_fill_values fills in.
-    bool value_to_fill;
-    std::string reason;
-    std::string cause;
+    bool value_to_fill = false;
+    std::string reason = {};
+    // A change's.
+    std::string cause = {};
+    // A warning's.
+    std::string id = {};
+    std::string title = {};
+    std::string body = {};
+    std::string path = {};
 };
 
 } // namespace
@@ -66,6 +78,9 @@ static struct {
     std::vector<session_event> pending;
     // The pending events from this one on are not logged yet: the first waits for its value.
     size_t first_unlogged;
+    // The launch the warnings were last added for, and their ids.
+    int warned_launch;
+    std::set<std::string> warned_ids;
     // The slot, behind the mutex: the report not taken yet, or null, and the events not taken.
     shared_launch_report slot;
     std::vector<session_event> events;
@@ -95,6 +110,16 @@ static const char *fsuae_report_outcome_name(fsuae_report_outcome_kind_t kind)
 static void fsuae_report_log_event(const session_event &event)
 {
     const char *value = event.value.c_str();
+    if (event.type == SESSION_EVENT_STOPPED) {
+        SDL_Log("Session event: frame %d, launch %d, session stopped", fsemu_frame_get_number(),
+                event.launch);
+        return;
+    }
+    if (event.type == SESSION_EVENT_WARNING) {
+        SDL_Log("Session event: frame %d, launch %d, warning %s: %s: %s", fsemu_frame_get_number(),
+                event.launch, event.id.c_str(), event.title.c_str(), event.body.c_str());
+        return;
+    }
     if (event.type == SESSION_EVENT_CHANGE) {
         SDL_Log("Session event: frame %d, launch %d, change made in the session (%s): %s = \"%s\"",
                 fsemu_frame_get_number(), event.launch, event.cause.c_str(), event.key.c_str(),
@@ -128,8 +153,13 @@ static void fsuae_report_add_event(session_event &&event)
 void fsuae_report_add_outcome(int launch, int request, const char *key,
                               fsuae_report_outcome_kind_t kind, const char *value)
 {
-    fsuae_report_add_event(session_event{SESSION_EVENT_OUTCOME, launch, request, key, kind,
-                                         value ? value : "", value == NULL, "", ""});
+    fsuae_report_add_event(session_event{.type = SESSION_EVENT_OUTCOME,
+                                         .launch = launch,
+                                         .key = key,
+                                         .value = value ? value : "",
+                                         .request = request,
+                                         .kind = kind,
+                                         .value_to_fill = value == NULL});
 }
 
 void fsuae_report_add_rejection(int launch, int request, const char *key, const char *value,
@@ -142,17 +172,47 @@ void fsuae_report_add_rejection(int launch, int request, const char *key, const 
         reason = NULL;
     }
     va_end(args);
-    fsuae_report_add_event(session_event{SESSION_EVENT_OUTCOME, launch, request, key,
-                                         FSUAE_REPORT_OUTCOME_REJECTED, value ? value : "",
-                                         value == NULL, reason ? reason : reason_format, ""});
+    fsuae_report_add_event(session_event{.type = SESSION_EVENT_OUTCOME,
+                                         .launch = launch,
+                                         .key = key,
+                                         .value = value ? value : "",
+                                         .request = request,
+                                         .kind = FSUAE_REPORT_OUTCOME_REJECTED,
+                                         .value_to_fill = value == NULL,
+                                         .reason = reason ? reason : reason_format});
     SDL_free(reason);
 }
 
 void fsuae_report_add_change(int launch, const char *key, const char *value, const char *cause)
 {
-    fsuae_report_add_event(session_event{SESSION_EVENT_CHANGE, launch, 0, key,
-                                         FSUAE_REPORT_OUTCOME_APPLIED, value ? value : "", false,
-                                         "", cause ? cause : ""});
+    fsuae_report_add_event(session_event{.type = SESSION_EVENT_CHANGE,
+                                         .launch = launch,
+                                         .key = key,
+                                         .value = value ? value : "",
+                                         .cause = cause ? cause : ""});
+}
+
+void fsuae_report_add_warning(int launch, const char *id, const char *title, const char *body,
+                              const char *path)
+{
+    if (launch != fsuae_report.warned_launch) {
+        fsuae_report.warned_launch = launch;
+        fsuae_report.warned_ids.clear();
+    }
+    if (!fsuae_report.warned_ids.insert(id).second) {
+        return;
+    }
+    fsuae_report_add_event(session_event{.type = SESSION_EVENT_WARNING,
+                                         .launch = launch,
+                                         .id = id,
+                                         .title = title ? title : "",
+                                         .body = body ? body : "",
+                                         .path = path ? path : ""});
+}
+
+void fsuae_report_add_stopped(int launch)
+{
+    fsuae_report_add_event(session_event{.type = SESSION_EVENT_STOPPED, .launch = launch});
 }
 
 bool fsuae_report_has_values_to_fill(void)
@@ -195,30 +255,29 @@ size_t fsuae_report_get_pending_event_count(void)
     return fsuae_report.pending.size();
 }
 
-fsuae_report_sent_t fsuae_report_send(int launch, const char *report, size_t length)
+// What the slot held before fsuae_report_move_to_slot.
+struct slot_before_move {
+    bool had_report;
+    bool had_events;
+};
+
+// Moves the pending events into the slot, after the events there (an outcome still waiting for its
+// value gets an empty one), with the last report sent when with_report. Emulation thread only.
+static slot_before_move fsuae_report_move_to_slot(bool with_report)
 {
-    const shared_launch_report &last_sent = fsuae_report.last_sent;
-    bool unchanged = last_sent && last_sent->launch == launch && last_sent->text.size() == length &&
-                     SDL_memcmp(last_sent->text.data(), report, length) == 0;
-    if (unchanged && fsuae_report.pending.empty()) {
-        return FSUAE_REPORT_UNCHANGED;
-    }
     if (fsuae_report_has_values_to_fill()) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                     "Outcomes sent before their values were filled in");
         fsuae_report_fill_values("");
     }
     fsuae_report.first_unlogged = 0;
-    if (!unchanged) {
-        fsuae_report.last_sent = std::make_shared<const launch_report>(
-            launch_report{launch, std::string(report, length)});
-    }
 
     SDL_Mutex *mutex = fsuae_report_get_mutex();
     SDL_LockMutex(mutex);
-    // The slot's events are taken with its report, so a slot with no report has none.
-    bool replaced = fsuae_report.slot != nullptr;
-    fsuae_report.slot = fsuae_report.last_sent;
+    slot_before_move before = {fsuae_report.slot != nullptr, !fsuae_report.events.empty()};
+    if (with_report) {
+        fsuae_report.slot = fsuae_report.last_sent;
+    }
     if (fsuae_report.events.empty()) {
         fsuae_report.events.swap(fsuae_report.pending);
     } else {
@@ -228,11 +287,40 @@ fsuae_report_sent_t fsuae_report_send(int launch, const char *report, size_t len
     }
     SDL_UnlockMutex(mutex);
     fsuae_report.pending.clear();
-    if (replaced) {
+    return before;
+}
+
+fsuae_report_sent_t fsuae_report_send(int launch, const char *report, size_t length)
+{
+    const shared_launch_report &last_sent = fsuae_report.last_sent;
+    bool unchanged = last_sent && last_sent->launch == launch && last_sent->text.size() == length &&
+                     SDL_memcmp(last_sent->text.data(), report, length) == 0;
+    if (unchanged && fsuae_report.pending.empty()) {
+        return FSUAE_REPORT_UNCHANGED;
+    }
+    if (!unchanged) {
+        fsuae_report.last_sent = std::make_shared<const launch_report>(
+            launch_report{launch, std::string(report, length)});
+    }
+    // The slot's events are taken with its report. A slot with events and no report (sent outside
+    // a frame) has woken the UI thread already; waking it again is harmless (its take finds this
+    // report with them, or an empty slot).
+    if (fsuae_report_move_to_slot(true).had_report) {
         return FSUAE_REPORT_REPLACED;
     }
     fsapp_events_push(FSUAE_REPORT_EVENT, NULL, NULL, 0, 0, 0.0f, 0.0f);
     return FSUAE_REPORT_WOKE_UI_THREAD;
+}
+
+void fsuae_report_send_events(void)
+{
+    if (fsuae_report.pending.empty()) {
+        return;
+    }
+    slot_before_move before = fsuae_report_move_to_slot(false);
+    if (!before.had_report && !before.had_events) {
+        fsapp_events_push(FSUAE_REPORT_EVENT, NULL, NULL, 0, 0, 0.0f, 0.0f);
+    }
 }
 
 // Text from the session (a path may not be UTF-8), decoded with replacement characters.
@@ -241,8 +329,30 @@ static PyObject *fsuae_report_python_text(const std::string &text)
     return PyUnicode_DecodeUTF8(text.data(), (Py_ssize_t)text.size(), "replace");
 }
 
+static PyObject *fsuae_report_python_warning(const session_event &event)
+{
+    PyObject *id = fsuae_report_python_text(event.id);
+    PyObject *title = fsuae_report_python_text(event.title);
+    PyObject *body = fsuae_report_python_text(event.body);
+    PyObject *path = fsuae_report_python_text(event.path);
+    if (id == NULL || title == NULL || body == NULL || path == NULL) {
+        Py_XDECREF(id);
+        Py_XDECREF(title);
+        Py_XDECREF(body);
+        Py_XDECREF(path);
+        return NULL;
+    }
+    return Py_BuildValue("(siNNNN)", "warning", event.launch, id, title, body, path);
+}
+
 static PyObject *fsuae_report_python_event(const session_event &event)
 {
+    if (event.type == SESSION_EVENT_STOPPED) {
+        return Py_BuildValue("(si)", "stopped", event.launch);
+    }
+    if (event.type == SESSION_EVENT_WARNING) {
+        return fsuae_report_python_warning(event);
+    }
     PyObject *key = fsuae_report_python_text(event.key);
     PyObject *value = fsuae_report_python_text(event.value);
     bool outcome = event.type == SESSION_EVENT_OUTCOME;

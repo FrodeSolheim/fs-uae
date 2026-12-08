@@ -3,7 +3,7 @@
 Get it with fsapp.surfaceapi.surface_api(1), the API object (SurfaceAPI), which creates surfaces
 (Surface) and loads fonts (Font) and images (Image), and gives timers (Timer), UI frames, the
 display scale and the clipboard. A surface draws with a canvas (Canvas) and gets the events
-defined here.
+defined here, and may have a shadow (Shadow) and adornments attached to it (Adornment).
 """
 
 import errno
@@ -11,7 +11,8 @@ import itertools
 import os
 import weakref
 from collections.abc import Callable, Sequence
-from enum import IntEnum
+from dataclasses import dataclass
+from enum import IntEnum, IntFlag
 from typing import TypeVar
 
 import _fsapp
@@ -49,11 +50,13 @@ from ._events_v1 import (
 )
 
 __all__ = [
+    "Adornment",
     "Band",
     "Canvas",
     "ClipboardText",
     "Configure",
     "DeviceKind",
+    "Edge",
     "Filter",
     "FocusIn",
     "FocusOut",
@@ -81,6 +84,7 @@ __all__ = [
     "Role",
     "ScaleSupport",
     "Scancode",
+    "Shadow",
     "Surface",
     "SurfaceAPI",
     "SurfaceEvent",
@@ -155,6 +159,16 @@ class LineCap(IntEnum):
     SQUARE = _fsapp_surface.CAP_SQUARE
 
 
+class Edge(IntFlag):
+    """The edges of a surface's box that its shadow falls from (Shadow.edges)."""
+
+    TOP = _fsapp_surface.SHADOW_TOP
+    RIGHT = _fsapp_surface.SHADOW_RIGHT
+    BOTTOM = _fsapp_surface.SHADOW_BOTTOM
+    LEFT = _fsapp_surface.SHADOW_LEFT
+    ALL = TOP | RIGHT | BOTTOM | LEFT
+
+
 class Path:
     """A shape for Canvas.fill_path and Canvas.stroke_path: subpaths of lines and curves, and closed
     rectangles and circles, at float positions in the canvas's pixels. Each method returns the path,
@@ -197,6 +211,41 @@ _Size = tuple[int, int]
 _Rectangle = tuple[int, int, int, int]
 # A rectangle with sub-pixel edges.
 _Area = tuple[float, float, float, float]
+# Straight RGBA, each 0 to 255.
+_Colour = tuple[int, int, int, int]
+
+
+@dataclass(frozen=True)
+class Shadow:
+    """A surface's shadow (Surface.set_shadow), as CSS's box-shadow without spread: the surface's
+    box offset by offset_x and offset_y (right and down) and blurred by blur, a Gaussian with a
+    standard deviation of blur / 2, with corners of corner_radius, in colour (straight RGBA: its
+    alpha is the shadow's where it covers fully). Lengths are in the surface's buffer pixels, with
+    fractions; a negative blur or corner radius is taken as 0.
+
+    It falls from the box's edges in edges, all four by default. Past an edge left out the box is
+    taken as reaching on without end, and the shadow is drawn only up to the surface's own edge
+    there: a bar's shadow of its top edge (Edge.TOP) is as strong at the bar's ends as in its
+    middle. The corner radius rounds only the corners where two of its edges meet.
+
+    Raises:
+        ValueError: If colour is not four ints from 0 to 255.
+        TypeError: If edges is not an Edge.
+    """
+
+    offset_x: float
+    offset_y: float
+    blur: float
+    corner_radius: float
+    colour: _Colour
+    edges: Edge = Edge.ALL
+
+    def __post_init__(self) -> None:
+        colour = self.colour
+        if len(colour) != 4 or not all(isinstance(c, int) and 0 <= c <= 255 for c in colour):
+            raise ValueError(f"not an RGBA colour: {colour!r}")
+        if not isinstance(self.edges, Edge):
+            raise TypeError(f"not an Edge: {self.edges!r}")
 
 
 class Surface:
@@ -213,6 +262,9 @@ class Surface:
     _scale_support: ScaleSupport
     _visible: bool
     _buffer: bool
+    _shadow: Shadow | None
+    # The adornments attached to it and not destroyed, destroyed with it.
+    _adornments: "list[Adornment]"
 
     def __init__(self) -> None:
         raise TypeError("surfaces are created by SurfaceAPI.create_surface")
@@ -246,12 +298,17 @@ class Surface:
         surface._scale_support = scale_support
         surface._visible = False
         surface._buffer = buffer
+        surface._shadow = None
+        surface._adornments = []
         return surface
 
     def _live(self) -> _SurfaceCapsule:
         if self._capsule is None:
             raise RuntimeError("the surface is destroyed")
         return self._capsule
+
+    def _canvas_target(self) -> _SurfaceCapsule:
+        return self._live()
 
     @property
     def size(self) -> _Size:
@@ -327,6 +384,40 @@ class Surface:
         the surface's own rectangle, cut to it: the drawn rectangle is visual only)."""
         _fsapp_surface.set_clip_rectangle(self._live(), rectangle)
 
+    @property
+    def shadow(self) -> Shadow | None:
+        """The surface's shadow (set_shadow), or None."""
+        self._live()
+        return self._shadow
+
+    def set_shadow(self, shadow: Shadow | None) -> None:
+        """Gives the surface a shadow, or with None none, as by default; at most one. fsapp draws
+        it behind the surface (and in front of what is behind it) and only outside the surface's
+        box, so a translucent surface does not show its own shadow through it. It moves, raises,
+        hides and fades with the surface, and takes no input: a press on it goes to what is under
+        it. It shows with the UI frame.
+
+        Raises:
+            TypeError: If shadow is not a Shadow of this version or None.
+        """
+        capsule = self._live()
+        if shadow is None:
+            _fsapp_surface.set_shadow(capsule, None)
+        else:
+            _checked(shadow, Shadow, "a shadow")
+            _fsapp_surface.set_shadow(
+                capsule,
+                (
+                    float(shadow.offset_x),
+                    float(shadow.offset_y),
+                    float(shadow.blur),
+                    float(shadow.corner_radius),
+                    shadow.colour,
+                    int(shadow.edges),
+                ),
+            )
+        self._shadow = shadow
+
     def set_focusable(self, focusable: bool) -> None:
         """Whether a top-level's tree may take keyboard focus (not by default)."""
         _fsapp_surface.set_focusable(self._live(), focusable)
@@ -397,6 +488,34 @@ class Surface:
         self._live()
         return Surface._create(size, handler, Role.POPUP, self, self._scale_support, True)
 
+    def create_adornment(
+        self,
+        size: _Size,
+        rectangle: _Rectangle,
+        *,
+        behind: bool = False,
+        translucent: bool = False,
+    ) -> "Adornment":
+        """A new adornment attached to the surface: content of the size (width and height in
+        pixels, each at least 1), drawn stretched to the rectangle ((x, y, width, height) in the
+        surface's buffer pixels relative to its top left corner; it may lie outside the surface),
+        just in front of the surface or with behind just behind it (in front of its shadow and of
+        what is behind it). Opaque, or with translucent blended with its content's alpha. It shows
+        once it is committed, and is destroyed with the surface.
+
+        Raises:
+            ValueError: If the size is not at least 1 by 1.
+        """
+        capsule = self._live()
+        width, height = size
+        if width < 1 or height < 1:
+            raise ValueError(f"not the size of an adornment: {size!r}")
+        adornment = Adornment._create(self, capsule, (width, height), bool(behind))
+        _fsapp_surface.set_adornment_translucent(adornment._live(), bool(translucent))
+        adornment.set_rectangle(*rectangle)
+        self._adornments.append(adornment)
+        return adornment
+
     def commit(self, damage: Sequence[_Rectangle] | None = None) -> None:
         """Commits what was drawn inside the damaged rectangles ((x, y, width, height)), or in the
         whole surface with None: it shows with the UI frame."""
@@ -416,9 +535,104 @@ class Surface:
         return Canvas._create(self)
 
     def destroy(self) -> None:
-        """Destroys the surface: it disappears with the UI frame."""
-        _fsapp_surface.destroy(self._live())
+        """Destroys the surface and the adornments attached to it: it disappears with the UI
+        frame."""
+        capsule = self._live()
+        for adornment in self._adornments:
+            adornment._destroy()
+        self._adornments.clear()
+        _fsapp_surface.destroy(capsule)
         self._capsule = None
+
+    def _destroy_adornment(self, adornment: "Adornment") -> None:
+        self._adornments.remove(adornment)
+        adornment._destroy()
+
+
+class Adornment:
+    """Content attached to a surface, from Surface.create_adornment: just in front of the surface
+    or just behind it, drawn stretched to its rectangle, which is relative to the surface. It takes
+    no input (a press on it goes to what is under it) and follows the surface: it moves, raises,
+    hides and fades with it, is drawn where the surface's drawn rectangle puts it and is cut to the
+    surface's clip rectangle. It draws with a canvas (canvas) in a buffer of its own, and shows
+    what was drawn once it is committed (commit).
+
+    Its methods are called on the UI thread; once it is destroyed (also with its surface), they
+    raise RuntimeError. Its changes show with the UI frame, in the same swap as the UI frame's
+    surface changes; its rectangle is relative to the surface, so it moves with the surface.
+    """
+
+    _surface: Surface
+    _capsule: object | None
+    # The buffer its canvas draws in (an _fsapp_surface buffer).
+    _buffer: _SurfaceCapsule | None
+    _size: _Size
+    _rectangle: _Rectangle
+
+    def __init__(self) -> None:
+        raise TypeError("adornments are created by Surface.create_adornment")
+
+    @classmethod
+    def _create(
+        cls, surface: Surface, surface_capsule: _SurfaceCapsule, size: _Size, behind: bool
+    ) -> "Adornment":
+        adornment = cls.__new__(cls)
+        adornment._surface = surface
+        adornment._capsule = _fsapp_surface.create_adornment(surface_capsule, behind)
+        adornment._buffer = _SurfaceCapsule(_fsapp_surface.create_buffer(size))
+        adornment._size = size
+        adornment._rectangle = (0, 0, 0, 0)
+        return adornment
+
+    def _live(self) -> object:
+        if self._capsule is None:
+            raise RuntimeError("the adornment is destroyed")
+        return self._capsule
+
+    def _canvas_target(self) -> _SurfaceCapsule:
+        self._live()
+        assert self._buffer is not None
+        return self._buffer
+
+    @property
+    def size(self) -> _Size:
+        """The width and height of its content in pixels."""
+        self._live()
+        return self._size
+
+    @property
+    def rectangle(self) -> _Rectangle:
+        """Where it is drawn: (x, y, width, height) in its surface's buffer pixels, relative to
+        the surface's top left corner."""
+        self._live()
+        return self._rectangle
+
+    def set_rectangle(self, x: int, y: int, width: int, height: int) -> None:
+        """Moves it to the rectangle, relative to its surface as rectangle is, which its content
+        is stretched to."""
+        rectangle = (int(x), int(y), int(width), int(height))
+        _fsapp_surface.set_adornment_rectangle(self._live(), rectangle)
+        self._rectangle = rectangle
+
+    def canvas(self) -> "Canvas":
+        """A new canvas for drawing in its buffer (its size), with origin 0, 0 and the whole
+        buffer as its clip."""
+        self._live()
+        return Canvas._create(self)
+
+    def commit(self) -> None:
+        """Commits its whole buffer: fsapp takes a copy, so drawing can go on at once."""
+        _fsapp_surface.commit_adornment(self._live(), self._canvas_target())
+
+    def destroy(self) -> None:
+        """Destroys it: it disappears with the UI frame."""
+        self._live()
+        self._surface._destroy_adornment(self)
+
+    def _destroy(self) -> None:
+        _fsapp_surface.destroy_adornment(self._live())
+        self._capsule = None
+        self._buffer = None
 
 
 _T = TypeVar("_T")
@@ -432,9 +646,6 @@ def _checked(value: object, cls: type[_T], what: str) -> _T:
 
 def _surface_capsule(surface: Surface) -> _SurfaceCapsule:
     return _checked(surface, Surface, "a surface")._live()
-
-
-_Colour = tuple[int, int, int, int]
 
 
 class Font:
@@ -455,9 +666,11 @@ class Font:
         """The width of the text on one line and the font's line height, in pixels."""
         return _fsapp_font.measure_text(self._capsule, text)
 
-    def measure_wrapped(self, text: str, wrap_width: int) -> _Size:
-        """The width and height of the text wrapped at wrap_width pixels."""
-        return _fsapp_font.measure_text_wrapped(self._capsule, text, wrap_width)
+    def measure_wrapped(self, text: str, wrap_width: int, line_height: int = 0) -> _Size:
+        """The width and height of the text wrapped at wrap_width pixels, its lines line_height
+        pixels high (with 0, the font's own height and line spacing; see Canvas.draw_text_wrapped).
+        """
+        return _fsapp_font.measure_text_wrapped(self._capsule, text, wrap_width, line_height)
 
     def vertical_metrics(self) -> tuple[int, int]:
         """The capitals' height as drawn (H's, fitted to the pixel grid) and the distance from the
@@ -467,7 +680,7 @@ class Font:
 
 
 class Image:
-    """An image, from SurfaceAPI.load_image or load_svg."""
+    """An image, from SurfaceAPI.load_image, load_image_data, create_image or load_svg."""
 
     _capsule: object
 
@@ -518,30 +731,31 @@ def _intersect(a: _Rectangle, b: _Rectangle) -> _Rectangle:
 
 
 class Canvas:
-    """Draws in a surface's buffer, from Surface.canvas: shapes, text and images, in the buffer's
-    pixels relative to the canvas's origin, within its clip, or directly in the buffer's bytes
-    (buffer). Colours are straight RGBA tuples. Only paths (fill_path, stroke_path) are
-    antialiased, at float positions and line widths; the other shapes are drawn on whole pixels.
-    What is drawn shows once the surface is committed.
+    """Draws in a surface's buffer, from Surface.canvas, or an adornment's, from Adornment.canvas:
+    shapes, text and images, in the buffer's pixels relative to the canvas's origin, within its
+    clip, or directly in the buffer's bytes (buffer). Colours are straight RGBA tuples. Only paths
+    (fill_path, stroke_path) are antialiased, at float positions and line widths; the other shapes
+    are drawn on whole pixels. What is drawn shows once the surface or adornment is committed.
 
     The clip is a stack: push_clip intersects a rectangle with the current clip, pop_clip restores
-    the one before. A draw on the canvas of a destroyed surface raises RuntimeError.
+    the one before. A draw on the canvas of a destroyed surface or adornment raises RuntimeError.
     """
 
-    _surface: Surface
+    # The surface or adornment whose buffer it draws in.
+    _owner: Surface | Adornment
     _origin: tuple[int, int]
     # The clip stack in buffer pixels, the whole buffer at the bottom.
     _clips: list[_Rectangle]
 
     def __init__(self) -> None:
-        raise TypeError("canvases are created by Surface.canvas")
+        raise TypeError("canvases are created by Surface.canvas and Adornment.canvas")
 
     @classmethod
-    def _create(cls, surface: Surface) -> "Canvas":
+    def _create(cls, owner: Surface | Adornment) -> "Canvas":
         canvas = cls.__new__(cls)
-        canvas._surface = surface
+        canvas._owner = owner
         canvas._origin = (0, 0)
-        width, height = surface.size
+        width, height = owner.size
         canvas._clips = [(0, 0, width, height)]
         return canvas
 
@@ -578,7 +792,7 @@ class Canvas:
         self._clips.pop()
 
     def _target(self) -> _SurfaceCapsule:
-        return self._surface._live()
+        return self._owner._canvas_target()
 
     def _point(self, x: int, y: int) -> tuple[int, int]:
         return x + self._origin[0], y + self._origin[1]
@@ -652,12 +866,28 @@ class Canvas:
         )
 
     def draw_text_wrapped(
-        self, font: Font, text: str, x: int, y: int, wrap_width: int, colour: _Colour
+        self,
+        font: Font,
+        text: str,
+        x: int,
+        y: int,
+        wrap_width: int,
+        colour: _Colour,
+        line_height: int = 0,
     ) -> None:
-        """Draws the text wrapped at wrap_width pixels with its top left at x, y."""
+        """Draws the text wrapped at wrap_width pixels with its top left at x, y. With a
+        line_height, its lines are that many pixels apart, each line's text centred in its height
+        as CSS's line-height centres it; with 0, they are the font's own line spacing apart."""
         capsule = _font_capsule(font)
         _fsapp_font.draw_text_wrapped(
-            capsule, self._target(), text, self._point(x, y), wrap_width, colour, self._clips[-1]
+            capsule,
+            self._target(),
+            text,
+            self._point(x, y),
+            wrap_width,
+            colour,
+            self._clips[-1],
+            line_height,
         )
 
     def draw_image(
@@ -686,8 +916,9 @@ class Canvas:
         _fsapp_image.draw_part(capsule, target, source, destination, filter, self._clips[-1])
 
     def buffer(self) -> memoryview:
-        """The surface's buffer, writable: premultiplied BGRA (bytes B, G, R, A), rows of
-        width * 4 bytes from the top, in buffer pixels (the origin and the clip do not apply).
+        """The surface's or adornment's buffer, writable: premultiplied BGRA (bytes B, G, R, A),
+        rows of width * 4 bytes from the top, in buffer pixels (the origin and the clip do not
+        apply).
 
         It is valid until the end of the UI frame: then it is released, and using it, or making a
         new view from its obj, raises ValueError. A slice or cast of it shares its memory and is
@@ -761,12 +992,14 @@ class SurfaceAPI:
         weight: int = 0,
         optical_size: float = 0,
         letter_spacing: float = 0,
+        hinting: bool = True,
     ) -> Font:
         """The TrueType font file at the path, at the size in pixels. For a variable font, weight
         (100 to 900, as in CSS) and optical_size (the size the text is meant to be read at, in
         points) set those axes; 0 leaves an axis at the font's default, and a static font ignores
         both. letter_spacing (in pixels, also negative) is added between the characters of text
-        the font measures and draws, with optional ligatures turned off unless it is 0.
+        the font measures and draws, with optional ligatures turned off unless it is 0. Without
+        hinting, glyphs keep their outlines' heights instead of being fitted to the pixel grid.
 
         Raises:
             FileNotFoundError: If there is no file at the path.
@@ -776,7 +1009,9 @@ class SurfaceAPI:
             _load(
                 path,
                 "the font",
-                lambda: _fsapp_font.load(path, size_px, weight, optical_size, letter_spacing),
+                lambda: _fsapp_font.load(
+                    path, size_px, weight, optical_size, letter_spacing, hinting
+                ),
             )
         )
 
@@ -788,6 +1023,17 @@ class SurfaceAPI:
             OSError: If the image cannot be loaded.
         """
         return Image._create(_load(path, "the image", lambda: _fsapp_image.load(path)))
+
+    def load_image_data(self, data: bytes | bytearray | memoryview) -> Image:
+        """The image file's data in memory (PNG and the other formats SDL_image reads), decoded.
+
+        Raises:
+            OSError: If the data cannot be decoded.
+        """
+        try:
+            return Image._create(_fsapp_image.load_data(data))
+        except RuntimeError as e:
+            raise OSError(str(e)) from e
 
     def create_image(self, size: _Size, pixels: bytes | bytearray | memoryview) -> Image:
         """An image of the size (width, height) in pixels from its pixels: premultiplied BGRA

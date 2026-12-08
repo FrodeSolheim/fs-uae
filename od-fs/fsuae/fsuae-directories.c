@@ -60,37 +60,26 @@ typedef struct known_dir_info_t {
 static const known_dir_info_t known_dir_infos[FSUAE_DIRECTORIES_KNOWN_DIR_COUNT] = {
     {"roms_dir", "ROMs", {"Kickstarts"}},
     {"configurations_dir", "Configurations", {"Configurations"}},
-    {"floppies_dir", "Floppies", {"Floppies"}},
-    {"hard_drives_dir", "Hard drives", {"Hard Drives"}},
-    {"cdroms_dir", "CD-ROMs", {"CD-ROMs"}},
-    {"save_states_dir", "Save states", {"Save States"}},
-    {"controllers_dir", "Controllers", {"Controllers"}},
-    {"keyboards_dir", "Keyboards", {"Data/Devs/Keyboards"}},
-    {"themes_dir", "Themes", {"Themes"}},
-    {"shaders_dir", "Shaders", {"Data/Shaders"}},
     {"plugins_dir", "Plugins", {"Plugins", "System", "Data/Plugins"}},
-    {"floppy_sounds_dir", "Floppy sounds", {"Floppy Sounds"}},
-    // Its legacy location is the base directory itself, when WHDLoad's files are there.
-    {"whdload_dir", "WHDLoad", {NULL}},
     {"saves_dir", "Saves", {"Data/Saves"}},
-    {"images_dir", "Images", {"Data/Images"}},
-    {"databases_dir", "Databases", {"Data/Databases"}},
     {"cache_dir", "Cache", {"Cache"}},
     {"logs_dir", "Logs", {"Cache/Logs"}},
+    {"screenshots_dir", "Screenshots", {NULL}},
 };
 
 static const fsuae_directories_known_dir_t startup_dirs[] = {
-    FSUAE_DIRECTORIES_ROMS_DIR,     FSUAE_DIRECTORIES_CONFIGURATIONS_DIR,
-    FSUAE_DIRECTORIES_FLOPPIES_DIR, FSUAE_DIRECTORIES_HARD_DRIVES_DIR,
-    FSUAE_DIRECTORIES_CDROMS_DIR,   FSUAE_DIRECTORIES_PLUGINS_DIR,
+    FSUAE_DIRECTORIES_ROMS_DIR,
+    FSUAE_DIRECTORIES_CONFIGURATIONS_DIR,
+    FSUAE_DIRECTORIES_PLUGINS_DIR,
+    FSUAE_DIRECTORIES_LOGS_DIR,
 };
 
 #define PATHS_INI_NAME "Paths.ini"
 #define SETTINGS_FILE_NAME "Settings.ini"
 #define LEGACY_SETTINGS_FILE "Data/Settings.ini"
 #define LEGACY_BASE_DIR_NAME "FS-UAE"
-
-static const char *const whdload_files[] = {"WHDLoad.key", "WHDLoad.prefs"};
+// FS-UAE 3's and FS-UAE Launcher's Kickstart folder, searched after the ROMs directory.
+#define KICKSTARTS_DIR_NAME "Kickstarts"
 
 // -------------------------------------------------------------------------------------------------
 // Errors and strings
@@ -336,6 +325,13 @@ static bool from_wide(char *out, size_t size, const wchar_t *wide)
     return true;
 }
 
+static bool get_working_dir(char *out, size_t size)
+{
+    wchar_t wide[FSUAE_DIRECTORIES_PATH_MAX];
+    DWORD count = GetCurrentDirectoryW(FSUAE_DIRECTORIES_PATH_MAX, wide);
+    return count > 0 && count < FSUAE_DIRECTORIES_PATH_MAX && from_wide(out, size, wide);
+}
+
 static void format_system_error(char *buffer, size_t size, DWORD code)
 {
     wchar_t wide[FSUAE_DIRECTORIES_MESSAGE_MAX];
@@ -531,6 +527,11 @@ static bool sync_file(FILE *f)
 static unsigned long get_process_id(void)
 {
     return (unsigned long)getpid();
+}
+
+static bool get_working_dir(char *out, size_t size)
+{
+    return getcwd(out, size) != NULL;
 }
 
 // The no-replace rename, or ENOSYS where the platform has none.
@@ -792,35 +793,105 @@ static bool resolve_value(resolver_t *r, char *out, const char *base, const char
     return join(r, out, base, value);
 }
 
+// The name (with /) of a file or folder under the base directory as the file system lists it (see
+// find_relative()), or the name as it is when there is none.
+static void get_listed_name(const char *base_dir, const char *name, path_type_t type, char *out)
+{
+    if (!find_relative(base_dir, name, type, out, FSUAE_DIRECTORIES_PATH_MAX)) {
+        copy_string(out, FSUAE_DIRECTORIES_PATH_MAX, name);
+    }
+}
+
+// The settings file a Paths.ini does not name: Settings.ini, else FS-UAE 3's and FS-UAE Launcher's
+// Data/Settings.ini, else Settings.ini (made when first saved).
+static void get_settings_file_name(const char *base_dir, char *out)
+{
+    if (find_relative(base_dir, SETTINGS_FILE_NAME, PATH_TYPE_FILE, out,
+                      FSUAE_DIRECTORIES_PATH_MAX) ||
+        find_relative(base_dir, LEGACY_SETTINGS_FILE, PATH_TYPE_FILE, out,
+                      FSUAE_DIRECTORIES_PATH_MAX)) {
+        return;
+    }
+    copy_string(out, FSUAE_DIRECTORIES_PATH_MAX, SETTINGS_FILE_NAME);
+}
+
+// The ROMs directory, then Kickstarts when the base directory has it.
+static bool resolve_rom_dirs(resolver_t *r)
+{
+    fsuae_directories_result_t *result = r->result;
+    const char *roms_dir = result->known_dirs[FSUAE_DIRECTORIES_ROMS_DIR];
+    copy_string(result->rom_dirs[0], FSUAE_DIRECTORIES_PATH_MAX, roms_dir);
+    result->rom_dir_count = 1;
+    char name[FSUAE_DIRECTORIES_PATH_MAX];
+    if (!find_relative(result->base_dir, KICKSTARTS_DIR_NAME, PATH_TYPE_DIR, name, sizeof(name))) {
+        return true;
+    }
+    char *kickstarts_dir = result->rom_dirs[1];
+    if (!join(r, kickstarts_dir, result->base_dir, name)) {
+        return false;
+    }
+    if (strcmp(kickstarts_dir, roms_dir) != 0) {
+        result->rom_dir_count = 2;
+    }
+    return true;
+}
+
+// Resolves the values; a known directory they do not give is found by its name, and so is the
+// settings file without detection.
 static bool resolve_values(resolver_t *r)
 {
     fsuae_directories_result_t *result = r->result;
     const paths_values_t *values = &r->values;
-    if (!resolve_value(r, result->base_dir, r->folder, values->base_dir)) {
+    if (!resolve_value(r, result->base_dir, r->folder,
+                       values->base_dir[0] ? values->base_dir : ".")) {
         return false;
     }
     strip_trailing_separators(result->base_dir);
+    char name[FSUAE_DIRECTORIES_PATH_MAX];
     for (int i = 0; i < FSUAE_DIRECTORIES_KNOWN_DIR_COUNT; i++) {
         const char *value = values->known_dirs[i];
-        if (!resolve_value(r, result->known_dirs[i], result->base_dir,
-                           value[0] ? value : known_dir_infos[i].folder_name)) {
+        if (!value[0]) {
+            get_listed_name(result->base_dir, known_dir_infos[i].folder_name, PATH_TYPE_DIR, name);
+            value = name;
+        }
+        if (!resolve_value(r, result->known_dirs[i], result->base_dir, value)) {
             return false;
         }
     }
+    if (!resolve_rom_dirs(r)) {
+        return false;
+    }
     const char *settings_file = values->settings_file;
-    return resolve_value(r, result->settings_file, result->base_dir,
-                         settings_file[0] ? settings_file : SETTINGS_FILE_NAME);
+    if (!settings_file[0] && r->input->detect) {
+        // Detection lists Data/Settings.ini when it uses it.
+        settings_file = SETTINGS_FILE_NAME;
+    } else if (!settings_file[0]) {
+        get_settings_file_name(result->base_dir, name);
+        settings_file = name;
+    }
+    return resolve_value(r, result->settings_file, result->base_dir, settings_file);
 }
 
 // -------------------------------------------------------------------------------------------------
 // Reading Paths.ini
 // -------------------------------------------------------------------------------------------------
 
-// The buffer in the values for a key of the [paths] section, or NULL for an unknown key.
-static char *get_value_buffer(paths_values_t *values, const char *key)
+// The buffer in the values for a key of the [paths] section, or NULL for a key that is not read:
+// FS-UAE 5 reads base_dir, cache_dir and logs_dir; with detection, every key detection writes.
+static char *get_value_buffer(resolver_t *r, const char *key)
 {
+    paths_values_t *values = &r->values;
     if (strcmp(key, "base_dir") == 0) {
         return values->base_dir;
+    }
+    if (!r->input->detect) {
+        if (strcmp(key, "cache_dir") == 0) {
+            return values->known_dirs[FSUAE_DIRECTORIES_CACHE_DIR];
+        }
+        if (strcmp(key, "logs_dir") == 0) {
+            return values->known_dirs[FSUAE_DIRECTORIES_LOGS_DIR];
+        }
+        return NULL;
     }
     if (strcmp(key, "settings_file") == 0) {
         return values->settings_file;
@@ -971,7 +1042,7 @@ static bool parse_paths_ini(resolver_t *r, char *data, size_t size)
         const char *key = trim(line);
         const char *value = trim(equals + 1);
         // Unknown keys and other sections are for other versions and products.
-        char *buffer = in_paths ? get_value_buffer(values, key) : NULL;
+        char *buffer = in_paths ? get_value_buffer(r, key) : NULL;
         if (buffer == NULL) {
             continue;
         }
@@ -986,7 +1057,8 @@ static bool parse_paths_ini(resolver_t *r, char *data, size_t size)
                              "the path is too long");
         }
     }
-    if (values->base_dir[0] == '\0') {
+    // Without detection, no base_dir is the data directory.
+    if (r->input->detect && values->base_dir[0] == '\0') {
         return set_error(r->error, invalid, paths_ini, 0, "it has no base_dir in [paths]");
     }
     return true;
@@ -1096,17 +1168,6 @@ static void detect_value(const char *base_dir, const char *const *legacy, size_t
     }
 }
 
-static bool has_whdload_files(const char *base_dir)
-{
-    char found[FSUAE_DIRECTORIES_PATH_MAX];
-    for (size_t i = 0; i < sizeof(whdload_files) / sizeof(whdload_files[0]); i++) {
-        if (find_entry(base_dir, whdload_files[i], PATH_TYPE_FILE, found, sizeof(found))) {
-            return true;
-        }
-    }
-    return false;
-}
-
 static bool detect(resolver_t *r)
 {
     paths_values_t *values = &r->values;
@@ -1123,10 +1184,6 @@ static bool detect(resolver_t *r)
     make_relative(values->base_dir, FSUAE_DIRECTORIES_PATH_MAX, base_dir, r->folder);
     for (int i = 0; i < FSUAE_DIRECTORIES_KNOWN_DIR_COUNT; i++) {
         const known_dir_info_t *info = &known_dir_infos[i];
-        if (i == FSUAE_DIRECTORIES_WHDLOAD_DIR && has_whdload_files(base_dir)) {
-            copy_string(values->known_dirs[i], FSUAE_DIRECTORIES_PATH_MAX, ".");
-            continue;
-        }
         size_t legacy_count = 0;
         while (legacy_count < sizeof(info->legacy) / sizeof(info->legacy[0]) &&
                info->legacy[legacy_count] != NULL) {
@@ -1293,8 +1350,9 @@ static bool find_portable_dir(resolver_t *r, char *out)
     return false;
 }
 
-// Finds the folder Paths.ini is in by the lookup order. The per-user locations are looked up only
-// in the last step, so that a chosen or portable run never touches the user's profile.
+// Finds the folder Paths.ini is in by the lookup order, with a relative chosen base directory made
+// absolute against the working directory. The per-user locations are looked up only in the last
+// step, so that a chosen or portable run never touches the user's profile.
 static bool find_folder(resolver_t *r)
 {
     const fsuae_directories_input_t *input = r->input;
@@ -1303,9 +1361,18 @@ static bool find_folder(resolver_t *r)
         chosen = input->env_base_dir;
     }
     if (chosen != NULL && chosen[0] != '\0') {
-        // REVIEW: a relative chosen base directory is used as it is, relative to the working
-        // directory, so the result's paths are then relative too.
-        return use_folder(r, FSUAE_DIRECTORIES_LOOKUP_CHOSEN, chosen);
+        if (is_absolute(chosen)) {
+            return use_folder(r, FSUAE_DIRECTORIES_LOOKUP_CHOSEN, chosen);
+        }
+        char working_dir[FSUAE_DIRECTORIES_PATH_MAX];
+        if (!get_working_dir(working_dir, sizeof(working_dir))) {
+            return set_error(r->error, FSUAE_DIRECTORIES_ERROR_NO_WORKING_DIR, chosen, 0,
+                             "the working directory, which the base directory is relative to, "
+                             "was not found");
+        }
+        char absolute[FSUAE_DIRECTORIES_PATH_MAX];
+        return join(r, absolute, working_dir, chosen) &&
+               use_folder(r, FSUAE_DIRECTORIES_LOOKUP_CHOSEN, absolute);
     }
     char portable_dir[FSUAE_DIRECTORIES_PATH_MAX];
     if (find_portable_dir(r, portable_dir)) {
@@ -1320,12 +1387,36 @@ static bool find_folder(resolver_t *r)
     return use_folder(r, FSUAE_DIRECTORIES_LOOKUP_DATA_DIR, r->locations.data_dir);
 }
 
+// FS-UAE 5's resolve: the data directory's Paths.ini is read when it exists, and a chosen or
+// portable directory is the base directory, whatever Paths.ini it has.
+static bool resolve_without_detection(resolver_t *r)
+{
+    fsuae_directories_result_t *result = r->result;
+    result->paths_ini_status = FSUAE_DIRECTORIES_PATHS_INI_NONE;
+    if (result->lookup != FSUAE_DIRECTORIES_LOOKUP_DATA_DIR) {
+        return resolve_values(r);
+    }
+    if (!join(r, result->paths_ini, r->folder, PATHS_INI_NAME)) {
+        return false;
+    }
+    if (path_exists(result->paths_ini)) {
+        return read_paths_ini(r);
+    }
+    return resolve_values(r);
+}
+
 static bool resolve(resolver_t *r)
 {
     const fsuae_directories_input_t *input = r->input;
     fsuae_directories_result_t *result = r->result;
     if (!find_folder(r)) {
         return false;
+    }
+    if (result->lookup == FSUAE_DIRECTORIES_LOOKUP_DATA_DIR) {
+        copy_string(result->data_dir, FSUAE_DIRECTORIES_PATH_MAX, r->folder);
+    }
+    if (!input->detect) {
+        return resolve_without_detection(r);
     }
     if (!join(r, result->paths_ini, r->folder, PATHS_INI_NAME)) {
         return false;
@@ -1427,6 +1518,8 @@ const char *fsuae_directories_get_paths_ini_status_name(fsuae_directories_paths_
         return "written";
     case FSUAE_DIRECTORIES_PATHS_INI_DETECTED:
         return "detected";
+    case FSUAE_DIRECTORIES_PATHS_INI_NONE:
+        return "none";
     }
     return "unknown";
 }
@@ -1440,6 +1533,8 @@ const char *fsuae_directories_get_error_name(fsuae_directories_error_code_t code
         return "no_home_dir";
     case FSUAE_DIRECTORIES_ERROR_NO_USER_LOCATIONS:
         return "no_user_locations";
+    case FSUAE_DIRECTORIES_ERROR_NO_WORKING_DIR:
+        return "no_working_dir";
     case FSUAE_DIRECTORIES_ERROR_PATH_TOO_LONG:
         return "path_too_long";
     case FSUAE_DIRECTORIES_ERROR_READ_PATHS_INI:

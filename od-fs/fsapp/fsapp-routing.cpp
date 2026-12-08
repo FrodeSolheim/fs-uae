@@ -297,26 +297,36 @@ static void route_to_pointer_focus(const fsapp_routing_t *routing, fsapp_routing
     }
 }
 
-// A press on the pointer focus: raises its tree's top-level when that raises on a press, and
-// focuses it when it can be focused; a left or right press on the emulation surface is the click on
-// the Amiga.
+// A press on the pointer focus (without the grab applied): raises its tree's top-level when that
+// raises on a press, and focuses it when it can be focused; a left press on the emulation surface
+// is the click on the Amiga. A right press neither raises nor focuses: it is for the focused
+// window, as the Amiga's menus are, wherever the pointer is (on the Amiga too: it does not grab).
 static void press_on_surface(fsapp_routing_t *routing, const fsapp_routing_input_t *input,
                              const fsapp_routing_event_t *event, fsapp_routing_result_t *result)
 {
     const fsapp_routing_surface_t *surface = find_surface(input, routing->pointer_focus);
+    if (event->code == FSAPP_ROUTING_BUTTON_RIGHT) {
+        route_to_pointer_focus(routing, result);
+        return;
+    }
     const fsapp_routing_surface_t *top_level = find_surface(input, get_top_level(surface));
     if (top_level == nullptr || top_level->raise_on_press) {
         result->raise = get_top_level(surface);
     }
-    // REVIEW: Every button but the middle one raises and focuses, the side buttons too; on the
-    // emulation surface they focus its tree without grabbing.
-    bool click =
-        event->code == FSAPP_ROUTING_BUTTON_LEFT || event->code == FSAPP_ROUTING_BUTTON_RIGHT;
+    // REVIEW: Every button but the middle and right ones raises and focuses, the side buttons too;
+    // on the emulation surface they focus its tree without grabbing.
     set_focus(routing, input, surface->id);
-    if (click && input->session && surface->id == input->emulation_surface &&
+    if (event->code == FSAPP_ROUTING_BUTTON_LEFT && input->session &&
+        surface->id == input->emulation_surface &&
         routing->key_target == input->emulation_surface) {
         routing->grab_wanted = true;
         apply_grab(routing, input);
+    }
+    if (routing->grab_applied) {
+        // The press grabbed (the click on the Amiga, or focus given back to a suspended grab): it
+        // is consumed, with its release, since the Amiga's pointer is not where the user aimed.
+        result->destination = FSAPP_ROUTING_NOWHERE;
+        return;
     }
     route_to_pointer_focus(routing, result);
 }
@@ -360,11 +370,13 @@ static void route_mouse_button(fsapp_routing_t *routing, const fsapp_routing_inp
         result->outside_click = true;
         result->destination = FSAPP_ROUTING_NOWHERE;
     } else if (event->code == FSAPP_ROUTING_BUTTON_MIDDLE) {
-        if (event->down) {
-            toggle_grab(routing, input);
+        // The middle button lets go of the grab; it does not turn it on.
+        if (event->down && routing->grab_applied) {
+            routing->grab_wanted = false;
+            apply_grab(routing, input);
         }
-        // REVIEW: The middle button is consumed, also while a UI surface has focus and the toggle
-        // changes nothing, so no surface ever gets it.
+        // REVIEW: The middle button is consumed, also without the grab, when it changes nothing,
+        // so neither the Amiga nor any surface ever gets it.
         result->destination = FSAPP_ROUTING_NOWHERE;
     } else if (event->down && !routing->grab_applied && routing->pointer_focus != nullptr) {
         press_on_surface(routing, input, event, result);

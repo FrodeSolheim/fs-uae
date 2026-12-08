@@ -93,8 +93,9 @@ all: build build-windows
 ifeq ($(OS),MACOS)
 
 # On macOS, the dev build also makes or updates FS-UAE.app, a thin development app bundle for
-# running the executable as an app: the executable is copied into it, and the Python code, the
-# resources and the env prefix's Python standard library are linked (see the script).
+# running the executable as an app: the executable and the app icon (which the build compiles) are
+# copied into it, and the Python code, the resources and the env prefix's Python standard library
+# are linked (see the script).
 FS-UAE.app: fs-uae
 	sh build/macos-thin-app.sh $(BUILD_DIR)
 

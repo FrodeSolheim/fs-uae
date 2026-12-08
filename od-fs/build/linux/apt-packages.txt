@@ -6,7 +6,7 @@
 # installs them for the image's own architecture; the GitHub runners (and cross-compiling) append
 # :amd64 or :arm64 themselves.
 #
-# SDL3, SDL3_image, SDL3_ttf and Python come from the env recipes (the [build] packages in
+# SDL3, SDL3_image and Python come from the env recipes (the [build] packages in
 # od-fs/build/env/linux.txt), built into the env prefix at dist time; everything else comes from
 # these packages. There are no development packages for the Python modules on the purge list
 # (tk-dev, libgdbm-dev, libreadline-dev, libncurses-dev), so the env Python is built without them.
@@ -18,7 +18,7 @@ autoconf
 automake
 build-essential
 ca-certificates # downloads by the env system
-cmake           # SDL3, SDL3_image, SDL3_ttf (env)
+cmake           # SDL3, SDL3_image (env)
 curl            # downloads by the env system
 dos2unix        # README.txt in the dist
 file
@@ -36,8 +36,10 @@ zip
 # FS-UAE (configure.ac). libpython3-dev is not here: the env Python is used.
 [libraries]
 libflac-dev
+libfreetype-dev
 libgl-dev
 libglib2.0-dev
+libharfbuzz-dev
 libmpeg2-4-dev
 libmpg123-dev
 libpng-dev
@@ -46,7 +48,7 @@ libzstd-dev
 zlib1g-dev
 
 # SDL3's video and audio backends (from SDL's docs/README-linux.md, as in od-fs/build/prepare's SDL3
-# overlay), FreeType and HarfBuzz for SDL3_ttf (libpng for SDL3_image is above).
+# overlay; libpng for SDL3_image is above).
 [libraries]
 libasound2-dev
 libaudio-dev
@@ -54,11 +56,9 @@ libdbus-1-dev
 libdecor-0-dev
 libdrm-dev
 libegl1-mesa-dev
-libfreetype-dev
 libgbm-dev
 libgl1-mesa-dev
 libgles2-mesa-dev
-libharfbuzz-dev
 libibus-1.0-dev
 libjack-dev
 libpipewire-0.3-dev

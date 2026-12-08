@@ -54,7 +54,6 @@ jobs:
         libpng-dev \
         libsamplerate0-dev \
         libsdl2-dev \
-        libsdl2-ttf-dev \
         libtool \
         zip \
         zlib1g-dev

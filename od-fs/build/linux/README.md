@@ -17,7 +17,7 @@ The make targets run the dist entry script (`od-fs/build/dist/dist <triplet>`) w
 
 | File | Does |
 | --- | --- |
-| `Dockerfile` | The image: `ubuntu:24.04` with the packages in `apt-packages.txt`, for both architectures (multi-arch): the build tools for the image's own architecture, the development packages for x86_64 and aarch64, and the cross compiler for the other architecture. It holds only Ubuntu packages: SDL3, SDL3_image, SDL3_ttf and Python are built by the env system at dist time, into the mounted project. |
+| `Dockerfile` | The image: `ubuntu:24.04` with the packages in `apt-packages.txt`, for both architectures (multi-arch): the build tools for the image's own architecture, the development packages for x86_64 and aarch64, and the cross compiler for the other architecture. It holds only Ubuntu packages: SDL3, SDL3_image and Python are built by the env system at dist time, into the mounted project. |
 | `docker-run` | Runs a command in a throwaway container made from the image (built first, quick when cached): as your own user, with `HOME=/tmp`, the project directory mounted at the same path as on the host (the env prefixes and build directories have absolute paths in them), and a TTY only when run from a terminal. |
 | `apt-packages.txt` | The Ubuntu packages: `[tools]` (for the build machine) and `[libraries]` (development packages for the dist's architecture, as plain names). There are no development packages for the Python modules the dists leave out. |
 | `apt-packages` | Prints a section of `apt-packages.txt`: `apt-packages tools` or `apt-packages libraries`. The Dockerfile and the dist workflow use it; the workflow appends the runner's architecture to the libraries (`libflac-dev:arm64`). |

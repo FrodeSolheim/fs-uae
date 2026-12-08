@@ -66,10 +66,10 @@ for arg in "$@"; do
 done
 
 # The SDL3 overlay (offered by od-fs/build/prepare where the distribution has no SDL3 packages):
-# SDL3, SDL3_image and SDL3_ttf built by the env system into the env prefix. Used on Linux when the
+# SDL3 and SDL3_image built by the env system into the env prefix. Used on Linux when the
 # prefix has SDL3 and the system does not, so a newer distribution keeps using its own SDL3 even
 # when a dist has set up the prefix, and not when cross-compiling (--host).
-# Only the three packages' .pc files are put in PKG_CONFIG_PATH (through a directory of links in
+# Only the two packages' .pc files are put in PKG_CONFIG_PATH (through a directory of links in
 # the build directory), so that nothing else in the prefix (such as the dists' Python) is used. It
 # is passed as a configure argument, so that reconfiguring from make keeps it. The executable gets
 # the prefix's lib directory as its rpath (from sdl3.pc) and runs from the build directory.
@@ -107,7 +107,7 @@ if [ "$sdl3_overlay_wanted" = 1 ]; then
         # Left alone otherwise: an earlier configuration may still use it (e.g. after --help).
         rm -Rf "$SDL3_OVERLAY_PC_DIR"
         mkdir -p "$SDL3_OVERLAY_PC_DIR"
-        for name in sdl3 sdl3-image sdl3-ttf; do
+        for name in sdl3 sdl3-image; do
             if [ -f "$prefix_pc_dir/$name.pc" ]; then
                 ln -s "$prefix_pc_dir/$name.pc" "$SDL3_OVERLAY_PC_DIR/$name.pc"
             fi

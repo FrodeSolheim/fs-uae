@@ -12,6 +12,8 @@
 #include <SDL3/SDL.h>
 #include <glib.h>
 
+#include <string>
+
 #include "fs/file.h"
 #include "fs/log.h"
 #include "fsapp-main.h"
@@ -29,6 +31,7 @@
 #include "fsemu-mainloop.h"
 #include "fsemu-option.h"
 #include "fsemu-python.h"
+#include "fsemu-screenshot.h"
 #include "fsuae-crashreporter.h"
 #include "fsuae-directories.h"
 #include "fsuae-main.h"
@@ -42,6 +45,7 @@ PyMODINIT_FUNC PyInit_lzhlib(void);
 
 static const char *g_cache_dir = NULL;
 static const char *g_data_dir = NULL;
+static const char *g_base_dir_source = "";
 
 // Large (fsuae-directories.h), so not on the stack.
 static fsuae_directories_result_t g_directories;
@@ -87,44 +91,93 @@ static void show_directories_error(const char *problem, const fsuae_directories_
 
 static void log_directories(const fsuae_directories_result_t *result)
 {
-    SDL_Log("Directories: lookup %s, Paths.ini %s: %s",
-            fsuae_directories_get_lookup_name(result->lookup),
-            fsuae_directories_get_paths_ini_status_name(result->paths_ini_status),
-            result->paths_ini);
+    const char *lookup = fsuae_directories_get_lookup_name(result->lookup);
+    const char *status = fsuae_directories_get_paths_ini_status_name(result->paths_ini_status);
+    if (result->paths_ini[0]) {
+        SDL_Log("Directories: lookup %s, Paths.ini %s: %s", lookup, status, result->paths_ini);
+    } else {
+        SDL_Log("Directories: lookup %s, Paths.ini %s", lookup, status);
+    }
     SDL_Log("Directories: base_dir = %s", result->base_dir);
     for (int i = 0; i < FSUAE_DIRECTORIES_KNOWN_DIR_COUNT; i++) {
         SDL_Log("Directories: %s = %s", fsuae_directories_get_key((fsuae_directories_known_dir_t)i),
                 result->known_dirs[i]);
     }
+    std::string rom_dirs;
+    for (int i = 0; i < result->rom_dir_count; i++) {
+        rom_dirs += (i > 0 ? ", " : "") + std::string(result->rom_dirs[i]);
+    }
+    SDL_Log("Directories: rom_dirs = %s", rom_dirs.c_str());
     SDL_Log("Directories: settings_file = %s", result->settings_file);
 }
 
-// Finds the data directory and Paths.ini, by the lookup order (a chosen base directory from
-// FS_UAE_BASE_DIR, the portable directory, the per-user data directory), and resolves the known
-// directories. Also sets FSAPP_DATA_DIR (the data directory, the folder Paths.ini is in) and
-// FSAPP_CACHE_DIR, for fsapp's Python side.
-static bool resolve_directories(void)
+// The value of --base-dir=PATH or --base-dir PATH on the command line (the last one given), or NULL
+// when it is not given or empty. app/commandline.py skips the same arguments.
+static const char *find_base_dir_option(int argc, char *argv[])
+{
+    static const char option[] = "--base-dir";
+    const size_t option_len = sizeof(option) - 1;
+    const char *value = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (SDL_strcmp(argv[i], option) == 0) {
+            if (i + 1 < argc) {
+                value = argv[++i];
+            }
+        } else if (SDL_strncmp(argv[i], option, option_len) == 0 && argv[i][option_len] == '=') {
+            value = argv[i] + option_len + 1;
+        }
+    }
+    return value != NULL && value[0] != '\0' ? value : NULL;
+}
+
+// What chose the base directory, as fsuae_init_get_base_dir_source() gives it.
+static const char *get_base_dir_source(const fsuae_directories_input_t *input)
+{
+    switch (g_directories.lookup) {
+    case FSUAE_DIRECTORIES_LOOKUP_CHOSEN:
+        return input->base_dir_option != NULL && input->base_dir_option[0] ? "option"
+                                                                           : "environment";
+    case FSUAE_DIRECTORIES_LOOKUP_PORTABLE:
+        return "portable";
+    case FSUAE_DIRECTORIES_LOOKUP_DATA_DIR:
+        break;
+    }
+    return "data_dir";
+}
+
+// The data directory, for SDL_free. The resolver finds it only when the lookup order comes to it;
+// in a chosen or portable run it is looked up here without SDL_GetPrefPath, which would create it.
+// "" when it is not found.
+static char *get_data_dir(void)
+{
+    if (g_directories.data_dir[0]) {
+        return SDL_strdup(g_directories.data_dir);
+    }
+    fsuae_directories_user_locations_t locations;
+    if (!fsuae_directories_get_user_locations(NULL, &locations)) {
+        return SDL_strdup("");
+    }
+    return SDL_strdup(locations.data_dir);
+}
+
+// Finds the base directory by the lookup order (a chosen base directory from --base-dir or
+// FS_UAE_BASE_DIR, the portable directory, the data directory and its Paths.ini), and
+// resolves the known directories. Also sets FSAPP_DATA_DIR (the data directory, which a chosen or
+// portable run does not create) and FSAPP_CACHE_DIR, for fsapp's Python side.
+static bool resolve_directories(int argc, char *argv[])
 {
     fsuae_directories_input_t input;
     fsuae_directories_input_init(&input);
     input.exe_dir = SDL_GetBasePath();
+    input.base_dir_option = find_base_dir_option(argc, argv);
     input.env_base_dir = SDL_getenv("FS_UAE_BASE_DIR");
     input.get_user_locations = get_user_locations;
-    char timestamp[32] = "";
-    SDL_Time ticks;
-    SDL_DateTime now;
-    if (SDL_GetCurrentTime(&ticks) && SDL_TimeToDateTime(ticks, &now, true)) {
-        SDL_snprintf(timestamp, sizeof(timestamp), "%04d-%02d-%02d %02d:%02d:%02d", now.year,
-                     now.month, now.day, now.hour, now.minute, now.second);
-    }
-    input.timestamp = timestamp;
 
     if (!fsuae_directories_resolve(&input, &g_directories)) {
         const fsuae_directories_error_t *error = &g_directories.error;
         if (error->code == FSUAE_DIRECTORIES_ERROR_INVALID_PATHS_INI ||
             error->code == FSUAE_DIRECTORIES_ERROR_READ_PATHS_INI) {
-            show_directories_error("Paths.ini is not valid.", error,
-                                   "Correct it, or delete it to detect the directories again.");
+            show_directories_error("Paths.ini is not valid.", error, "Correct it, or delete it.");
         } else {
             show_directories_error("its directories could not be found.", error, "");
         }
@@ -132,23 +185,29 @@ static bool resolve_directories(void)
     }
     log_directories(&g_directories);
     g_directories_resolved = true;
+    g_base_dir_source = get_base_dir_source(&input);
 
-    g_data_dir = FS_GetParentPath(g_directories.paths_ini);
+    g_data_dir = get_data_dir();
     g_cache_dir = SDL_strdup(g_directories.known_dirs[FSUAE_DIRECTORIES_CACHE_DIR]);
     SDL_setenv_unsafe("FSAPP_DATA_DIR", g_data_dir, 1);
     SDL_setenv_unsafe("FSAPP_CACHE_DIR", g_cache_dir, 1);
     return true;
 }
 
-// Shows that a directory could not be created, naming it and Paths.ini.
+// Shows that a directory could not be created, naming it and what chose the base directory.
 static void show_create_error(const fsuae_directories_error_t *error)
 {
     char *hint = NULL;
-    if (g_directories.paths_ini_status == FSUAE_DIRECTORIES_PATHS_INI_DETECTED) {
-        SDL_asprintf(&hint, "It was found by directory detection, with no Paths.ini (%s).",
-                     g_directories.paths_ini);
-    } else {
+    if (g_directories.lookup == FSUAE_DIRECTORIES_LOOKUP_CHOSEN) {
+        SDL_asprintf(&hint, "The base directory %s was chosen for this run.",
+                     g_directories.base_dir);
+    } else if (g_directories.lookup == FSUAE_DIRECTORIES_LOOKUP_PORTABLE) {
+        SDL_asprintf(&hint, "The base directory is the portable directory %s.",
+                     g_directories.base_dir);
+    } else if (g_directories.paths_ini_status == FSUAE_DIRECTORIES_PATHS_INI_READ) {
         SDL_asprintf(&hint, "The directories are set in %s.", g_directories.paths_ini);
+    } else {
+        SDL_asprintf(&hint, "The base directory is the data directory %s.", g_directories.base_dir);
     }
     show_directories_error("a directory could not be created.", error, hint ? hint : "");
     SDL_free(hint);
@@ -180,8 +239,8 @@ static bool create_dirs(bool startup)
 // executable's folder already.
 // REVIEW: With the dist layout, the build directory's own fs-uae.exe no longer starts (its root
 // would be two levels above it, see fsuae-path.cpp): Windows development builds run from
-// Libs/<triplet>/ (build/windows/dev_layout.py). Kept as ticket 35 decided, for a Python DLL that
-// is not next to the executable; remove it if nothing needs that any more.
+// Libs/<triplet>/ (build/windows/dev_layout.py). Kept for a Python DLL that is not next to the
+// executable; remove it if nothing needs that any more.
 static void add_python_dll_directory(void)
 {
     // By name: the address of a Python function would be that of its import stub in the
@@ -264,6 +323,9 @@ static bool init_python(int argc, char *argv[])
 
     // printf("--- a ---\n");
 
+    // FS-UAE's own arguments, program name first, as sys.argv: Python must not parse them as the
+    // interpreter's (it stops at an option it does not know, such as --base-dir).
+    config.parse_argv = 0;
     status = PyConfig_SetBytesArgv(&config, argc, argv);
     if (PyStatus_Exception(status)) {
         PyConfig_Clear(&config);
@@ -396,6 +458,9 @@ static void init_fsemu(void)
 
     fsemu_application_init();
     fsemu_application_set_name("FS-UAE");
+    // Taken screenshots go to Screenshots in the base directory unless screenshots_output_dir (or
+    // FSEMU_SCREENSHOTS_DIR) says otherwise; fsemu creates it when the first one is saved.
+    fsemu_screenshot_set_default_dir(fsuae_init_get_known_dir(FSUAE_DIRECTORIES_SCREENSHOTS_DIR));
 
     fsemu_audio_init();
 
@@ -430,7 +495,7 @@ bool fsuae_init(int argc, char *argv[], int *error)
 
     // The directories, before the log file (in the cache directory) and Python. The log keeps
     // the lines logged until it opens.
-    if (!resolve_directories() || !create_dirs(false)) {
+    if (!resolve_directories(argc, argv) || !create_dirs(false)) {
         return fail_init(error, 1);
     }
     open_log_file();
@@ -485,6 +550,11 @@ bool fsuae_init(int argc, char *argv[], int *error)
 const char *fsuae_init_get_data_dir(void)
 {
     return g_data_dir;
+}
+
+const char *fsuae_init_get_base_dir_source(void)
+{
+    return g_base_dir_source;
 }
 
 const fsuae_directories_result_t *fsuae_init_get_directories(void)

@@ -117,6 +117,9 @@ void uae_ppc_execute_check(void);
 void uae_ppc_mark_code_cache_dirty(void);
 void uae_ppc_spinlock_get(void);
 void uae_ppc_spinlock_release(void);
+#ifdef FSUAE
+void uae_ppc_release_for_wait(void);
+#endif
 void uae_ppc_pause(int pause);
 
 extern volatile int ppc_state;

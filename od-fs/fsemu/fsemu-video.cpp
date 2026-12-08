@@ -24,6 +24,7 @@
 #include "fsemu.h"
 
 #include <algorithm>
+#include <atomic>
 #include <deque>
 #include <vector>
 
@@ -191,6 +192,11 @@ static struct {
     fsemu_layout_filter_t filter;
 } fsemu_video_stream;
 
+// The first frame number whose slices are taken in: the frames of a session that has ended are
+// dropped (fsemu_video_on_session_ended). Written on the emulation thread, read on the drawing
+// side.
+static std::atomic<int> fsemu_video_first_frame_taken{0};
+
 // A copy of the picture rectangle and the surface's rectangle (in the host window) for
 // fsemu_video_get_picture_rectangle on any thread.
 static struct {
@@ -252,6 +258,12 @@ static SDL_Rect fsemu_video_fit_picture(void)
 // commits it (frame ready).
 static void fsemu_video_take_in_slice(fsemu_video_frame_t *frame)
 {
+    if (frame->number < fsemu_video_first_frame_taken) {
+        // A slice of a session that has ended (fsemu_video_on_session_ended).
+        fsemu_video_log_debug("Dropping a slice of frame %d: its session has ended\n",
+                              frame->number);
+        return;
+    }
     fsemu_video_must_render_frame();
     fsapp_surface_t *surface = fsemu_mainloop_emulation_surface();
     // The posting side always posts BGRA (4 bytes per pixel), and the content is attached as BGRA.
@@ -351,6 +363,11 @@ static void fsemu_video_take_in_slice(fsemu_video_frame_t *frame)
     }
 }
 
+void fsemu_video_on_session_ended(int frame_number)
+{
+    fsemu_video_first_frame_taken = frame_number + 1;
+}
+
 bool fsemu_video_work(int32_t timeout_ms)
 {
     fsemu_video_frame_t *frame = fsemu_video_get_frame(timeout_ms);
@@ -380,8 +397,8 @@ void fsemu_video_update_picture(bool session_stopped)
         fsemu_video_stream.filter = filter;
     }
 
-    // TODO: A second session in one process (not possible yet) must clear stopped when it starts,
-    // and must not take in slices the stopped session left in the queue.
+    // A session that starts after one has stopped is not stopped; the slices that the stopped
+    // session left in the queue are dropped (fsemu_video_on_session_ended).
     fsemu_video_stream.stopped = session_stopped;
     if (session_stopped && fsemu_video_stream.has_content) {
         // The next session never starts from the old picture.

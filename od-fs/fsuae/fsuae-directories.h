@@ -1,15 +1,21 @@
 /*
- * The data directory, Paths.ini and directory detection.
+ * The data directory, Paths.ini and the known directories.
  *
- * Finds the data directory, reads Paths.ini or runs directory detection and writes it, and
- * resolves the known directories and the settings file, as "Data directory and Paths.ini.md" in
- * FS-UAE 5's od-fs/Docs/Development specifies. Plain C with only the C library and the platform's
- * APIs, so that FS-UAE 3 compiles the same file: no SDL, GLib or FS-UAE modules, no logging, and
- * errors are returned as values for the product to show and log.
+ * Finds the base directory by the lookup order (a chosen base directory, the portable directory,
+ * the data directory and its Paths.ini), and resolves the known directories, the ROM search list
+ * and the settings file in it, as "Data directory and Paths.ini.md" in od-fs/Docs/Development
+ * specifies. Plain C with only the C library and the platform's APIs: no SDL, GLib or FS-UAE
+ * modules, no logging, and errors are returned as values for FS-UAE to show and log.
+ *
+ * Directory detection (finding an FS-UAE 3 or FS-UAE Launcher base directory, and publishing what
+ * it found in Paths.ini) runs only with the input's detect flag, which FS-UAE never sets: it is
+ * kept, and tested, so that it can be turned on later. With the flag, Paths.ini is read as
+ * detection writes it (every known directory's key and settings_file, and base_dir required), also
+ * in a chosen or portable directory.
  *
  * Two layers: the per-user locations (the home directory, the default data directory, Documents and
  * the base-dir files), read from the real environment, creating nothing; and resolve, which takes
- * them through callbacks, so that tests and products can supply their own.
+ * them through callbacks, so that tests can supply their own.
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -35,49 +41,43 @@ extern "C" {
 /** The most base-dir file candidates the per-user locations hold. */
 #define FSUAE_DIRECTORIES_MAX_BASE_DIR_FILES 4
 
+/** The most folders the ROM search list has: the ROMs directory and Kickstarts. */
+#define FSUAE_DIRECTORIES_MAX_ROM_DIRS 2
+
 /** The size of an error's message buffer. */
 #define FSUAE_DIRECTORIES_MESSAGE_MAX 512
 
 /**
- * The known directories, in the specification's table order.
+ * The known directories.
  *
- * Each one's Paths.ini key is fsuae_directories_get_key() and its folder name, under the base
- * directory, fsuae_directories_get_folder_name().
+ * Each one's key (as Paths.ini and the logs name it) is fsuae_directories_get_key() and its folder
+ * name, under the base directory, fsuae_directories_get_folder_name().
  */
 typedef enum fsuae_directories_known_dir_t {
     FSUAE_DIRECTORIES_ROMS_DIR,
     FSUAE_DIRECTORIES_CONFIGURATIONS_DIR,
-    FSUAE_DIRECTORIES_FLOPPIES_DIR,
-    FSUAE_DIRECTORIES_HARD_DRIVES_DIR,
-    FSUAE_DIRECTORIES_CDROMS_DIR,
-    FSUAE_DIRECTORIES_SAVE_STATES_DIR,
-    FSUAE_DIRECTORIES_CONTROLLERS_DIR,
-    FSUAE_DIRECTORIES_KEYBOARDS_DIR,
-    FSUAE_DIRECTORIES_THEMES_DIR,
-    FSUAE_DIRECTORIES_SHADERS_DIR,
     FSUAE_DIRECTORIES_PLUGINS_DIR,
-    FSUAE_DIRECTORIES_FLOPPY_SOUNDS_DIR,
-    FSUAE_DIRECTORIES_WHDLOAD_DIR,
     FSUAE_DIRECTORIES_SAVES_DIR,
-    FSUAE_DIRECTORIES_IMAGES_DIR,
-    FSUAE_DIRECTORIES_DATABASES_DIR,
     FSUAE_DIRECTORIES_CACHE_DIR,
     FSUAE_DIRECTORIES_LOGS_DIR,
+    FSUAE_DIRECTORIES_SCREENSHOTS_DIR,
     FSUAE_DIRECTORIES_KNOWN_DIR_COUNT
 } fsuae_directories_known_dir_t;
 
-/** Which step of the lookup order gave the folder Paths.ini is in. */
+/** Which step of the lookup order found the folder: the data directory, or the base directory. */
 typedef enum fsuae_directories_lookup_t {
-    /** A base directory chosen for the run (the product's option, or FS_UAE_BASE_DIR). */
+    /** A chosen base directory (--base-dir, or FS_UAE_BASE_DIR). */
     FSUAE_DIRECTORIES_LOOKUP_CHOSEN,
     /** The portable directory (a Portable.ini from the executable's directory upwards). */
     FSUAE_DIRECTORIES_LOOKUP_PORTABLE,
-    /** The per-user data directory. */
+    /** The data directory. */
     FSUAE_DIRECTORIES_LOOKUP_DATA_DIR
 } fsuae_directories_lookup_t;
 
 /** What resolve did with Paths.ini. */
 typedef enum fsuae_directories_paths_ini_status_t {
+    /** No Paths.ini was read: there is none, or the folder is a chosen or portable directory. */
+    FSUAE_DIRECTORIES_PATHS_INI_NONE,
     /** An existing Paths.ini was read. */
     FSUAE_DIRECTORIES_PATHS_INI_READ,
     /** Detection ran and wrote Paths.ini. */
@@ -93,6 +93,8 @@ typedef enum fsuae_directories_error_code_t {
     FSUAE_DIRECTORIES_ERROR_NO_HOME_DIR,
     /** The per-user locations were needed and their callback gave none. */
     FSUAE_DIRECTORIES_ERROR_NO_USER_LOCATIONS,
+    /** A relative chosen base directory was given and the working directory was not found. */
+    FSUAE_DIRECTORIES_ERROR_NO_WORKING_DIR,
     /** A path does not fit in FSUAE_DIRECTORIES_PATH_MAX bytes. */
     FSUAE_DIRECTORIES_ERROR_PATH_TOO_LONG,
     /** Paths.ini exists but cannot be read. */
@@ -106,7 +108,7 @@ typedef enum fsuae_directories_error_code_t {
     FSUAE_DIRECTORIES_ERROR_OUT_OF_MEMORY
 } fsuae_directories_error_code_t;
 
-/** An error, for the product to show and log. */
+/** An error, for FS-UAE to show and log. */
 typedef struct fsuae_directories_error_t {
     fsuae_directories_error_code_t code;
     /**
@@ -157,10 +159,15 @@ typedef void (*fsuae_directories_before_publish_callback_t)(void *user_data, con
 typedef struct fsuae_directories_input_t {
     /** The executable's directory, where the lookup for Portable.ini starts, or NULL. */
     const char *exe_dir;
-    /** FS_UAE_BASE_DIR's value, or NULL (or empty) when it is not set. */
+    /**
+     * FS_UAE_BASE_DIR's value, or NULL (or empty) when it is not set. A relative path, here or in
+     * base_dir_option, is relative to the working directory.
+     */
     const char *env_base_dir;
-    /** The product's own base directory option (FS-UAE 3's base_dir), or NULL. */
+    /** The value of --base-dir, which comes before FS_UAE_BASE_DIR, or NULL (or empty). */
     const char *base_dir_option;
+    /** Whether directory detection runs; FS-UAE 5 never sets it (see the file comment). */
+    bool detect;
     /** Whether detection may write Paths.ini; when false it runs in memory. */
     bool allow_write;
     /** When detection runs, for the comment header of a written Paths.ini. */
@@ -182,11 +189,26 @@ typedef struct fsuae_directories_input_t {
 typedef struct fsuae_directories_result_t {
     fsuae_directories_lookup_t lookup;
     fsuae_directories_paths_ini_status_t paths_ini_status;
-    /** Paths.ini: the one read or written, or, when detected in memory, where it would be. */
+    /**
+     * The data directory's Paths.ini, read or not; with detection, the one read or written, or,
+     * when detected in memory, where it would be. Empty for a chosen or portable directory.
+     */
     char paths_ini[FSUAE_DIRECTORIES_PATH_MAX];
+    /**
+     * The data directory, when the lookup order came to it; empty for a chosen or portable
+     * directory, where the per-user locations are not looked up.
+     */
+    char data_dir[FSUAE_DIRECTORIES_PATH_MAX];
     char base_dir[FSUAE_DIRECTORIES_PATH_MAX];
     /** By fsuae_directories_known_dir_t. */
     char known_dirs[FSUAE_DIRECTORIES_KNOWN_DIR_COUNT][FSUAE_DIRECTORIES_PATH_MAX];
+    /**
+     * The ROM search list, without Amiga Forever's ROM folder: the ROMs directory, then Kickstarts
+     * in the base directory (found by its name without regard to case) when it exists and is not
+     * the ROMs directory. Kickstarts is never created.
+     */
+    char rom_dirs[FSUAE_DIRECTORIES_MAX_ROM_DIRS][FSUAE_DIRECTORIES_PATH_MAX];
+    int rom_dir_count;
     char settings_file[FSUAE_DIRECTORIES_PATH_MAX];
     /** The error, or FSUAE_DIRECTORIES_ERROR_NONE. */
     fsuae_directories_error_t error;
@@ -202,15 +224,16 @@ typedef struct fsuae_directories_result_t {
 void fsuae_directories_input_init(fsuae_directories_input_t *input);
 
 /**
- * Find Paths.ini, read it or run directory detection, and resolve the directories.
+ * Find the base directory, reading the data directory's Paths.ini when it exists, and resolve the
+ * directories.
  *
- * Creates the folder Paths.ini is in when it writes Paths.ini (through a temporary file there, so
- * that the first product to publish it wins), and nothing else; the known directories are created
- * by fsuae_directories_create_startup_dirs() and fsuae_directories_create_dir(). An existing
- * Paths.ini that is invalid is an error (FSUAE_DIRECTORIES_ERROR_INVALID_PATHS_INI, with the line),
- * never a reason to run detection.
+ * Writes and creates nothing (with detection, it creates the folder Paths.ini is in when it writes
+ * Paths.ini, through a temporary file there, so that the first product to publish it wins); the
+ * known directories are created by fsuae_directories_create_startup_dirs() and
+ * fsuae_directories_create_dir(). An existing Paths.ini that is invalid is an error
+ * (FSUAE_DIRECTORIES_ERROR_INVALID_PATHS_INI, with the line).
  *
- * The result is large (about 90 KB); allocate it statically or on the heap.
+ * The result is large (about 60 KB); allocate it statically or on the heap.
  *
  * \param input the input.
  * \param result filled in; on failure only result->error is meaningful.
@@ -222,8 +245,7 @@ bool fsuae_directories_resolve(const fsuae_directories_input_t *input,
 /**
  * Create the startup directories, with missing parents.
  *
- * They are the ones users are told to add files to: the ROMs, configurations, floppies, hard
- * drives, CD-ROMs and plugins directories, wherever the result puts them.
+ * The ROMs, configurations, plugins and logs directories, wherever the result puts them.
  *
  * \param result a successful result of fsuae_directories_resolve().
  * \param error filled in on failure, with the known directory that could not be created as path.

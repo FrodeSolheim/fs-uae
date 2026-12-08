@@ -123,6 +123,16 @@ void fsapp_main_set_window_background_color(fsapp_window_t *window, SDL_Color co
 // Call on the main loop's host window side (fsapp-mainthread.h), once the host window exists.
 SDL_Color fsapp_main_get_background_color(void);
 
+// Sets the dots drawn on the host window's background colour (fsapp-window.h; none with spacing 0,
+// as at the start), and wakes the main loop when they change. Called on the UI thread (_fsapp's
+// set_window_background_dots does the same).
+void fsapp_main_set_window_background_dots(fsapp_window_t *window,
+                                           const fsapp_background_dots_t *dots);
+
+// The dots drawn on the host window's background colour. Call on the main loop's host window side,
+// once the host window exists.
+fsapp_background_dots_t fsapp_main_get_background_dots(void);
+
 // Whether the mouse is in relative mode for the emulation (input grab): set on the main thread by
 // the program's mouse grab policy, together with SDL's relative mouse mode. False before the host
 // window exists.

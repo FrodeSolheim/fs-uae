@@ -22,6 +22,10 @@ const char *fsuae_buildinfo_get_version_string(void);
 // Who made the build (FSUAE_BUILD_ORIGIN in configure.ac), for example "Unofficial build".
 const char *fsuae_buildinfo_get_origin(void);
 
+// The development stage FS-UAE shows after its name (FSUAE_PRERELEASE in configure.ac), for
+// example "alpha", or "" when it shows none.
+const char *fsuae_buildinfo_get_prerelease(void);
+
 // Logs the build header: the version, origin, commit, build date, triplet, compiler, the SDL and
 // Python versions FS-UAE is built with and runs with, and the build environment. Called first thing
 // in main, right after the log is set up, so that it is at the top of the log file.

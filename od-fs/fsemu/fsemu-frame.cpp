@@ -204,7 +204,8 @@ bool fsemu_frame_warping(void)
 {
     fsemu_emuthread_assert_current();
 
-    return fsemu_frame.warping || fsemu_frame.core_warping;
+    // The automation channel's warp: a run with warp.
+    return fsemu_frame.warping || fsemu_frame.core_warping || fsemu_automation_run_warps();
 }
 
 void fsemu_frame_set_core_warping(bool warping)
@@ -1209,9 +1210,15 @@ static void fsemu_frame_pause(double hz)
 void fsemu_frame_on_session_ended(void)
 {
     fsemu_emuthread_assert_current();
+    // Before the main loop is told, so that the drawing side never takes in this session's slices
+    // once the next session has started.
+    fsemu_video_on_session_ended(fsemu_frame_number_began);
     if (fsemu_frame.session_started) {
         fsemu_mainloop_set_session(false);
     }
+    // The next session's first frame starts it anew (fsemu_frame_start), with frame number 0.
+    fsemu_frame.session_started = false;
+    fsemu_frame_emulated_frame_number = 0;
     // After the session's state: the automation channel's commands that wait for frames are
     // cancelled, and new ones give err.
     fsemu_automation_on_session_ended();

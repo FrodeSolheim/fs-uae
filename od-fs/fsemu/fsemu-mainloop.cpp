@@ -90,7 +90,7 @@ static void fsemu_mainloop_register_shortcuts(void)
 }
 
 // Mouse input for the emulation: only while the mouse is in relative mode (the input grab). The
-// middle button is fsapp's (it toggles the input grab).
+// middle button is fsapp's (it lets go of the input grab).
 static void fsemu_mainloop_handle_mouse_event(SDL_Event *event)
 {
     fsemu_mouse_event_t mouse_event;
@@ -111,8 +111,8 @@ static void fsemu_mainloop_handle_mouse_event(SDL_Event *event)
         mouse_event.y = event->button.y;
         mouse_event.button = event->button.button;
         mouse_event.state = event->button.down;
-        // Routing gives the hook mouse input only while the input grab is applied, and the click
-        // on the Amiga, which comes before relative mouse mode is set.
+        // Routing gives the hook mouse input only while the input grab is applied (the click on the
+        // Amiga that applies it is consumed), and the release of a press made with it applied.
         fsemu_mouse_handle_mouse(&mouse_event);
         break;
 

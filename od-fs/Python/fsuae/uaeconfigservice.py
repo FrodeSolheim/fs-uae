@@ -7,14 +7,30 @@ from fsapp.eventservice import (
     Event,
     EventService,
 )
-from uae.config.session import OUTCOME_KINDS, Outcome, SessionChange
+from uae.config.livestate import LiveState
+from uae.config.session import (
+    OUTCOME_KINDS,
+    LiveEvent,
+    Outcome,
+    ReportValues,
+    SessionChange,
+    SessionStopped,
+    SessionWarning,
+)
 from uae.config.session import Event as SessionEvent
 
-from fsuae import launches
+from fsuae import capsimgwarning, launches, mt32warning
+from fsuae.alertservice import Alert, AlertAction, AlertService, Scope, Severity
 from fsuae.portdevices import PortDevices
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
+
+# The actions of the session warnings, by id. A warning not here gets none.
+SESSION_WARNING_ACTIONS: dict[str, tuple[AlertAction, ...]] = {
+    capsimgwarning.WARNING_ID: capsimgwarning.ACTIONS,
+    mt32warning.WARNING_ID: mt32warning.ACTIONS,
+}
 
 
 class UAEConfigService:
@@ -33,8 +49,9 @@ class UAEConfigService:
         self._set_instance(self)
         return self
 
-    def __init__(self, event_service: EventService) -> None:
+    def __init__(self, event_service: EventService, alerts: AlertService) -> None:
         self.event_service = event_service
+        self.alerts = alerts
         self.event_service.add_listener(_fsuae_main.REPORT_EVENT, self.__report_sent)
 
         self.port_devices = PortDevices()
@@ -50,13 +67,25 @@ class UAEConfigService:
         self, report: tuple[int, str] | None, events: Sequence[tuple[int, SessionEvent]]
     ) -> None:
         """Gives the current launch's LiveState its events (each with its launch), in session
-        order, and the report if it is that launch's, in one take; drops the events and the report
-        of any other launch (made before a new launch started)."""
+        order, and the report if it is that launch's, in one take, and its warnings to the alert
+        service, as session alerts of the warning severity; drops the events and the report of any
+        other launch (made before a new launch started). A stopped event goes to the launch
+        lifecycle (launches.session_stopped) last, once the stopped session's events and report have
+        been taken: the next launch may start then."""
         live = launches.current()
         current = "none" if live is None else str(live.launch)
-        kept: list[SessionEvent] = []
+        kept: list[LiveEvent] = []
+        stopped: list[int] = []
         for launch, item in events:
-            if live is None or launch != live.launch:
+            if isinstance(item, SessionStopped):
+                if live is not None and launch == live.launch:
+                    logger.info("Session stopped: launch %d", launch)
+                else:
+                    logger.info(
+                        "Session stopped: launch %d (the current launch is %s)", launch, current
+                    )
+                stopped.append(launch)
+            elif live is None or launch != live.launch:
                 logger.debug(
                     "Event dropped: launch %d is not the current launch (%s): %s",
                     launch,
@@ -65,7 +94,21 @@ class UAEConfigService:
                 )
             else:
                 logger.debug("Event: launch %d, %s", launch, describe(item))
-                kept.append(item)
+                if isinstance(item, SessionWarning):
+                    self.alerts.add(
+                        Alert(
+                            item.id,
+                            Severity.WARNING,
+                            item.title,
+                            item.body,
+                            Scope.SESSION,
+                            path=item.path,
+                            actions=SESSION_WARNING_ACTIONS.get(item.id, ()),
+                            launch=launch,
+                        )
+                    )
+                else:
+                    kept.append(item)
         values = None
         if report is not None:
             launch, text = report
@@ -76,8 +119,12 @@ class UAEConfigService:
                 )
             else:
                 values = parse_report(text)
-        if live is None or (values is None and not kept):
-            return
+        if live is not None and (values is not None or kept):
+            self._take(live, values, kept)
+        for launch in stopped:
+            launches.session_stopped(launch)
+
+    def _take(self, live: LiveState, values: ReportValues | None, kept: list[LiveEvent]) -> None:
         changed = live.take_report(values, kept)
         if values is None:
             return
@@ -99,6 +146,10 @@ def session_event(raw: tuple[object, ...]) -> tuple[int, SessionEvent] | None:
                     return launch, Outcome(request, key, known, value, reason)
         case ("change", int(launch), str(key), str(value), str(cause)):
             return launch, SessionChange(key, value, cause)
+        case ("warning", int(launch), str(id), str(title), str(body), str(path)):
+            return launch, SessionWarning(id, title, body, path)
+        case ("stopped", int(launch)):
+            return launch, SessionStopped()
     logger.warning("Not a session event, left out: %r", raw)
     return None
 
@@ -111,6 +162,10 @@ def describe(event: SessionEvent) -> str:
             f"outcome of request {event.request}: {event.key} {event.kind}, "
             f"value {event.value!r}{reason}"
         )
+    if isinstance(event, SessionWarning):
+        return f"warning {event.id}: {event.title!r}, {event.body!r}, {event.path!r}"
+    if isinstance(event, SessionStopped):
+        return "session stopped"
     return f"change made in the session ({event.cause}): {event.key} = {event.value!r}"
 
 

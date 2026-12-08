@@ -20,22 +20,34 @@
  *   per surface is enough while the glFinish() before the swap stays: the GPU has finished reading
  *   every texture before the next frame's UI upload.
  * - Drawing below: the frame plan is worked out from the snapshot (the flat list, leaving out a
- *   surface whose buffer has never been uploaded; the adornments with content; the pacer), then
+ *   surface whose buffer has never been uploaded, with the surfaces' shadows; the adornments with
+ *   content; the pacer), then
  *   each surface is where it is drawn: its rectangle and picture mapped onto its drawn
  *   rectangle, clipped, and rounded to the pixels whose centres they cover
  *   (fsapp_frame_plan_place_part), its texture coordinates in proportion, so that no scissor is
- *   needed and a quad over those pixels samples as one over the unrounded rectangle would; then
+ *   needed and a quad over those pixels samples as one over the unrounded rectangle would, and each
+ *   adornment attached to it is placed alike, without being cut to the surface's rectangle
+ *   (fsapp_frame_plan_place_attached), and drawn at the surface's opacity; then
  *   - step 1, the opaque entries, front to back: blending off, the depth test on with GL_LESS,
  *     depth writes on; the opaque texture program (alpha 1, whatever the content's alpha) for
  *     surfaces and adornments, and the fill program for the emulation surface's fill (its whole
  *     rectangle in its fill colour, alpha 1, only without content when it is filled while empty;
  *     otherwise nothing of it, so that what is behind it is drawn, and shows in its bars);
+ *   - then the background dots (fsapp-window.h), if the UI has set any: one quad over the whole
+ *     window at the far value (1.0) with the depth test on with GL_LEQUAL and depth writes off, so
+ *     that only the pixels no opaque entry covers get them, with the dots program and the
+ *     translucent entries' blending; translucent entries are drawn over them;
  *   - step 2, the translucent entries behind the emulation surface (all of them when there is
  *     none), back to front: premultiplied blending with
  *     glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE), so the window's alpha
  *     stays 1; the depth test on with GL_LESS and depth writes off, so the opaque entries in front
  *     hide them and they hide nothing; the translucent texture program, at each surface's opacity
- *     (surfaces below opacity 1 are translucent entries, an opaque one with its alpha taken as 1).
+ *     (surfaces below opacity 1, and the adornments attached to them, are translucent entries, an
+ *     opaque one with its alpha taken as 1),
+ *     and the shadow program for surfaces' shadows (fsapp_surface_set_shadow): one quad each over
+ *     the shadow's box offset from the surface's and grown by three standard deviations, the
+ *     Gaussian's coverage of the box worked out per pixel, premultiplied, and the pixels inside
+ *     the surface's box discarded, so that nothing of it is blended under the surface.
  *   Nothing is flushed between drawing below and the wait.
  * - The wait: the pacer's wait hook; the compositor draws nothing. The pacer may upload and commit
  *   streamed content in it (fsapp-streamed.h), which sets the GL state it needs itself.
@@ -77,7 +89,7 @@ extern "C" {
 #endif
 
 // Clear the host window (its pixels, with the background colour with alpha 1, and the depth) and
-// set the viewport to it.
+// set the viewport to it. The background dots are drawn on it in drawing below.
 void fsapp_compositor_clear_window(const fsapp_snapshot_t *snapshot);
 
 // The UI upload: delete the textures of the destroyed surfaces of the record the frame takes in (if

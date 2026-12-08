@@ -154,6 +154,14 @@ class ClockWindow(WorkspaceWindow):
             cls.instance().center_window().show()
 
     @classmethod
+    def open(cls) -> None:
+        """Opens the clock window, or raises it if it is open."""
+        if cls._instance is not None:
+            cls._instance.show()
+        else:
+            cls.instance().center_window().show()
+
+    @classmethod
     def setup(cls, services: ServiceContainer):
         _fsapp.register_shortcut(Keycode.T, _fsapp.SHORTCUT_MOD, cls.toggle)
 

@@ -18,6 +18,11 @@ windows/fs-uae.rc
 
 # Files created by make
 
+# The macOS app icon, in an in-tree build (build/macos/app-icon.sh)
+build/macos/Assets.car
+build/macos/FS-UAE.icns
+build/macos/app-icon.tmp/
+
 #_build/
 #.deps/
 /Libs/
@@ -42,6 +47,7 @@ windows/fs-uae.rc
 /Paths.ini
 /Plugins
 /ROMs
+/Settings.ini
 
 # WinUAE's settings, created by "make winuae" (winuae64.exe is ignored as *.exe)
 

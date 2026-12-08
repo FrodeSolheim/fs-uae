@@ -1,10 +1,10 @@
 """The F12 session window: a bar along the bottom of the main window's client area for acting on the
-running session, with Reset, Pause or Resume, and Configuration. A borderless top-level in the panel
-band, as wide as the client area and moved along its bottom edge when the client area changes (a
-resize, fullscreen), above the dock (app/dock.py), which is shown with the UI too; app/uiwindows.py
-shows and hides it with the UI while a session runs. The
-client area, not the host window: like the title bar, the bar stays inside the outline the main
-window draws around it (app/mainwindowborder.py, on Wayland).
+running session, with Reset, Pause or Resume, Stop, and Configuration. A borderless top-level in the
+panel band, as wide as the client area and moved along its bottom edge when the client area changes
+(a resize, fullscreen), above the dock (app/dock.py), which is shown with the UI too;
+app/uiwindows.py shows and hides it with the UI while a session runs, and hides it when Stop has
+ended the launch. The client area, not the host window: like the title bar, the bar stays inside
+the outline the main window draws around it (app/mainwindowborder.py, on Wayland).
 
 fsgui has no focus movement between a window's widgets, so the bar handles navigation itself while
 it has the keyboard focus: left and right move a highlight between the buttons (shown only while it
@@ -66,10 +66,16 @@ class SessionWindow(BorderlessWindow):
             # Named for tests (the automation channel's widget paths).
             self.reset_button = SessionButton("Reset", "reset").on_activate(self._reset)
             self.pause_button = SessionButton("Pause", "pause").on_activate(self._toggle_pause)
+            self.stop_button = SessionButton("Stop", "stop").on_activate(self._stop)
             self.configuration_button = SessionButton("Configuration", "configuration").on_activate(
                 on_configuration
             )
-        self.buttons = [self.reset_button, self.pause_button, self.configuration_button]
+        self.buttons = [
+            self.reset_button,
+            self.pause_button,
+            self.stop_button,
+            self.configuration_button,
+        ]
         # The highlighted button's index (shown only while the bar has the focus).
         self._highlight = 0
         self.resize_to_fit_content()
@@ -79,7 +85,11 @@ class SessionWindow(BorderlessWindow):
         self.on(WindowManager.get().client_size_changed, self._follow_client_area)
 
     def update_state(self) -> None:
-        """Configuration is enabled while the current launch has a configuration."""
+        """Reset, Pause and Stop are enabled while the session runs (not once it is stopping), and
+        Configuration while the current launch has a configuration."""
+        running = launches.session_running()
+        for button in (self.reset_button, self.pause_button, self.stop_button):
+            button.set_enabled(running)
         self.configuration_button.set_enabled(launches.current_configuration() is not None)
 
     def highlighted(self) -> str | None:
@@ -91,6 +101,12 @@ class SessionWindow(BorderlessWindow):
 
     def _reset(self) -> None:
         messages.hard_reset()
+
+    def _stop(self) -> None:
+        """Stops the session; app/uiwindows.py goes back to the workspace when the launch has
+        ended."""
+        launches.stop()
+        self.update_state()
 
     def _toggle_pause(self) -> None:
         self._pause.set_paused(not self._pause.paused)
@@ -121,8 +137,9 @@ class SessionWindow(BorderlessWindow):
 
     def on_focus(self) -> None:
         super().on_focus()
-        # REVIEW: Each time the bar gets the focus, the highlight starts at the first button, Reset.
-        self._highlight = 0
+        # REVIEW: Each time the bar gets the focus, the highlight starts at the first enabled button
+        # (Reset, unless the session is stopping).
+        self._highlight = next((i for i, b in enumerate(self.buttons) if b.enabled), 0)
         self._show_highlight()
 
     def on_blur(self) -> None:

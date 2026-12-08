@@ -8,6 +8,7 @@
 #define FSAPP_CHANNEL_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -30,6 +31,13 @@ bool fsapp_channel_get_next_message(fsapp_channel_t *channel, int *type, const c
 
 // Whether a message of the type is waiting to be read (posted and not yet read), from any thread.
 bool fsapp_channel_has_message_of_type(fsapp_channel_t *channel, int type);
+
+// Waits until a message is waiting to be read, fsapp_channel_wake is called, or timeout_ns has
+// passed, on the thread that reads the channel. Returns whether a message is waiting.
+bool fsapp_channel_wait(fsapp_channel_t *channel, int64_t timeout_ns);
+
+// Ends a wait in fsapp_channel_wait (or the next one) without a message, from any thread.
+void fsapp_channel_wake(fsapp_channel_t *channel);
 
 void fsapp_channel_init(void);
 

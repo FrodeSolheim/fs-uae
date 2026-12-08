@@ -204,13 +204,14 @@ static int emulation_thread_function(void *ptr)
     amiga_main();
 
     printf("Returned from amiga_main\n");
-    // The session's last frame has been posted: fsemu's pacer is cleared.
-    fsemu_frame_on_session_ended();
+    // The session's last frame has been posted (unless the core was waiting between sessions,
+    // where fsemu has been told already).
+    fsuae_messages_on_session_ended();
 
     // amiga_main only returns when the emulation core has quit for good (restarts with a new
-    // config are handled inside it). This happens when the Amiga side asks to quit (for example
-    // uae-configuration SPC_QUIT 1), or when the main thread asked the emulation to stop. Either
-    // way, the whole application quits.
+    // config, and stops that wait for the next start, are handled inside it). This happens when
+    // the Amiga side asks to quit (for example uae-configuration SPC_QUIT 1), or when the main
+    // thread asked the emulation to stop. Either way, the whole application quits.
     SDL_Log("Emulation has ended, quitting");
     SDL_SetAtomicInt(&g_emulation_thread_done, 1);
     // Ends the main thread's wait for this flag (fsapp_mainthread_run_until_flag) at once.
@@ -236,8 +237,9 @@ static bool stop_emulation_thread(void)
     if (!SDL_GetAtomicInt(&g_emulation_thread_done)) {
         SDL_Log("Asking emulation thread to stop");
         // Picked up by the emulation thread at the end of the frame (uae_fs_end_frame), which
-        // then calls uae_quit.
+        // then calls uae_quit, or while it waits between sessions, which it then stops waiting.
         fsemu_quit_maybe();
+        fsuae_messages_wake();
     }
     bool stopped = fsapp_mainthread_run_until_flag(&g_emulation_thread_done,
                                                    (int64_t)EMULATION_THREAD_STOP_TIMEOUT_NS);
@@ -255,8 +257,9 @@ static bool stop_emulation_thread(void)
 }
 
 // The automation channel's status field session (fsapp-automation.h): none before an emulation
-// thread is started, starting until its session's first emulated frame, running from then on,
-// and stopping once FS-UAE quits or the emulation has ended.
+// thread is started and while the core waits between sessions, starting until a session's first
+// emulated frame, running from then on, and stopping from the stop command until the session's
+// stopped event, and once FS-UAE quits or the emulation has ended.
 // REVIEW: The launch states (preparing, finishing) are the UI thread's; this is the C side's view,
 // which is what v1's status needs.
 static void add_session_status(fsapp_automation_reply_t *reply, void *data)
@@ -267,8 +270,12 @@ static void add_session_status(fsapp_automation_reply_t *reply, void *data)
     SDL_UnlockMutex(g_emulation_thread_mutex);
     const char *session = "none";
     if (started) {
-        if (fsuae_mainthread_is_quitting() || SDL_GetAtomicInt(&g_emulation_thread_done)) {
+        fsuae_messages_session_t messages_session = fsuae_messages_get_session();
+        if (fsuae_mainthread_is_quitting() || SDL_GetAtomicInt(&g_emulation_thread_done) ||
+            messages_session == FSUAE_MESSAGES_SESSION_STOPPING) {
             session = "stopping";
+        } else if (messages_session == FSUAE_MESSAGES_SESSION_STOPPED) {
+            session = "none";
         } else if (fsemu_mainloop_is_session_running()) {
             session = "running";
         } else {
@@ -404,6 +411,7 @@ static PyObject *fsuae_main_python_get_directories(PyObject *self, PyObject *arg
     bool ok = add_path_to_dict(dict, "data_dir", fsuae_init_get_data_dir()) &&
               add_path_to_dict(dict, "paths_ini", result->paths_ini) &&
               add_path_to_dict(dict, "base_dir", result->base_dir) &&
+              add_path_to_dict(dict, "base_dir_source", fsuae_init_get_base_dir_source()) &&
               add_path_to_dict(dict, "settings_file", result->settings_file);
     for (int i = 0; ok && i < FSUAE_DIRECTORIES_KNOWN_DIR_COUNT; i++) {
         ok = add_path_to_dict(dict, fsuae_directories_get_key((fsuae_directories_known_dir_t)i),
@@ -425,6 +433,28 @@ static PyObject *fsuae_main_python_get_directories(PyObject *self, PyObject *arg
     return dict;
 }
 
+static PyObject *fsuae_main_python_get_rom_dirs(PyObject *self, PyObject *args)
+{
+    if (!PyArg_ParseTuple(args, ":get_rom_dirs")) {
+        return NULL;
+    }
+    const fsuae_directories_result_t *result = fsuae_init_get_directories();
+    if (result == NULL) {
+        PyErr_SetString(PyExc_RuntimeError, "the directories are not resolved");
+        return NULL;
+    }
+    PyObject *list = PyList_New(result->rom_dir_count);
+    for (int i = 0; list != NULL && i < result->rom_dir_count; i++) {
+        PyObject *path = PyUnicode_DecodeFSDefault(result->rom_dirs[i]);
+        if (path == NULL) {
+            Py_CLEAR(list);
+        } else {
+            PyList_SET_ITEM(list, i, path);
+        }
+    }
+    return list;
+}
+
 // -------------------------------------------------------------------------------------------------
 
 static PyMethodDef fsuae_main_python_methods[] = {
@@ -444,15 +474,26 @@ static PyMethodDef fsuae_main_python_methods[] = {
      "Whether FS-UAE is built with PortMidi, for MIDI devices of the host."},
     {"add_rom", fsuae_hardware_python_add_rom, METH_VARARGS,
      "Add a scanned ROM (path, CRC32) to the core's ROM list, before emulation starts."},
+    {"is_known_rom", fsuae_hardware_python_is_known_rom, METH_VARARGS,
+     "Whether the core knows the ROM with this CRC32 (as add_rom finds it)."},
     {"find_rom", fsuae_hardware_python_find_rom, METH_VARARGS,
      "The path of the first ROM found by WinUAE ROM ID, or an empty string."},
+    {"rom_id", fsuae_hardware_python_rom_id, METH_VARARGS,
+     "The WinUAE ROM ID of the ROM with this CRC32, or -1 when the core does not know it."},
+    {"clear_roms", fsuae_hardware_python_clear_roms, METH_VARARGS,
+     "Empty the core's ROM list (add_rom adds the ROMs again)."},
     {"get_directories", fsuae_main_python_get_directories, METH_VARARGS,
-     "The directories resolved at startup: data_dir (the folder Paths.ini is in), paths_ini, "
-     "base_dir, settings_file and every known directory by its Paths.ini key, absolute; and "
-     "log_file and previous_log_file (fs/log.h) when there are."},
+     "The directories resolved at startup: data_dir (the data directory, also in a chosen or "
+     "portable run; empty when it was not found), paths_ini (empty in a chosen or portable run), "
+     "base_dir, settings_file and every known directory by its key, absolute; base_dir_source "
+     "(option, environment, portable or data_dir); and log_file and previous_log_file "
+     "(fs/log.h) when there are."},
+    {"get_rom_dirs", fsuae_main_python_get_rom_dirs, METH_VARARGS,
+     "The ROM search list resolved at startup, absolute: the ROMs directory, then Kickstarts when "
+     "the base directory has it (Amiga Forever's ROM folder is not in it)."},
     {"take_report_and_events", fsuae_report_python_take, METH_VARARGS,
      "The newest report of the options the session runs with, not taken before, or None, and "
-     "the session's events not taken before, in session order."},
+     "the session's events not taken before, in session order (also the stopped event)."},
     {NULL, NULL, 0, NULL}};
 
 static PyModuleDef fsuae_main_python_module = {PyModuleDef_HEAD_INIT,
@@ -580,9 +621,11 @@ static int run_fs_uae(int argc, char *argv[])
                     SDL_GetError());
     }
 
-    // Must set version and origin in environment before calling fsuae_init (for the Python UI).
+    // Must set version, origin and stage in environment before calling fsuae_init (for the Python
+    // UI).
     SDL_setenv_unsafe("FSAPP_PACKAGE_VERSION", fsuae_buildinfo_get_version(), 1);
     SDL_setenv_unsafe("FSAPP_PACKAGE_ORIGIN", fsuae_buildinfo_get_origin(), 1);
+    SDL_setenv_unsafe("FSAPP_PACKAGE_PRERELEASE", fsuae_buildinfo_get_prerelease(), 1);
 
     int error;
     fsuae_init(argc, argv, &error);

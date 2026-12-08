@@ -26,7 +26,6 @@ portmidi
 python
 sdl3
 sdl3_image
-sdl3_ttf
 sentry-native
 sqlite
 xz

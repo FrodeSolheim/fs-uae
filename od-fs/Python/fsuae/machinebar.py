@@ -20,7 +20,7 @@ from uae.config.settings import VIDEO_STANDARDS, VideoStandard, model_edit
 from uae.config.variants import model_variants
 
 from fsuae.configrows import RowWindow
-from fsuae.gui.theme import card_background, fsuae_theme, secondary_text
+from fsuae.gui.theme import card_background, flat_outline, fsuae_theme, secondary_text
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +32,9 @@ LABEL_GAP = 8
 LABEL_FONT = Font("UI", 12, Font.SEMI_BOLD, letter_spacing=0.06)
 LABEL_HEIGHT = 16
 
-STYLE = FlatStyle()
+STYLE = FlatStyle(gradient=True, separator=flat_outline)
 MODEL_FONT = Font("UI", 13, Font.SEMI_BOLD)
+VARIANT_FONT = Font("UI", 13, Font.SEMI_BOLD)
 VIDEO_FONT = Font("UI", 13, Font.SEMI_BOLD)
 MODEL_WIDTH = 240
 # The narrowest the variant gets before its text is cut short.
@@ -68,7 +69,7 @@ class MachineBar(Widget):
                 self.model_choice.set_min_width(MODEL_WIDTH).fill()
             with VerticalLayout(gap=LABEL_GAP).expand():
                 ColumnLabel("Variant")
-                self.variant_choice = Choice([], controlled=True, style=STYLE)
+                self.variant_choice = Choice([], font=VARIANT_FONT, controlled=True, style=STYLE)
                 self.variant_choice.set_min_width(VARIANT_MIN_WIDTH).fill()
             with VerticalLayout(gap=LABEL_GAP):
                 ColumnLabel("Video")

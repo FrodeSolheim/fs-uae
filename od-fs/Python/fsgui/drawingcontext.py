@@ -13,13 +13,34 @@ from .scale import (
     rect_to_pixels,
     to_pixels,
     units_from_pixel_size,
+    wrapped_line_height,
 )
 from .types import Colour, PixelPosition, PixelRect, PixelSize, Position, Size, TColour
 
-__all__ = ["DrawingContext", "pop_clip"]
+__all__ = ["DrawingContext", "GradientStops", "gradient_colour", "pop_clip"]
+
+# A linear gradient's colour stops: (offset from 0 to 1, colour), in order of offset.
+GradientStops = tuple[tuple[float, TColour], ...]
 
 # The clips that new drawing contexts start with (push_clip), in surface pixels, innermost last.
 _clips: list[PixelRect] = []
+
+
+def gradient_colour(stops: GradientStops, offset: float) -> TColour:
+    """The gradient's colour at offset (0 to 1): the stops' colours interpolated linearly, as CSS's
+    linear-gradient, with the first and last stop's colour before and after them."""
+    if offset <= stops[0][0]:
+        return stops[0][1]
+    for (start, a), (end, b) in zip(stops, stops[1:], strict=False):
+        if offset <= end:
+            t = (offset - start) / (end - start) if end > start else 1
+            return (
+                round(a[0] + (b[0] - a[0]) * t),
+                round(a[1] + (b[1] - a[1]) * t),
+                round(a[2] + (b[2] - a[2]) * t),
+                round(a[3] + (b[3] - a[3]) * t),
+            )
+    return stops[-1][1]
 
 
 def pop_clip() -> None:
@@ -177,6 +198,22 @@ class DrawingContext:
     def draw_filled_rectangle(self, position: Position, size: Size) -> None:
         x, y, w, h = self._rect_to_surface_pixels(position, size)
         self._fill_surface_pixels(x, y, w, h, self.fill_colour)
+
+    def draw_blended_rectangle(self, position: Position, size: Size) -> None:
+        """A rectangle filled with the fill colour blended over what is drawn there by its alpha
+        (draw_filled_rectangle replaces it), with the same rounded edges."""
+        x, y, w, h = self._rect_to_surface_pixels(position, size)
+        x, y = self._point_to_canvas((x, y))
+        self._canvas.fill_path(v1.Path().rectangle(x, y, w, h), self.fill_colour)
+
+    def draw_vertical_gradient(self, position: Position, size: Size, stops: GradientStops) -> None:
+        """Fills the rectangle (rounded edges, as draw_filled_rectangle, replacing what is drawn
+        there) with a vertical linear gradient from its top (offset 0) to its bottom (1): each row
+        of pixels in the colour at its centre."""
+        x, y, w, h = self._rect_to_surface_pixels(position, size)
+        for row in range(h):
+            colour = gradient_colour(stops, (row + 0.5) / h)
+            self._fill_surface_pixels(x, y + row, w, 1, colour)
 
     def draw_filled_rectangle_with_outline(
         self, position: Position, size: Size, width: float = 1
@@ -341,9 +378,12 @@ class DrawingContext:
         x, y = self._point_to_canvas(point)
         self._canvas.draw_text(self._font.font, text, x, y, self.text_colour)
 
-    def draw_text_wrapped(self, text: str, position: Position, wrap_width: float) -> None:
+    def draw_text_wrapped(
+        self, text: str, position: Position, wrap_width: float, line_height: float = 0
+    ) -> None:
         """Draws text in the text colour wrapped at the pixels wrap_width has wherever it is
-        (fitting_pixels), as Label measures it."""
+        (fitting_pixels), as Label measures it, its lines line_height apart (wrapped_line_height),
+        or the font's own line spacing with 0."""
         # FIXME: For later - we also need to send a bounding box... for clipping!
         self._canvas.draw_text_wrapped(
             self._font.font,
@@ -351,6 +391,7 @@ class DrawingContext:
             *self._point_to_canvas_pixels(position),
             fitting_pixels(wrap_width, self._pixels_per_unit),
             self.text_colour,
+            wrapped_line_height(line_height, self._pixels_per_unit),
         )
 
     def get_bold_ui_font(self) -> Font:
@@ -400,6 +441,24 @@ class DrawingContext:
     def fill_path(self, path: Path) -> None:
         """Fills the path in the fill colour (the nonzero rule), antialiased."""
         self._canvas.fill_path(self._path_to_canvas(path), self.fill_colour)
+
+    def fill_path_with_vertical_gradient(
+        self, path: Path, top: float, height: float, stops: GradientStops
+    ) -> None:
+        """Fills the path (the nonzero rule, antialiased) with a vertical linear gradient from top
+        (offset 0) to top + height (1): each row of pixels in the colour at its centre, the path
+        filled once per row, clipped to the row."""
+        ppu = self._pixels_per_unit
+        first = to_pixels(self.origin[1] + top, ppu)
+        last = to_pixels(self.origin[1] + top + height, ppu)
+        rows = last - first
+        canvas_path = self._path_to_canvas(path)
+        clip_x, _, clip_width, _ = self._canvas.clip
+        for row in range(rows):
+            y = first + row - self._canvas.origin[1]
+            self._canvas.push_clip(clip_x, y, clip_width, 1)
+            self._canvas.fill_path(canvas_path, gradient_colour(stops, (row + 0.5) / rows))
+            self._canvas.pop_clip()
 
     def stroke_path(
         self,

@@ -142,6 +142,12 @@ class Image:
         return cls(get_api().load_image(path))
 
     @classmethod
+    def from_data(cls, data: bytes | bytearray | memoryview) -> "Image":
+        """An image file's data in memory (PNG and the other formats SDL_image reads), decoded
+        (OSError if it cannot be)."""
+        return cls(get_api().load_image_data(data))
+
+    @classmethod
     def from_svg(cls, path: str, size: tuple[int, int]) -> "Image":
         """The SVG file at path, rendered at size in pixels (OSError if it cannot be loaded)."""
         return cls(get_api().load_svg(path, size))
@@ -161,6 +167,10 @@ class Image:
         self.width: int
         self.height: int
         self.width, self.height = image.size
+
+    def pixels(self) -> bytes:
+        """The image's pixels: premultiplied BGRA, rows of width * 4 bytes from the top."""
+        return bytes(self._image.pixels())
 
     def tint(self, r: int, g: int, b: int, a: int = 255) -> "Image":
         """A copy of the image tinted with the RGBA colour; the image itself is unchanged."""

@@ -1,4 +1,7 @@
 import logging
+import weakref
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from fsapp.surfaceapi.v1 import Keymod, MouseButton, PointerShape
 
@@ -7,6 +10,9 @@ from .signal import Signal
 from .types import PointerPosition, Position, Size
 from .widget import Widget
 from .window import Window
+
+if TYPE_CHECKING:
+    from .menustrip import MenuTracking
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +52,12 @@ def get_client_size() -> Size:
 
 def set_reserved_bottom(height: float) -> None:
     """Sets how much of the client area's bottom the top keeps for itself (such as a dock), in
-    design units: a zoomed window fills the client area above it."""
+    design units: a zoomed window fills the client area above it. Emits the window manager's
+    client_size_changed when it has changed, as the room left above it has."""
     global _reserved_bottom
-    _reserved_bottom = height
+    if height != _reserved_bottom:
+        _reserved_bottom = height
+        WindowManager.get().client_size_changed.emit()
 
 
 def get_reserved_bottom() -> float:
@@ -80,8 +89,11 @@ class WindowManager:
         self._right_pressed_widget: Widget | None = None
         # The widget a file is dragged over (handle_drag).
         self._drag_target: Widget | None = None
-        # The click count and the modifiers of the last press (PointerButton.clicks, modifiers).
+        # The click count and the modifiers of the last press (_count_clicks, modifiers).
         self._click_count = 0
+        # Per button, the widget of its last press (or None, when it was on no widget) and how many
+        # of SDL's clicks came before the first press on it (_count_clicks).
+        self._click_widgets: dict[int, tuple[weakref.ref[Widget] | None, int]] = {}
         self._press_modifiers = Keymod.NONE
         self.mouse_pos: PointerPosition = (-1.0, -1.0)
         # The window with the focused look: the one fsapp has focused (FocusIn), or the one that
@@ -102,6 +114,12 @@ class WindowManager:
         # Emitted when the default theme has changed (theme.set_default_theme), after the windows
         # were restyled, for what is drawn outside fsgui's windows.
         self.default_theme_changed = Signal[[]]()
+        # Called with the window and the pointer's position in the client area on a right press:
+        # the menus it returns (menustrip.py) get the pointer until the right button's release,
+        # instead of the widgets. None, or returning None, leaves the press to the widget.
+        self.menu_opener: Callable[[Window, Position], "MenuTracking | None"] | None = None
+        self._menu_tracking: "MenuTracking | None" = None
+        self._menu_window: Window | None = None
 
     def add_window(self, window: Window) -> None:
         self._windows.append(window)
@@ -174,8 +192,19 @@ class WindowManager:
             window.refresh()
 
     def get_click_count(self) -> int:
-        """The click count of the last press: 1 for a single click, 2 for a double click."""
+        """The click count of the last press: 1 for a single click, 2 for a double click (two
+        presses on the same widget), and so on."""
         return self._click_count
+
+    def _count_clicks(self, button: int, widget: Widget | None, clicks: int) -> int:
+        """The click count of a press of button on widget, from SDL's count (clicks), which counts
+        quick presses anywhere: counted from the first of them on the widget, so that a press on
+        another widget than the button's last press is a first click."""
+        ref, before = self._click_widgets.get(button, (None, clicks))
+        if (ref() if ref is not None else None) is not widget or clicks <= before:
+            before = clicks - 1
+        self._click_widgets[button] = (weakref.ref(widget) if widget is not None else None, before)
+        return clicks - before
 
     def get_press_modifiers(self) -> Keymod:
         """The modifier keys held at the last press."""
@@ -225,6 +254,11 @@ class WindowManager:
     def handle_pointer_motion(self, window: Window, position: PointerPosition) -> None:
         """The pointer has entered window or moved in it (or, during a drag that started in it,
         anywhere) to position, in design units relative to the window."""
+        if self._menu_tracking is not None:
+            # The menus have the pointer: no widget is hovered meanwhile.
+            if window is self._menu_window:
+                self._menu_tracking.motion(self._in_client_area(window, position))
+            return
         # The pressed widget gets motion wherever the pointer is, until the release.
         if self._left_pressed_widget:
             self._left_pressed_widget.on_mouse_motion()
@@ -254,10 +288,12 @@ class WindowManager:
         has hooks of its own."""
         if down:
             self._press_modifiers = modifiers
+        if self._handle_menu_button(window, position, button, down):
+            return
         if button == MouseButton.LEFT:
             if down:
-                self._click_count = clicks
                 widget = self._find_widget(window, position)
+                self._click_count = self._count_clicks(button, widget, clicks)
                 takes_focus = widget is not None and widget.enabled and widget.accepts_focus()
                 window.set_focus_widget(widget if takes_focus else None)
                 if widget is not None:
@@ -274,14 +310,64 @@ class WindowManager:
                     self._update_hover(window, position)
         elif button == MouseButton.RIGHT:
             if down:
-                self._click_count = clicks
                 self._right_pressed_widget = self._find_widget(window, position)
+                self._click_count = self._count_clicks(button, self._right_pressed_widget, clicks)
                 if self._right_pressed_widget is not None:
                     self._right_pressed_widget.on_right_press()
             elif self._right_pressed_widget is not None:
                 widget = self._right_pressed_widget
                 self._right_pressed_widget = None
                 widget.on_right_release()
+
+    def _handle_menu_button(
+        self, window: Window, position: PointerPosition, button: int, down: bool
+    ) -> bool:
+        """Opens the menus on a right press (menu_opener), and gives them the right button's
+        release. Returns whether the menus took the event: while they are shown, every button's."""
+        if self._menu_tracking is not None and button == MouseButton.RIGHT and down:
+            # The release was missed (such as while the host window lost focus): opened anew.
+            self.cancel_menus()
+        if self._menu_tracking is None:
+            if button != MouseButton.RIGHT or not down or self.menu_opener is None:
+                return False
+            # REVIEW: A press of the right button while the left is held on a widget opens the
+            # menus too; the left button's release then goes to the widget.
+            tracking = self.menu_opener(window, self._in_client_area(window, position))
+            if tracking is None:
+                return False
+            self._menu_tracking = tracking
+            self._menu_window = window
+            self._leave_hovered()
+            return True
+        if button == MouseButton.RIGHT and not down:
+            tracking = self._menu_tracking
+            self._menu_tracking = None
+            self._menu_window = None
+            tracking.release(self._in_client_area(window, position))
+        return True
+
+    def cancel_menus(self) -> None:
+        """Closes the menus shown while the right button is held, choosing nothing."""
+        tracking = self._menu_tracking
+        self._menu_tracking = None
+        self._menu_window = None
+        if tracking is not None:
+            tracking.cancel()
+
+    def is_menu_shown(self) -> bool:
+        return self._menu_tracking is not None
+
+    def _leave_hovered(self) -> None:
+        entered = self._mouse_entered
+        self._mouse_entered = None
+        if entered is not None and not entered.is_destroyed():
+            entered.on_mouse_leave()
+
+    @staticmethod
+    def _in_client_area(window: Window, position: PointerPosition) -> Position:
+        """A position relative to window, in the client area."""
+        x, y = window.get_window_position()
+        return (x + position[0], y + position[1])
 
     def handle_pointer_wheel(
         self, window: Window, position: PointerPosition, dx: float, dy: float
@@ -306,6 +392,10 @@ class WindowManager:
         fsgui's): the widget under it that accepts drops gets on_drag_enter, the one it left
         on_drag_leave."""
         self._set_drag_target(self._find_drop_target(window, position))
+
+    def has_drag_target(self) -> bool:
+        """Whether a widget that accepts drops is under the file being dragged."""
+        return self._drag_target is not None
 
     def handle_drag_end(self) -> None:
         """The drag has ended (dropped, or left the host window)."""
@@ -361,6 +451,9 @@ class WindowManager:
         window.set_pointer_shape(shape)
 
     def on_widget_destroyed(self, widget: Widget) -> None:
+        if widget is self._menu_window:
+            # The right button's release goes to the window's surface, which is gone.
+            self.cancel_menus()
         if self._left_pressed_widget == widget:
             self._left_pressed_widget = None
         if self._right_pressed_widget == widget:

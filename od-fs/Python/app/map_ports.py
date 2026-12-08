@@ -59,28 +59,28 @@ def map_ports(services: ServiceContainer):
     # down the main thread significantly since the main thread does not have to wait
     # for the GIL...
 
-    joystick_port_1 = InputPort("Joystick Port 1")
+    joystick_port_1 = InputPort("Joystick port 1")
     joystick_port_1_none = joystick_port_1.create_mode("None")
     joystick_port_1_joystick = joystick_port_1.create_mode("Joystick")
     joystick_port_1_mouse = joystick_port_1.create_mode("Mouse")
     services.input_ports.add_port(joystick_port_1)
 
-    joystick_port_0 = InputPort("Joystick Port 0")
+    joystick_port_0 = InputPort("Joystick port 0")
     joystick_port_0_none = joystick_port_0.create_mode("None")
     joystick_port_0_joystick = joystick_port_0.create_mode("Joystick")
     joystick_port_0_mouse = joystick_port_0.create_mode("Mouse")
     services.input_ports.add_port(joystick_port_0)
 
-    joystick_port_2 = InputPort("Joystick Port 2")
+    joystick_port_2 = InputPort("Joystick port 2")
     joystick_port_2_none = joystick_port_2.create_mode("None")
     services.input_ports.add_port(joystick_port_2)
 
-    joystick_port_3 = InputPort("Joystick Port 3")
+    joystick_port_3 = InputPort("Joystick port 3")
     joystick_port_3_none = joystick_port_3.create_mode("None")
     services.input_ports.add_port(joystick_port_3)
 
     # joystick_port_1 = fsemu_inputport.new()
-    # fsemu_inputport.set_name(joystick_port_1, "Joystick Port 1")
+    # fsemu_inputport.set_name(joystick_port_1, "Joystick port 1")
     # fsemu_input.add_port(joystick_port_1)
 
     # # FIXME: Crash if these two are removed (out of bounds - index check missing?)
@@ -97,7 +97,7 @@ def map_ports(services: ServiceContainer):
     # fsemu_inputport.add_mode(joystick_port_1, joystick_port_1_mouse)
 
     # joystick_port_0 = fsemu_inputport.new()
-    # fsemu_inputport.set_name(joystick_port_0, "Joystick Port 0")
+    # fsemu_inputport.set_name(joystick_port_0, "Joystick port 0")
     # fsemu_input.add_port(joystick_port_0)
 
     # joystick_port_0_none = fsemu_c.inputmode_new()

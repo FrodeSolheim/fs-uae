@@ -2015,6 +2015,14 @@ static int unix_video_poll_internal(bool *quit_requested, bool input_events)
                     s_status_click_button = 0;
                     break;
                 }
+                if (button == 2 && (currprefs.input_mouse_untrap & MOUSEUNTRAP_MIDDLEBUTTON)) {
+                    // Like Windows: the middle button releases the mouse and
+                    // is never passed on to the Amiga.
+                    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && s_mouse_grabbed) {
+                        unix_video_change_mouse_grab(false);
+                    }
+                    break;
+                }
                 if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !s_mouse_grabbed) {
                     unix_video_change_mouse_grab(true);
                 }
@@ -2031,7 +2039,19 @@ static int unix_video_poll_internal(bool *quit_requested, bool input_events)
                 break;
             }
             if (s_mouse_grabbed) {
+#if SDL_VERSION_ATLEAST(3, 4, 0)
                 unix_input_mouse_wheel(event.wheel.integer_x, event.wheel.integer_y);
+#else
+                /* SDL 3.2 has no integer_x/y: accumulate whole ticks as 3.4 does */
+                static float wheel_x, wheel_y;
+                wheel_x += event.wheel.x;
+                wheel_y += event.wheel.y;
+                const int ticks_x = (int)wheel_x;
+                const int ticks_y = (int)wheel_y;
+                wheel_x -= ticks_x;
+                wheel_y -= ticks_y;
+                unix_input_mouse_wheel(ticks_x, ticks_y);
+#endif
             }
             break;
         case SDL_EVENT_JOYSTICK_ADDED:

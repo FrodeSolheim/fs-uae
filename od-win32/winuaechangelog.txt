@@ -1,4 +1,57 @@
 
+Beta 27:
+
+- Fixed MIDI IN device name matching (b15)
+- b25 superhires borderblank fix still missed one condition. Marvin's Marvellous Adventure left edge glitch is gone again and Diggers left edge glitch is still correctly visible.
+- Added workaround for older configuration files which had manual scaling values set to all zero (not negative), they badly affected some filter modes.
+- 86box RTG board horizontal scrolling fix (SR). Some less common boards might still not work fully, will be fixed after 6.1.0.
+- CV64 (non-3D) monitor switcher fix.
+
+Beta 26:
+
+- Beta tags removed.
+- ECS Denise superhires odd/even plane support broke filtered lores. (b25)
+- bsdsocket fixes (b25)
+- Fixed Voodoo 3 8-bit mode graphics glitches and flickering 24-bit mode horizontal scrolling.
+- Fixed Picasso IV (and other Cirrus Logic based cards) 8-bit horizontal scrolling flickering.
+- Fixed Matrox 32-bit ARGB swapped colors.
+- Fixed G-REX PCI slot logic (Slot 1 was real slot 2 and slot 2 was real slot 4) and interrupt level 2/6 selection.
+- More CVPPC/BPPC (Permedia 2) compatibility fixes. (Fixes update features that are not used by P96)
+- Dragging and dropping config file to GUI had inverted check for show_gui option (b23)
+- Partially reverted A2065 changes. ethernet.device works again (Need to confirm if this device driver actually works with real hardware or not).
+- uaegfx loaded screen dragging position from P96 structure even when P96 version was pre-screen dragging, possibly showing random screen dragging position when booting to old P96 WB.
+
+NOTE: Not all 86box SVGA chip big-endian color and 8/24-bit horizontal scrolling have been fixed. These will be most likely fixed after 6.1. Requires re-implementing 86box missing feature that got lost when 86box was updated. FIx is incompatible with latest 86box.
+
+Beta 25:
+
+- If ECS Denise sprite hires x position bit in SPRxCTL is set and bitplane is not superhires: first pixel of sprite is not drawn and it also is not included in collision detection. b24 included it in collision detection.
+- ECS Denise superhires BPLCON1 even scroll value was used for both odd and even planes. Dual playfield does nothing on ECS Denise superhires but odd/even scroll values still work normally.
+- Borderblank ending 1 shres pixel too early works again. In b15 it caused side-effects but was fixed incorrectly.
+- Hardware bus error generated and MMU emulation enabled and address was MMU translated: MMU translated physical address was stored in bus error stack frame. It should be logical address.
+- Do directory filesystem ACTION_LOCK file/directory existing check only if it is host side directory filesystem, not for archives or CDFS.
+- CVPPC/BPPC (Permedia 2) compatibility fixes.
+- Voodoo 3 texture cache was not flushed when texture was updated by direct writing to VRAM.
+- 68060 softfloat mode unsupported datatype exception fix.
+- bsdsocket emulation refactored (common/host specific split update) and some fixes. (SR)
+
+Beta 24:
+
+- Fixed bsdsocket emulation IoctlSocket SIOCGIF* functions not validating parameters (trying to access non-existing interface would cause NULL pointer crash)
+- bsdsocket emulation gethostname() didn't return write anything to host name buffer and could crash. Broken since 3.3.
+- OCS/ECS undocumemented behavior: only even hires bitplane pixels are included in collision detection (collision logic runs at lores pixel speed)
+- ECS superhires pixel order when "descrambling" palette index was not correct: It is [pix0, pix2] for left pixel pair and [pix1, pix3] for right pixel pair (not [pix0, pix1] [pix2, pix3]). Only visible if palette RGB values are not set up as documented. (Ross special lots of colors ECS Denise only screenmode)
+- ECS superhires strange undocumented bitplane/sprite priority logic emulated. ECS superhires strange attached sprite color selection accurately emulated.
+- ECS superhires undocumented behavior: only first pixels of 4 pixel shres logical blocks and even pixels of hires sprites are included in collision detection.
+- ECS superhires undocumented behavior: sprites 4 to 7 can never be visible but they still affect collision register! (Debugger Ms command bit 9 can be used to enable sprites 4 to 7)
+- ECS Denise note: at least my A500 ECS Denise seems to have temperature sensitive collision logic: sprite to bitplane collision detection changes when it warms up but it never returns same results as OCS Denise, even in lores (results are still mostly correct, timing and collision happening when sprite and bitplane are almost touching). My A3000 has slightly different results. Current collision emulation logic is based on decapped ECS Denise reverse-engineered schematics. Might need some future tweaks.
+- Fixed host caps lock sync. Probably broken long time ago. (Sends caps lock key press to Amiga side if host state has changed when starting emulation and when activating emulation window)
+- CVPPC/BVPPC (Permedia 2) partial texture unit emulation, supports future P96 version that uses it for blitting and transparency. Transparency support only partially implemented and only works in 8-bit and 32-bit modes.
+- HD ADF floppy image used DD floppy gap size. (about 6% too high RPM and bit rate, normal loaders didn't care)
+- Some 68020 CE timing updates (not perfect but possibly better than previously) (amitorture)
+- Optional PCI bridgeboard option: generate bus errors if accessing unmapped PCI address space. (SR)
+- Enable PCI SVGA legacy VGA (ISA) IO mapping only when PCI IO BARs are enabled. (SR)
+
 Beta 23:
 
 - Multiple 86box emulated display cards can be active simultaneously. Any combination of 86box emulated Z2/Z3/PCI cards are now supported, up to current max of 4. (SR) (I thought 86box didn't support simultaneously enabled cards but it does, one comment mislead me. 86box/UAE glue code update was required, UAE side already supported multiple cards simultaneously since 4.x or so)

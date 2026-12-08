@@ -579,7 +579,7 @@ void flushser(void)
 	if (false) {
 	} else {
 		while (readseravail(NULL)) {
-			int data;
+			uae_u8 data;
 			if (readser(&data) <= 0)
 				break;
 		}
@@ -645,7 +645,7 @@ int readseravail(bool *breakcond)
 	return 0;
 }
 
-int readser (int *buffer)
+int readser(uae_u8 *buffer)
 {
 	if (tcpserial) {
 		if (tcp_is_connected ()) {
@@ -653,7 +653,7 @@ int readser (int *buffer)
 			buf[0] = 0;
 			int err = uae_socket_read(serialconn, buf, 1);
 			if (err == 1) {
-				*buffer = buf[0];
+				*buffer = (uae_u8)buf[0];
 				//write_log(_T(" %02X "), buf[0]);
 				return 1;
 			} else {
@@ -710,7 +710,7 @@ int readser (int *buffer)
 		char b;
 		int num = read(ser_fd, &b, 1);
 		if (num == 1) {
-			*buffer = b;
+			*buffer = (uae_u8)b;
 			return 1;
 		} else {
 			return 0;

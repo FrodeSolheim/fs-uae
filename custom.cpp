@@ -2159,12 +2159,9 @@ static void init_hz_reset(void)
 	linear_hpos_prev[2] = linear_hpos;
 	current_linear_vpos = linear_vpos;
 	current_linear_hpos = linear_hpos;
-#ifdef FSUAE
-	// Without the long field's extra line, as when a measured count is applied: a savestate restores LOF.
 	current_linear_vpos_nom = current_linear_vpos - lof_store;
+#ifdef FSUAE
 	current_linear_vpos_nom_temp = current_linear_vpos_nom;
-#else
-	current_linear_vpos_nom = current_linear_vpos;
 #endif
 	current_linear_hpos_short = linear_hpos;
 	current_linear_hpos_temp = current_linear_hpos;
@@ -10888,8 +10885,8 @@ static bool draw_line_fast(int ldv, uaecptr bplptp[8], bool addbpl)
 	}
 	int planes = GET_PLANES(l->bplcon0);
 	int bc1mask = aga_mode ? 0xffff : 0x00ff;
-	// no odd/even scroll if not DPF
-	if (!(l->bplcon0 & 0x400) && ((l->bplcon1 & bc1mask) & 0x0f0f) != (((l->bplcon1 & bc1mask) >> 4) & 0x0f0f)) {
+	// no odd/even scroll if not DPF or ECS Denise superhires.
+	if ((!(l->bplcon0 & 0x400) || (ecs_denise_only && (l->bplcon0 & 0x40))) && ((l->bplcon1 & bc1mask) & 0x0f0f) != (((l->bplcon1 & bc1mask) >> 4) & 0x0f0f)) {
 		return false;
 	}
 	int colors = getcolorcount(planes);
@@ -12238,15 +12235,18 @@ static void check_hsyncs(void)
 	}
 }
 
+// Wide DMA increments do not carry out of the low address bits.
 static void addmodfm(uae_u32 *addr, int add, int mod, int fm)
 {
 	uae_u32 pt = *addr;
 	if (fm == 1 || fm == 2) {
-		uae_u32 t = (pt & ~3) + add + mod;
-		pt = (t & ~3) | (t & 3);
+		uae_u32 t1 = (pt & ~3) + (add & ~3) + (mod & ~3);
+		uae_u32 t2 = (pt + add + mod) & 3;
+		pt = t1 | t2;
 	} else if (fm == 3) {
-		uae_u32 t = (pt & ~7) + add + mod;
-		pt = (t & ~7) | (t & 7);
+		uae_u32 t1 = (pt & ~7) + (add & ~7) + (mod & ~7);
+		uae_u32 t2 = (pt + add + mod) & 7;
+		pt = t1 | t2;
 	} else {
 		pt += add + mod;
 	}

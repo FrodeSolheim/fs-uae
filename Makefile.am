@@ -478,6 +478,9 @@ libuae_a_SOURCES = \
 	include/blitter.h \
 	include/blkdev.h \
 	include/bsdsocket.h \
+	include/bsdsocket_host.h \
+	include/bsdsocket_netdb.h \
+	include/bsdsocket_wait.h \
 	include/calc.h \
 	include/catweasel.h \
 	include/cd32_fmv.h \
@@ -656,6 +659,9 @@ libuae_a_SOURCES = \
 	newcpu_common.cpp \
 	newcpu.cpp \
 	od-fs/clipboard_fs.cpp \
+	od-generic/bsdsocket_host.cpp \
+	od-generic/bsdsocket_netdb.cpp \
+	od-generic/bsdsocket_wait.cpp \
 	od-generic/clipboard.cpp \
 	od-generic/display_modes.cpp \
 	od-generic/display_modes.h \

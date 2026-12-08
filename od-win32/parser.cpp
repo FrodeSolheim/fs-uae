@@ -1321,7 +1321,7 @@ void flushser(void)
 		PurgeComm(hCom, PURGE_RXCLEAR);
 	} else {
 		while (readseravail(NULL)) {
-			int data;
+			uae_u8 data;
 			if (readser(&data) <= 0)
 				break;
 		}
@@ -1373,7 +1373,7 @@ int readseravail(bool *breakcond)
 	return 0;
 }
 
-int readser (int *buffer)
+int readser(uae_u8 *buffer)
 {
 	COMSTAT ComStat;
 	DWORD dwErrorFlags;
@@ -1385,7 +1385,7 @@ int readser (int *buffer)
 			buf[0] = 0;
 			int err = recv (serialconn, buf, 1, 0);
 			if (err == 1) {
-				*buffer = buf[0];
+				*buffer = (uae_u8)buf[0];
 				//write_log(_T(" %02X "), buf[0]);
 				return 1;
 			} else {
@@ -1394,9 +1394,10 @@ int readser (int *buffer)
 		}
 		return 0;
 	} else if (midi_ready) {
-		*buffer = getmidibyte ();
-		if (*buffer < 0)
+		int v = getmidibyte ();
+		if (v < 0)
 			return 0;
+		*buffer = (uae_u8)v;
 		return 1;
 	} else {
 		if (!currprefs.use_serial)
@@ -1797,6 +1798,16 @@ static int getmidideviceid(int index, bool midiout)
 	if (index < 0) {
 		return index;
 	}
+	struct midiportinfo *mi = NULL;
+	for (int k = 0; k < MAX_MIDI_PORTS; k++) {
+		mi = midiout ? midioutportinfo[k] : midiinportinfo[k];
+		if (mi == NULL) {
+			return index;
+		}
+		if (mi->devid == index) {
+			break;
+		}
+	}
 
 	int max = midiout ? midiOutGetNumDevs() : midiInGetNumDevs();
 	write_log("total devices %d\n", max);
@@ -1820,25 +1831,26 @@ static int getmidideviceid(int index, bool midiout)
 			}
 			if (res == MMSYSERR_NOERROR) {
 				int retid = -1;
-				struct midiportinfo *mi = midiout ? midioutportinfo[index] : midiinportinfo[index];
 				bool matchid = mi->mid == mid && mi->pid == pid;
 				write_log(_T("device %d/%d:'%s':%d:%d\n"), i, max, name, mid, pid);
-				if (j == 0) {
-					if (!_tcscmp(mi->name, name) && matchid) {
-						retid = mi->devid;
+				if (mi->name) {
+					if (j == 0) {
+						if (!_tcscmp(mi->name, name) && matchid) {
+							retid = mi->devid;
+						}
+					} else if (j == 1) {
+						if (!_tcsicmp(mi->name, name)) {
+							retid = mi->devid;
+						}
+					} else if (j == 2) {
+						if (matchid) {
+							retid = mi->devid;
+						}
 					}
-				} else if (j == 1) {
-					if (!_tcsicmp(mi->name, name)) {
-						retid = mi->devid;
+					if (retid >= 0) {
+						write_log("match %d\n", retid);
+						return retid;
 					}
-				} else if (j == 2) {
-					if (matchid) {
-						retid = mi->devid;
-					}
-				}
-				if (retid >= 0) {
-					write_log("match %d\n", retid);
-					return retid;
 				}
 			}
 		}

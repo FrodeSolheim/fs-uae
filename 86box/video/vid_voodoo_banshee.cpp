@@ -649,6 +649,7 @@ banshee_recalctimings(svga_t *svga)
 #endif
 
     svga->interlace = 0;
+    svga->adv_flags &= ~FLAG_NO_SHIFT3;
 
 #ifdef UAE
     /* WinUAE: use the desktop pixel format whenever the video processor
@@ -684,11 +685,14 @@ banshee_recalctimings(svga_t *svga)
             svga->rowcount = 1;
         else
             svga->rowcount = 0;
+
+        svga->adv_flags |= FLAG_NO_SHIFT3;
         if (banshee->vidProcCfg & VIDPROCCFG_DESKTOP_TILE)
-            svga->rowoffset = ((banshee->vidDesktopOverlayStride & 0x3fff) * 128) >> 3;
+            svga->rowoffset = ((banshee->vidDesktopOverlayStride & 0x3fff) * 128) >> 0;
         else
-            svga->rowoffset = (banshee->vidDesktopOverlayStride & 0x3fff) >> 3;
-        svga->memaddr_latch                = banshee->vidDesktopStartAddr >> 2;
+            svga->rowoffset = (banshee->vidDesktopOverlayStride & 0x3fff) >> 0;
+        svga->memaddr_latch = banshee->vidDesktopStartAddr;
+
         banshee->desktop_stride_tiled = (banshee->vidDesktopOverlayStride & 0x3fff) * 128 * 32;
 #if 0
         banshee_log("Extended shift out %i rowoffset=%i %02x\n", VIDPROCCFG_DESKTOP_PIX_FORMAT, svga->rowoffset, svga->crtc[1]);
@@ -2148,11 +2152,27 @@ banshee_read_linear_l(uint32_t addr, void *priv)
     return *(uint32_t *) &svga->vram[addr & svga->vram_mask];
 }
 
+/* A write through the linear frame buffer into memory a decoded texture was made from: that texture
+   has to be decoded again at its next use.  The texture download port, the command FIFO's texture
+   packets and the AGP move test texture_present; the linear frame buffer did not, so a driver that
+   puts its textures into video memory this way (the Amiga's Warp3D Voodoo 3 driver) went on drawing
+   the image a texture had when it was first used. */
+static inline void
+banshee_lfb_texture_dirty(voodoo_t *voodoo, uint32_t addr)
+{
+    const uint32_t tex_addr = addr & voodoo->texture_mask;
+    
+    if (voodoo->texture_present[0][tex_addr >> TEX_DIRTY_SHIFT])
+        flush_texture_cache(voodoo, tex_addr, 0);
+    if (voodoo->texture_present[1][tex_addr >> TEX_DIRTY_SHIFT])
+        flush_texture_cache(voodoo, tex_addr, 1);
+}
+
 static void
 banshee_write_linear(uint32_t addr, uint8_t val, void *priv)
 {
     banshee_t      *banshee = (banshee_t *) priv;
-    const voodoo_t *voodoo  = banshee->voodoo;
+    voodoo_t *voodoo  = banshee->voodoo;
     svga_t         *svga    = &banshee->svga;
 
     cycles -= voodoo->write_time;
@@ -2179,6 +2199,7 @@ banshee_write_linear(uint32_t addr, uint8_t val, void *priv)
 
     cycles -= svga->monitor->mon_video_timing_write_b;
 
+    banshee_lfb_texture_dirty(voodoo, addr);
     svga->changedvram[addr >> 12]      = changeframecount;
     svga->vram[addr & svga->vram_mask] = val;
 }
@@ -2187,7 +2208,7 @@ static void
 banshee_write_linear_w(uint32_t addr, uint16_t val, void *priv)
 {
     banshee_t      *banshee = (banshee_t *) priv;
-    const voodoo_t *voodoo  = banshee->voodoo;
+    voodoo_t *voodoo  = banshee->voodoo;
     svga_t         *svga    = &banshee->svga;
 
     if (addr & 1) {
@@ -2219,6 +2240,7 @@ banshee_write_linear_w(uint32_t addr, uint16_t val, void *priv)
 
     cycles -= svga->monitor->mon_video_timing_write_w;
 
+    banshee_lfb_texture_dirty(voodoo, addr);
     svga->changedvram[addr >> 12]                     = changeframecount;
     *(uint16_t *) &svga->vram[addr & svga->vram_mask] = val;
 }
@@ -2268,6 +2290,7 @@ banshee_write_linear_l(uint32_t addr, uint32_t val, void *priv)
 
     cycles -= svga->monitor->mon_video_timing_write_l;
 
+    banshee_lfb_texture_dirty(voodoo, addr);
     svga->changedvram[addr >> 12]                     = changeframecount;
     *(uint32_t *) &svga->vram[addr & svga->vram_mask] = val;
     if (voodoo->cmdfifo_enabled && addr >= voodoo->cmdfifo_base && addr < voodoo->cmdfifo_end) {

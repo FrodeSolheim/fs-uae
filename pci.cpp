@@ -1126,12 +1126,23 @@ static uae_u32 REGPARAM2 pci_bridge_lget(uaecptr addr)
 			case 0:
 			v = pcib->endian_swap_io ? 2 : 0;
 			v |= pcib->config[0];
-			if (pcib == bridges[PCI_BRIDGE_GREX])
+			if (pcib == bridges[PCI_BRIDGE_GREX]) {
 				v |= 0x02000000;
-			if (!pcib->irq)
+				// reg1 bit 0 (INT2 selected) reads back in bit 4
+				if (pcib->intreq_mask & 0x0008) {
+					v |= 0x00000010;
+				}
+				// reg2 bit 0 in bit 2
+				if (pcib->config[2] & 1) {
+					 v |= 0x00000004;
+				}
+			}
+			if (!pcib->irq) {
 				v |= 0x80000000;
-			if (!pcib->intena)
+			}
+			if (!pcib->intena) {
 				v |= 0x00000020;
+			}
 			break;
 			case 1:
 			v = pcib->intena ? 1 : 0;
@@ -1195,11 +1206,23 @@ static void REGPARAM2 pci_bridge_lput(uaecptr addr, uae_u32 b)
 			break;
 			case 1:
 			{
-				uae_u8 ointena = pcib->intena;
-				pcib->intena = (b & 1) ? 0xff : 0x00;
-				if (pcib->intena > ointena) {
+				if (pcib == bridges[PCI_BRIDGE_GREX]) {
+					// G-REX: bit 1 = interrupt disable, bit 0 = level: 1 = INT2, 0 = INT6
+					pcib->intena = (b & 2) ? 0x00 : 0xff;
+					pcib->intreq_mask = (b & 1) ? 0x0008 : 0x2000;
 					devices_rethink_all(pci_rethink);
+				} else {
+					uae_u8 ointena = pcib->intena;
+					pcib->intena = (b & 1) ? 0xff : 0x00;
+					if (pcib->intena > ointena) {
+						devices_rethink_all(pci_rethink);
+					}
 				}
+			}
+			break;
+			case 2:
+			if (pcib == bridges[PCI_BRIDGE_GREX]) {
+				pcib->config[2] = b & 1;
 			}
 			break;
 			case 3:
@@ -2125,8 +2148,9 @@ static int grex_get_index(uaecptr addr, bool w, uae_u32 *vp)
 	int slot = -1;
 	struct pci_bridge *pcib = get_pci_bridge(addr);
 
-	if ((addr & 0xfffc1000) == 0xfffc0000) {
-		int v = (addr & 0x3f000) >> 13;
+	if ((addr & 0xfffe0000) == 0xfffc0000) {
+		// external slot n (1-5): IDSEL A(11+n), A11 is address parity
+		int v = (addr & 0x1f000) >> 12;
 		if (!v) {
 			// CyberVision/BlizzardVision
 			slot = ((addr >> 8) & 7) << 8;

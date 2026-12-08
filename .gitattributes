@@ -1,6 +1,13 @@
+<<<<<<< HEAD
 *.sh lf
 Makefile lf
 Makefile.in lf
 *.svg lf
 debian/rules lf
 configure.ac lf
+=======
+# Scripts run by sh, bash and python under Unix, also from a Windows checkout
+# used through WSL: keep LF line endings regardless of core.autocrlf.
+*.sh text eol=lf
+*.py text eol=lf
+>>>>>>> upstream/master

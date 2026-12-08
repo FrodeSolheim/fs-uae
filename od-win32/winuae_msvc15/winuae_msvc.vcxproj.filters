@@ -262,6 +262,12 @@
     <ClCompile Include="..\..\blkdev_cdimage.cpp">
       <Filter>common</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\od-generic\bsdsocket_wait.cpp">
+      <Filter>common</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\od-generic\bsdsocket_host.cpp">
+      <Filter>common</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\bsdsocket_results.cpp">
       <Filter>common</Filter>
     </ClCompile>
@@ -2072,6 +2078,9 @@
       <Filter>86box\cpu</Filter>
     </ClCompile>
     <ClCompile Include="..\..\atonce.cpp">
+      <Filter>common</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\od-generic\bsdsocket_netdb.cpp">
       <Filter>common</Filter>
     </ClCompile>
   </ItemGroup>

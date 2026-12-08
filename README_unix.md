@@ -21,7 +21,7 @@ This is an early macOS/Linux port of the WinUAE source tree. The current Unix bu
 - Native CD/DVD access is available on macOS and Linux; `WINUAE_UNIX_WITH_NATIVE_SCSI` adds Linux SG_IO and macOS SCSITaskLib direct SCSI/tape passthrough through the same SPTI-style slot used by Windows.
 - The shared Toccata/Prelude/UAESND sound-board backend and PCI ES1370/FM801 paths are built by default, with SDL3 host capture hooks when SDL3 is available.
 - UAE Zorro II/Zorro III RTG RAM can be configured and autoconfigured, with an initial Unix `uaegfx.card` install path and guest Picasso96 monitor-driver smoke coverage, including 8-bit Workbench mode open and direct 15-bit/16-bit/24-bit/32-bit P96 screen-open tests. Accelerated RTG operations are still incomplete.
-- The Qt Expansions page can enable common Zorro/expansion board ROM entries, CPU boards, PPC quickstart presets, and shared sound boards using the same `*_rom_file`, `*_rom_options`, and CPU-board keys as WinUAE. PPC emulation uses the external `qemu-uae` plugin ABI; the bundled plugin defaults to QEMU 11.1.3, built from the `uae-ppc-plugin` patch deck or the matching [`qemu-v11.1.3-uae` source branch](https://github.com/reinauer/qemu/tree/qemu-v11.1.3-uae).
+- The Qt Expansions page can enable common Zorro/expansion board ROM entries, CPU boards, PPC quickstart presets, and shared sound boards using the same `*_rom_file`, `*_rom_options`, and CPU-board keys as WinUAE. PPC emulation uses the external `qemu-uae` plugin ABI; the bundled plugin defaults to QEMU 11.1.4, built from the `uae-ppc-plugin` patch deck or the matching [`qemu-v11.1.4-uae` source branch](https://github.com/reinauer/qemu/tree/qemu-v11.1.4-uae).
 - Full UI parity with the Windows configuration dialogs and platform packaging are still incomplete.
 - If SDL3 is not found, CMake currently builds a headless/null-video target.
 
@@ -108,24 +108,21 @@ cmake -S . -B /tmp/winuae_cmake_build \
 
 ### Debian/Ubuntu
 
+Debian 13 or Ubuntu 25.04 and newer have SDL3. Everything a default build
+uses, including the Qt frontend, ALSA MIDI and the bundled PPC plugin
+(built with meson and GLib from the fetched `uae-ppc-plugin` builder):
+
 ```sh
 sudo apt update
-sudo apt install build-essential cmake pkg-config zlib1g-dev libsdl3-dev \
+sudo apt install build-essential cmake pkg-config git curl ca-certificates \
+  patch xz-utils 7zip zlib1g-dev libsdl3-dev qt6-base-dev libasound2-dev \
   libavformat-dev libavcodec-dev libavutil-dev libswscale-dev \
-  libswresample-dev
+  libswresample-dev libflac-dev libpng-dev libpcap-dev libfreetype-dev \
+  libgl-dev libglib2.0-dev libfdt-dev meson ninja-build python3 python3-venv
 ```
 
-For the Qt frontend:
-
-```sh
-sudo apt install qt6-base-dev
-```
-
-For native ALSA MIDI support:
-
-```sh
-sudo apt install libasound2-dev
-```
+Under WSL2, build from a checkout in the Linux file system (`~/...`), not
+from `/mnt/c`: it is much faster there.
 
 ### Fedora
 
@@ -222,14 +219,14 @@ with instructions when none applies:
 1. `-DWINUAE_QEMU_UAE_PLUGIN_FILE=/path/to/qemu-uae.so` — a prebuilt plugin.
 2. A patched `qemu-uae` source tree at `WINUAE_QEMU_UAE_SOURCE_DIR`
    (default: sibling `../qemu-uae`) whose `VERSION` matches
-   `WINUAE_QEMU_UAE_QEMU_VERSION` (default `11.1.3`) — the developer path.
+   `WINUAE_QEMU_UAE_QEMU_VERSION` (default `11.1.4`) — the developer path.
    An older sibling checkout is skipped in favor of the builder.
 3. The `uae-ppc-plugin` builder at `WINUAE_QEMU_UAE_BUILDER_DIR`
    (default: sibling `../uae-ppc-plugin`). The builder downloads a
    SHA-verified QEMU source tarball, applies the UAE patch deck, and builds
    the plugin during the WinUAE build. For offline builds (distribution
    packaging), declare the QEMU tarball as a package source and pass
-   `-DWINUAE_QEMU_UAE_QEMU_TARBALL=/path/to/qemu-11.1.3.tar.xz`.
+   `-DWINUAE_QEMU_UAE_QEMU_TARBALL=/path/to/qemu-11.1.4.tar.xz`.
 4. When no builder checkout is found and `WINUAE_QEMU_UAE_BUILDER_FETCH` is
    `ON` (the default), the builder is cloned at build time from
    `WINUAE_QEMU_UAE_BUILDER_URL` and checked out at
@@ -841,6 +838,7 @@ export WINUAE_SMOKE_LOG=/tmp/winuae_unix_smoke.log
 - Click inside the window to grab mouse input.
 - Press `Esc` while grabbed to release the mouse.
 - Press `Ctrl+G` or `Cmd+G` to release the mouse.
+- With "Mouse untrap mode" set to `Middle button` or `Both` (the default is `Middle button`), the middle mouse button releases the mouse and is not passed on to the Amiga. Set it to `None` or `Magic mouse` to use the middle button in the Amiga.
 - Press `Ctrl+Q` or `Cmd+Q` to quit.
 - SDL3 gamepads use the standard SDL layout: left stick and D-pad map to joystick directions, South/East/West/North map to the first four buttons, and CD32 mode follows the Windows default button order where possible.
 - Non-gamepad SDL joysticks expose their native axes, hats, and buttons; hats also map to joystick directions by default.

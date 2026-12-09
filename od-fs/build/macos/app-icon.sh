@@ -14,6 +14,10 @@
 # make_icons.py with (default: python3), and MACOSX_DEPLOYMENT_TARGET the minimum macOS version
 # (default: 10.13, as in od-fs/configure).
 #
+# FSUAE_APP_ICON_DIR names a directory with Assets.car and FS-UAE.icns already made by this script
+# from the same masters, which are copied instead, without actool. The dist workflow makes them on
+# a macOS 26 runner, since Xcode 26's actool crashes on the macOS 15 runners the dists are made on.
+#
 # Usage: app-icon.sh <source directory> <output directory>
 
 # actool writes both Assets.car and FS-UAE.icns with these arguments (checked on a Mac). macOS 10.13
@@ -34,6 +38,22 @@ fi
 SRC_DIR="$1"
 OUT_DIR="$2"
 NAME=FS-UAE
+
+if [ -n "$FSUAE_APP_ICON_DIR" ]; then
+    for file in Assets.car "$NAME.icns"; do
+        if [ ! -f "$FSUAE_APP_ICON_DIR/$file" ]; then
+            echo "Error: no $file in FSUAE_APP_ICON_DIR ($FSUAE_APP_ICON_DIR)" >&2
+            exit 1
+        fi
+    done
+    echo "Copying the app icon from $FSUAE_APP_ICON_DIR"
+    mkdir -p "$OUT_DIR"
+    cp "$FSUAE_APP_ICON_DIR/$NAME.icns" "$OUT_DIR/$NAME.icns"
+    # Last, since the build checks Assets.car's time to see if the icon is up to date.
+    cp "$FSUAE_APP_ICON_DIR/Assets.car" "$OUT_DIR/Assets.car"
+    exit 0
+fi
+
 ACTOOL="${ACTOOL:-xcrun actool}"
 ICON_DIR="$SRC_DIR/od-fs/icon"
 

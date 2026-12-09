@@ -29,7 +29,7 @@
 #   act push -W .github/workflows/dist.yml -P ubuntu-24.04=catthehacker/ubuntu:act-24.04
 #
 # act skips the macOS jobs there (they need a Mac); on a Mac, act runs them on the Mac itself with
-# -P macos-15=-self-hosted -P macos-15-intel=-self-hosted.
+# -P macos-26=-self-hosted -P macos-15=-self-hosted -P macos-15-intel=-self-hosted.
 
 name: Dist
 
@@ -325,8 +325,41 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: python3 od-fs/build/dist/upload_symbols.py "$TRIPLET"
 
+  # The macOS app icon (Assets.car and FS-UAE.icns, see od-fs/build/macos/app-icon.sh), made on a
+  # macOS 26 runner with its default Xcode, for both macOS dists, which copy it
+  # (FSUAE_APP_ICON_DIR) instead of running actool: Xcode 26's actool, which compiles the Icon
+  # Composer document, crashes on the macOS 15 runners (IBPlatformToolFailureException, the
+  # AssetCatalogAgent closes the connection; every Xcode 26 on the macos-15 arm64 image did, on
+  # macOS 15.8.3), and the dists stay on macOS 15 for Xcode 16 and its SDK (see the macos job).
+  macos-icon:
+    name: macOS app icon
+    runs-on: macos-26
+    steps:
+      # See the Linux job.
+      - uses: actions/checkout@v7
+        if: github.event_name != 'pull_request'
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Make the app icon
+        run: |
+          echo "Xcode: $(xcode-select -p), macOS $(sw_vers -productVersion)"
+          sh od-fs/build/macos/app-icon.sh . "$RUNNER_TEMP/app-icon"
+
+      - name: Keep the app icon
+        uses: actions/upload-artifact@v5
+        with:
+          name: macos-app-icon
+          path: |
+            ${{ runner.temp }}/app-icon/Assets.car
+            ${{ runner.temp }}/app-icon/FS-UAE.icns
+          if-no-files-found: error
+
   macos:
     name: macOS ${{ matrix.triplet }} on ${{ matrix.runner }}
+    needs: macos-icon
     strategy:
       fail-fast: false
       matrix:
@@ -388,6 +421,15 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
 
+      # The app icon from the macos-icon job, which the build copies instead of running actool.
+      - name: Get the app icon
+        uses: actions/download-artifact@v5
+        with:
+          name: macos-app-icon
+          path: ${{ runner.temp }}/app-icon
+      - name: Use the app icon
+        run: echo "FSUAE_APP_ICON_DIR=$RUNNER_TEMP/app-icon" >> "$GITHUB_ENV"
+
       # The build tools, which on a Mac come from Homebrew (installed only when missing, so that a
       # Mac running this with act keeps its own): autoconf and automake for od-fs/bootstrap,
       # pkg-config, CMake, Meson and Ninja for the env recipes, unix2dos for the dist's README.
@@ -395,41 +437,12 @@ jobs:
       # pyobjc-framework-Quartz for the volume's badge icon, see od-fs/build/dist/macos/settings.py)
       # in a virtual environment, linked from a directory of its own so that python3 stays the
       # system's. Rosetta for the x86_64 dist on an arm64 runner, if the image does not have it.
-      # The app icon needs actool from Xcode 26 or later (od-fs/build/macos/app-icon.sh), while the
-      # build keeps the image's default Xcode and its SDK (see the matrix): when that Xcode's
-      # actool is older, ACTOOL runs an Xcode 26 on the image for the icon only. Xcode 26's actool
-      # can crash on a macOS 15 host (its AssetCatalogAgent closes the connection, as Xcode 26.3's
-      # did on every run on macOS 15.8.3 arm64), so each Xcode 26 makes the icon once here, newest
-      # first, and the first that succeeds is used.
       - name: Install the tools
         id: tools
         run: |
           # The SDK the env prefix is built with (for its cache key).
           echo "Xcode: $(xcode-select -p), macOS SDK $(xcrun --show-sdk-version)"
           echo "sdk=$(xcrun --show-sdk-version)" >> "$GITHUB_OUTPUT"
-          actool_version="$(xcrun actool --version --output-format human-readable-text 2> /dev/null |
-              sed -n 's/^ *short-bundle-version: *\([0-9]*\).*/\1/p')" || true
-          if [ -z "$actool_version" ] || [ "$actool_version" -lt 26 ]; then
-              # Directories only: the image also has symlinks such as Xcode_26.0.app.
-              actool=""
-              for xcode in $(find /Applications -maxdepth 1 -type d -name 'Xcode_26*.app' |
-                  sort -r -V); do
-                  candidate="env DEVELOPER_DIR=$xcode/Contents/Developer xcrun actool"
-                  echo "Making the app icon with $xcode"
-                  if ACTOOL="$candidate" sh od-fs/build/macos/app-icon.sh . \
-                      "$RUNNER_TEMP/app-icon-probe"; then
-                      actool="$candidate"
-                      break
-                  fi
-                  echo "::warning::actool from $xcode could not make the app icon"
-              done
-              rm -rf "$RUNNER_TEMP/app-icon-probe"
-              if [ -z "$actool" ]; then
-                  echo "::error::No Xcode 26 on the image whose actool makes the app icon"
-                  exit 1
-              fi
-              echo "ACTOOL=$actool" >> "$GITHUB_ENV"
-          fi
           for tool in autoconf automake pkg-config:pkgconf cmake meson ninja unix2dos:dos2unix; do
               command -v "${tool%%:*}" > /dev/null || brew install "${tool#*:}"
           done
@@ -601,7 +614,7 @@ jobs:
   release:
     name: Draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos, source]
+    needs: [linux, windows, macos-icon, macos, source]
     runs-on: ubuntu-24.04
     # Only this job and the dev-release job can write to the repository (its releases).
     permissions:
@@ -657,7 +670,7 @@ jobs:
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main'
       && github.repository == 'FrodeSolheim/fs-uae'
-    needs: [linux, windows, macos]
+    needs: [linux, windows, macos-icon, macos]
     runs-on: ubuntu-24.04
     # Only this job and the release job can write to the repository (its releases and tags).
     permissions:

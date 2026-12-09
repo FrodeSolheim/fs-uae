@@ -94,7 +94,7 @@ def set_window_background_dots(
     /,
 ) -> None: ...
 
-"""Set the dots drawn on the background colour, where no surface covers it (fsapp-window.h's
+"""Set the dots drawn on the background colour, where no surface covers it (fs/app/window.h's
 fsapp_background_dots_t), in pixels: a grid spacing apart from the area's top left corner (x, y,
 width, height), each dot's radius growing from the first of radii to the second along the area's
 diagonal, in colour (RGBA, not premultiplied). No dots with spacing 0."""

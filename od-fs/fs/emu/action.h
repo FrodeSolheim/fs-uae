@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#include "fsemu-config.h"
+#include "fs/emu/config.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -85,6 +85,6 @@ extern int fsemu_action_log_level;
 }
 #endif
 
-#include "fsemu-actions.h"
+#include "fs/emu/actions.h"
 
 #endif /* FSEMU_ACTION_H */

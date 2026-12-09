@@ -1,20 +1,20 @@
 #define FSEMU_INTERNAL
-#include "fsemu-screenshot.h"
+#include "fs/emu/screenshot.h"
 
 #include <time.h>
 
 #include <mutex>
 #include <string>
 
-#include "fsapp-bitmap.h"
+#include "fs/app/bitmap.h"
 #include "fs/log.h"
 #include "fs/path.h"
-#include "fsapp-util.h"
-#include "fsemu-application.h"
-#include "fsemu-config.h"
-#include "fsemu-glib.h"
-#include "fsemu-module.h"
-#include "fsemu-option.h"
+#include "fs/app/util.h"
+#include "fs/emu/application.h"
+#include "fs/emu/config.h"
+#include "fs/emu/glib.h"
+#include "fs/emu/module.h"
+#include "fs/emu/option.h"
 
 int fsemu_screenshot_log_level = SDL_LOG_PRIORITY_INFO;
 

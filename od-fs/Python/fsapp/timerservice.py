@@ -11,6 +11,10 @@ logger = logging.getLogger(__name__)
 TimerCallback = Callable[[], object]
 
 
+def _nothing() -> None:
+    pass
+
+
 class Timer:
     """A function that the timer service calls once, at a time on the clock, unless cancelled."""
 
@@ -29,8 +33,10 @@ class Timer:
         return self._cancelled
 
     def cancel(self) -> None:
-        """Cancels the timer, so its function is not called (if it has not been already)."""
+        """Cancels the timer, so its function is not called (if it has not been already). The
+        function is let go of: the timer stays in the service's queue until it is due."""
         self._cancelled = True
+        self._callback = _nothing
 
     def fire(self) -> None:
         """Calls the timer's function, unless the timer is cancelled, and only once (cancelling it
@@ -38,10 +44,11 @@ class Timer:
         if self._cancelled:
             return
         self._cancelled = True
+        callback, self._callback = self._callback, _nothing
         try:
-            self._callback()
+            callback()
         except Exception:
-            logger.exception("Exception in timer function %r", self._callback)
+            logger.exception("Exception in timer function %r", callback)
 
 
 class TimerService:

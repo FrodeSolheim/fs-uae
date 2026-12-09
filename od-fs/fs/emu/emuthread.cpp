@@ -1,5 +1,5 @@
 #define FSEMU_INTERNAL
-#include "fsemu-emuthread.h"
+#include "fs/emu/emuthread.h"
 
 static struct {
     bool paused;

@@ -1,8 +1,8 @@
 #define FSEMU_INTERNAL
-#include "fsemu-media.h"
+#include "fs/emu/media.h"
 
-#include "fsapp-util.h"
-#include "fsemu-glib.h"
+#include "fs/app/util.h"
+#include "fs/emu/glib.h"
 
 #define module fsemu_media
 

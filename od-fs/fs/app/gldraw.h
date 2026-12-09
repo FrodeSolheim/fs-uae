@@ -2,11 +2,15 @@
  * The compositor's GL drawing: small GLSL programs and one static vertex buffer with a unit quad,
  * with which every rectangle is drawn.
  *
- * The programs are GLSL 1.20 (#version 120), in the subset that GL 2.1 and GLES share. One vertex
- * shader places the unit quad: the rectangle is a uniform, and the depth is set with the depth
- * range (glDepthRange(depth, depth), the quad at z = 0). There are no vertex array objects (GL 2.1
- * has none): fsapp_gldraw_begin_program sets the attribute pointer for each step. The programs and
- * the buffer are fsapp's own, for the main loop's drawing side only.
+ * The programs are written in GLSL 1.20, in the subset that GL 2.1 and GLES share, and compiled
+ * as GLSL 1.20 in a compatibility context and as GLSL 1.50 in a core context (with a header that
+ * maps the words 1.50 lacks; od-fs/Docs/Development/OpenGL context.md). One vertex shader places
+ * the unit quad: the rectangle is a uniform, and the depth is set with the depth range
+ * (glDepthRange(depth, depth), the quad at z = 0). fsapp_gldraw_begin_program sets the attribute
+ * pointer for each step, in the default vertex array in a compatibility context (GL 2.1 has no
+ * vertex array objects) and in one vertex array object of its own in a core context, which must
+ * have one bound. The programs, the buffer and the vertex array are fsapp's own, for the main
+ * loop's drawing side only.
  *
  * Copyright (c) 2026 Frode Solheim
  */
@@ -17,7 +21,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_opengl.h>
 
-#include "fsapp-window.h"
+#include "fs/app/window.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -46,11 +50,11 @@ typedef enum fsapp_gldraw_program {
 // with (static), after logging the shader's or the program's info log.
 const char *fsapp_gldraw_init(void);
 
-// Begin drawing with the program: use it, bind the vertex buffer, set and enable the attribute
-// pointer, and make texture unit 0 the active one. Rectangles are given in pixels of a drawable of
-// pixel_width x pixel_height (the viewport is the step's to set). Only the program's
-// state (and the depth range, for each rectangle) is set: blending, the depth test and the masks
-// are the step's.
+// Begin drawing with the program: use it, bind the vertex array (in a core context) and the vertex
+// buffer, set and enable the attribute pointer, and make texture unit 0 the active one. Rectangles
+// are given in pixels of a drawable of pixel_width x pixel_height (the viewport is the step's to
+// set). Only the program's state (and the depth range, for each rectangle) is set: blending, the
+// depth test and the masks are the step's.
 void fsapp_gldraw_begin_program(fsapp_gldraw_program_t program, int pixel_width, int pixel_height);
 
 // Draw the texture into the rectangle (pixels, y down), with a texture program begun: the whole
@@ -81,7 +85,7 @@ void fsapp_gldraw_draw_texture_part(GLuint texture, const SDL_FRect *rect, doubl
 void fsapp_gldraw_fill_rectangle(const SDL_FRect *rect, double depth, float r, float g, float b,
                                  float a);
 
-// Draw the background dots (fsapp-window.h) into the rectangle (as for fsapp_gldraw_draw_texture),
+// Draw the background dots (fs/app/window.h) into the rectangle (as for fsapp_gldraw_draw_texture),
 // with the dots program begun: each pixel gets the dot colour, premultiplied, times the part of it
 // that the nearest dot covers (a one-pixel smooth edge), so that the step's blending puts them on
 // what is drawn. dots->spacing must be at least 1.

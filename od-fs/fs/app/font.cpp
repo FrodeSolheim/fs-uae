@@ -4,9 +4,10 @@
  * Copyright (c) 2025-2026 Frode Solheim
  */
 
-#include "fsapp-font.h"
-
 #include <Python.h>
+
+#include "fs/app/font.h"
+
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_DRIVER_H
@@ -19,10 +20,10 @@
 #include <unordered_map>
 #include <vector>
 
-#include "fsapp-pythonthread.h"
-#include "fsapp-refable.h"
-#include "fsapp-surface.h"
-#include "fsapp-util.h"
+#include "fs/app/pythonthread.h"
+#include "fs/app/refable.h"
+#include "fs/app/surface.h"
+#include "fs/app/util.h"
 
 // Text is shaped by HarfBuzz, from the font's own metrics without hinting, so glyphs keep their
 // fractional advances and kerning, and drawn by FreeType at the nearest quarter pixel, with light

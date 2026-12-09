@@ -33,7 +33,7 @@ class SurfaceWindow(BorderlessWindow):
                 window._handle_surface_event(event)
 
         self._content = adopt(self.surface.handle, handle_content_event)
-        self._content.resize(*self.get_surface_size())
+        self._content.resize(self.get_surface_size())
         self.surface.set_key_target(self._content)
         self._content.show()
 
@@ -46,4 +46,4 @@ class SurfaceWindow(BorderlessWindow):
         self._content.set_position(*position)
         size = self.get_surface_size()
         if self._content.size != size:
-            self._content.resize(*size)
+            self._content.resize(size)

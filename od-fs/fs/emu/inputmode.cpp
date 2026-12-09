@@ -1,8 +1,8 @@
 #define FSEMU_INTERNAL
-#include "fsemu-inputmode.h"
+#include "fs/emu/inputmode.h"
 
-#include "fsapp-util.h"
-#include "fsemu-input.h"
+#include "fs/app/util.h"
+#include "fs/emu/input.h"
 
 static fsemu_inputmode_t *fsemu_inputmode_alloc(void)
 {

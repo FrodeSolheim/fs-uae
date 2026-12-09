@@ -1,9 +1,9 @@
 #define FSEMU_INTERNAL
-#include "fsemu-monitor.h"
+#include "fs/emu/monitor.h"
 
-#include "fsapp-util.h"
-#include "fsemu-glib.h"
-#include "fsemu-sdl.h"
+#include "fs/app/util.h"
+#include "fs/emu/glib.h"
+#include "fs/emu/sdl.h"
 
 #ifdef FSEMU_OS_LINUX
 #include <dlfcn.h>

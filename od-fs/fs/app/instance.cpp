@@ -5,7 +5,7 @@
  */
 
 #ifdef HAVE_CONFIG_H
-#include "config.h"
+#include <config.h>
 #endif
 
 #include <stdbool.h>
@@ -13,7 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "fsapp-instance.h"
+#include "fs/app/instance.h"
 
 #ifdef _WIN32
 #include <windows.h>

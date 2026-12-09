@@ -2490,11 +2490,37 @@ void toggle_fullscreen(int monid, int mode)
 
 #endif
 
-#include "fsemu-layout.h"
-#include "fsemu-video.h"
+#include "fs/emu/layout.h"
+#include "fs/emu/video.h"
 #include "uae/fs.h"
 
 struct uae_fs_slice uae_fs_slice;
+
+// How many rows of the picture make one line, for a pass chain: 2 when the core draws each line
+// twice (gfx_vresolution VRES_DOUBLE), not an RTG screen and not interlaced; else 1. As the core's
+// own line doubling (linedbl in drawing.cpp), a doublescanned mode (doublescan > 0, such as
+// Productivity) draws each line once. Logged when it changes.
+// REVIEW: The core's signal for an interlaced frame is interlace_seen (drawing.h), which
+// check_interlace (custom.cpp) sets at the vertical blank once LOF has alternated for two fields
+// (BPLCON0's LACE): it lags a frame or two behind a switch, so the frames between have the wrong
+// rows per line. With progressive scanlines (gfx_pscanlines, off by default) the second row of a
+// line is not a copy of the first, and the first is the one taken.
+static int uae_fs_get_rows_per_line(struct AmigaMonitor *mon)
+{
+	static int logged_rows_per_line;
+	int rows_per_line = 1;
+	if (!mon->screen_is_picasso && currprefs.gfx_vresolution == VRES_DOUBLE &&
+		interlace_seen <= 0 && doublescan <= 0) {
+		rows_per_line = 2;
+	}
+	if (rows_per_line != logged_rows_per_line) {
+		uae_fsvideo_log("Rows per line: %d (RTG %d, vresolution %d, interlace %d, doublescan %d)\n",
+			rows_per_line, mon->screen_is_picasso, currprefs.gfx_vresolution, interlace_seen,
+			doublescan);
+		logged_rows_per_line = rows_per_line;
+	}
+	return rows_per_line;
+}
 
 bool uae_fsvideo_renderframe(int monid, int mode, bool immediate)
 {
@@ -2690,6 +2716,7 @@ bool uae_fsvideo_renderframe(int monid, int mode, bool immediate)
 	// real PAR is 1.0396), NTSC's 672x432 at 6/7 (the real PAR). Auto-crop has the same PAR, and
 	// RTG square pixels.
 	bool ntsc = (beamcon0 & BEAMCON0_PAL) == 0;
+	frame->rows_per_line = uae_fs_get_rows_per_line(mon);
 	if (mon->screen_is_picasso) {
 		frame->pixel_aspect_ratio = 1.0;
 	} else if (ntsc) {

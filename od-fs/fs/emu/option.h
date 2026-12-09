@@ -1,8 +1,8 @@
 #ifndef FSEMU_OPTION_H
 #define FSEMU_OPTION_H
 
-#include "fsemu-common.h"
-#include "fsemu-config.h"
+#include "fs/emu/common.h"
+#include "fs/emu/config.h"
 
 #define FSEMU_OPTION_NO_INT 0x12345678
 
@@ -122,6 +122,6 @@ extern int fsemu_option_log_level;
 }
 #endif
 
-#include "fsemu-options.h"
+#include "fs/emu/options.h"
 
 #endif /* FSEMU_OPTION_H */

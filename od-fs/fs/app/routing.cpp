@@ -1,10 +1,10 @@
 /*
- * Routing (fsapp-routing.h, which describes the rules).
+ * Routing (fs/app/routing.h, which describes the rules).
  *
  * Copyright (c) 2026 Frode Solheim
  */
 
-#include "fsapp-routing.h"
+#include "fs/app/routing.h"
 
 #include <algorithm>
 #include <vector>
@@ -316,7 +316,7 @@ static void press_on_surface(fsapp_routing_t *routing, const fsapp_routing_input
     // REVIEW: Every button but the middle and right ones raises and focuses, the side buttons too;
     // on the emulation surface they focus its tree without grabbing.
     set_focus(routing, input, surface->id);
-    if (event->code == FSAPP_ROUTING_BUTTON_LEFT && input->session &&
+    if (event->code == FSAPP_ROUTING_BUTTON_LEFT && input->click_grabs &&
         surface->id == input->emulation_surface &&
         routing->key_target == input->emulation_surface) {
         routing->grab_wanted = true;

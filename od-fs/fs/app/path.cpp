@@ -1,11 +1,11 @@
 /*
  * Paths: shapes filled or stroked with antialiasing (plutovg) in a surface's buffer. See
- * fsapp-path.h.
+ * fs/app/path.h.
  *
  * Copyright (c) 2026 Frode Solheim
  */
 
-#include "fsapp-path.h"
+#include "fs/app/path.h"
 
 #include <plutovg.h>
 

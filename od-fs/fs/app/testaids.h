@@ -16,7 +16,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "fsapp-frame.h"
+#include "fs/app/frame.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,7 +41,7 @@ void fsapp_testaids_init(void);
 // Alt or Left GUI on macOS), pressed in order and released in reverse order, such as Mod+B; or
 // "down <key>" or "up <key>", a press or a release alone, so that keys can be held across items.
 // Each event has the modifiers the sequence holds down, as a keyboard's has. The key and text
-// events are built as the automation channel's are (fsapp-synthetic.h). An item can also be "drop
+// events are built as the automation channel's are (fs/app/synthetic.h). An item can also be "drop
 // <path>" (FSAPP_TEST_INPUT=4000:drop /path/to/Game.lha): a file dropped on the host window, an
 // SDL_EVENT_DROP_FILE with the path and the host window's ID (fsapp_synthetic_set_host_window_id;
 // 0 before the window exists), logged ("Test input: drop <path>"); the path cannot have a comma.

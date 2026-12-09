@@ -1,7 +1,7 @@
 #ifndef FSUAE_MESSAGES_H
 #define FSUAE_MESSAGES_H
 
-#include "fsapp-channel.h"
+#include "fs/app/channel.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,7 +19,7 @@ extern "C" {
 // comes while a session runs or is stopping is logged and ignored. The stop command ends the
 // running session through the core's normal shutdown (uae_fs_stop_session); then the emulation
 // thread tells fsemu that the session has ended (the main loop's no-session mode), sends the
-// session's stopped event with the launch (fsuae-report.h, outside a frame), and waits in the
+// session's stopped event with the launch (fs/uae/report.h, outside a frame), and waits in the
 // core's restart loop for the next start, handling the messages that come meanwhile
 // (uae_fs_wait_between_sessions): a start (one with a newer one behind it in the queue is skipped),
 // and ROMs added; the others are logged and dropped, since there is no session for them. A quit
@@ -72,7 +72,7 @@ enum {
     FSUAE_MESSAGES_SET_OPTION = 10015,
     // Inserts an image into a floppy drive, or ejects its disk (the path ""):
     // <launch>\n<request>\n<drive>\n<path>. A request gets an outcome when the drive has the
-    // image, or is empty (fsuae-floppy.h).
+    // image, or is empty (fs/uae/floppy.h).
     FSUAE_MESSAGES_FLOPPY = 10016,
     // Write-protects a floppy drive's disk (1), or makes it writable (0), reinserting the disk; an
     // empty drive keeps the protection for the disk inserted next:

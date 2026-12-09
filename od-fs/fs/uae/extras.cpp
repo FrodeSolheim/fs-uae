@@ -1,4 +1,4 @@
-#include "fsuae-extras.h"
+#include "fs/uae/extras.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>

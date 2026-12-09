@@ -1,11 +1,11 @@
 /*
- * The UI sync waits (see fsapp-uisync.h).
+ * The UI sync waits (see fs/app/uisync.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsapp-uisync.h"
+#include "fs/app/uisync.h"
 
 #include <deque>
 #include <vector>

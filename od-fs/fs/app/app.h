@@ -1,6 +1,6 @@
 /*
  * fsapp's message types for the main channel (g_fsapp_main_channel); fsemu has its own
- * (fsemu-input.h).
+ * (fs/emu/input.h).
  *
  * Copyright (c) 2025-2026 Frode Solheim
  */

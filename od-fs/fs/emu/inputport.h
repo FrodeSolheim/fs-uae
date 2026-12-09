@@ -3,9 +3,9 @@
 
 #include <stdint.h>
 
-#include "fsemu-common.h"
-#include "fsemu-inputdevice.h"
-#include "fsemu-inputmode.h"
+#include "fs/emu/common.h"
+#include "fs/emu/inputdevice.h"
+#include "fs/emu/inputmode.h"
 
 #ifdef __cplusplus
 extern "C" {

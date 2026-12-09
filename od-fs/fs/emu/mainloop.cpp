@@ -1,25 +1,25 @@
 #define FSEMU_INTERNAL
-#include "fsemu-mainloop.h"
+#include "fs/emu/mainloop.h"
 
-#include "fsapp-input.h"
-#include "fsapp-main.h"
-#include "fsapp-mainthread.h"
-#include "fsapp-snapshot.h"
-#include "fsapp-surface.h"
-#include "fsapp-time.h"
+#include "fs/app/input.h"
+#include "fs/app/main.h"
+#include "fs/app/mainthread.h"
+#include "fs/app/snapshot.h"
+#include "fs/app/surface.h"
+#include "fs/app/time.h"
 #include "fs/trace.h"
-#include "fsemu-control.h"
-#include "fsemu-frame.h"
-#include "fsemu-frameinfo.h"
-#include "fsemu-input.h"
-#include "fsemu-layout.h"
-#include "fsemu-mouse.h"
-#include "fsemu-perfgui.h"
-#include "fsemu-sdlinput.h"
-#include "fsemu-slotplanner.h"
-#include "fsemu-testactions.h"
-#include "fsemu-verticalblank.h"
-#include "fsemu-video.h"
+#include "fs/emu/control.h"
+#include "fs/emu/frame.h"
+#include "fs/emu/frameinfo.h"
+#include "fs/emu/input.h"
+#include "fs/emu/layout.h"
+#include "fs/emu/mouse.h"
+#include "fs/emu/perfgui.h"
+#include "fs/emu/sdlinput.h"
+#include "fs/emu/slotplanner.h"
+#include "fs/emu/testactions.h"
+#include "fs/emu/verticalblank.h"
+#include "fs/emu/video.h"
 
 // The emulation surface, created by fsemu_mainloop_init and kept for the life of the process.
 static fsapp_surface_t *fsemu_mainloop_surface;
@@ -145,7 +145,7 @@ static void fsemu_mainloop_init_video(const fsapp_snapshot_window_t *window)
 }
 
 // ----------------------------------------------------------------------------
-// fsemu's pacer (see fsapp-mainthread.h): it paces the main loop by the emulated frames.
+// fsemu's pacer (see fs/app/mainthread.h): it paces the main loop by the emulated frames.
 
 // The emulation session, as the emulation thread tells it (fsemu_mainloop_set_session).
 typedef enum {
@@ -331,11 +331,11 @@ static fsapp_pacer_wait_result_t fsemu_mainloop_pacer_wait(void)
     return result;
 }
 
-// The predicted host vertical blank (fsemu-verticalblank.h), fed by the swapped hook from the frame
-// records with vsync on. The performance graph draws from it; once it has settled, the start gate
-// places the pacer's planned starts from it (fsemu_video_set_frame_vsync), and once it has
+// The predicted host vertical blank (fs/emu/verticalblank.h), fed by the swapped hook from the
+// frame records with vsync on. The performance graph draws from it; once it has settled, the start
+// gate places the pacer's planned starts from it (fsemu_video_set_frame_vsync), and once it has
 // enough observations, the emulation thread plans the slots from it
-// (fsemu_mainloop_get_slot_timing). With it, the slot margin (fsemu-slotplanner.h), measured from
+// (fsemu_mainloop_get_slot_timing). With it, the slot margin (fs/emu/slotplanner.h), measured from
 // the swapped frames.
 static struct {
     // Counted up from any thread at a session start and on resuming
@@ -760,11 +760,11 @@ static void fsemu_mainloop_frame_hook(void)
         fsemu_input_reconfigure();
     }
     fsemu_mainloop_update_pacer();
-    // A click on the Amiga grabs only while a session runs: from its first emulated frame to its
+    // Click-to-grab is enabled only while a session runs: from its first emulated frame to its
     // end, paused or not.
-    // REVIEW: Whether this is the right signal for "a session runs".
-    fsapp_input_set_session(SDL_GetAtomicInt(&fsemu_mainloop_pacer.session) ==
-                            FSEMU_MAINLOOP_SESSION_RUNNING);
+    // REVIEW: Whether "a session runs" is the right signal for enabling click-to-grab.
+    fsapp_input_set_click_grabs(SDL_GetAtomicInt(&fsemu_mainloop_pacer.session) ==
+                                FSEMU_MAINLOOP_SESSION_RUNNING);
     fsemu_testactions_run_due();
     // The performance graph is shown while a session is starting or running, and stays (standing
     // still, with no swapped hook to feed it) while paused; it goes when the session stops. The
@@ -824,7 +824,7 @@ void fsemu_mainloop_init(void)
     fsapp_surface_attach_streamed_content(fsemu_mainloop_surface, FSAPP_SURFACE_STREAM_BGRA);
     // Its rectangle and picture rectangle are in device pixels.
     fsapp_surface_set_scale_support(fsemu_mainloop_surface, FSAPP_PIXELS_SCALE_ANY);
-    // While it has keyboard focus, the keys go to the emulation (fsapp-input.h).
+    // While it has keyboard focus, the keys go to the emulation (fs/app/input.h).
     fsapp_surface_set_focusable(fsemu_mainloop_surface, true);
     fsapp_input_set_emulation_surface(fsemu_mainloop_surface);
 

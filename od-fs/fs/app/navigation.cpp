@@ -1,10 +1,10 @@
 /*
- * Navigation (fsapp-navigation.h, which describes the rules).
+ * Navigation (fs/app/navigation.h, which describes the rules).
  *
  * Copyright (c) 2026 Frode Solheim
  */
 
-#include "fsapp-navigation.h"
+#include "fs/app/navigation.h"
 
 #include <algorithm>
 #include <vector>

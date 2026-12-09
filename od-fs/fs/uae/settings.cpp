@@ -1,11 +1,11 @@
 /*
- * The global settings, read in C (see fsuae-settings.h).
+ * The global settings, read in C (see fs/uae/settings.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsuae-settings.h"
+#include "fs/uae/settings.h"
 
 #include <SDL3/SDL.h>
 

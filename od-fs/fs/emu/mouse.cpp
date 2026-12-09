@@ -1,14 +1,14 @@
 #define FSEMU_INTERNAL
-#include "fsemu-mouse.h"
+#include "fs/emu/mouse.h"
 
 #include <stdio.h>
 
 #include "fs/log.h"
-#include "fsemu-config.h"
-#include "fsemu-input.h"
-#include "fsemu-inputdevice.h"
-#include "fsemu-manymouse.h"
-#include "fsemu-option.h"
+#include "fs/emu/config.h"
+#include "fs/emu/input.h"
+#include "fs/emu/inputdevice.h"
+#include "fs/emu/manymouse.h"
+#include "fs/emu/option.h"
 
 // ----------------------------------------------------------------------------
 

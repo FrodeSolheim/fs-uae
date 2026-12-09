@@ -10,8 +10,8 @@
 #include <SDL3/SDL.h>
 #include <stdio.h>
 
-#include "fsapp-config.h"
-#include "fsapp-refable.h"
+#include "fs/app/config.h"
+#include "fs/app/refable.h"
 
 #ifdef __cplusplus
 extern "C" {

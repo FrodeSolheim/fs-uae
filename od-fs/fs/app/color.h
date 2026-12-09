@@ -9,7 +9,7 @@
 
 #include <stdint.h>
 
-#include "fsapp-config.h"
+#include "fs/app/config.h"
 #include "fs/log.h"
 
 #ifdef __cplusplus

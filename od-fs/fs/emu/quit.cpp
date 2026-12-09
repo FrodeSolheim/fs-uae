@@ -1,9 +1,9 @@
 #define FSEMU_INTERNAL
-#include "fsemu-quit.h"
+#include "fs/emu/quit.h"
 
 #include "fs/log.h"
-#include "fsemu-frame.h"
-#include "fsemu-sdl.h"
+#include "fs/emu/frame.h"
+#include "fs/emu/sdl.h"
 
 static struct {
     volatile bool quit;

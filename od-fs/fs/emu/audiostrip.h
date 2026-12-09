@@ -1,6 +1,6 @@
 /*
  * The performance graph's audio strip: each emulated frame's audio as one row of the graph's right
- * half, next to the frame's video row (fsemu-graphrows.h), and the strip's header. The terms are
+ * half, next to the frame's video row (fs/emu/graphrows.h), and the strip's header. The terms are
  * those of GLOSSARY.md (audio buffer level, audio ring buffer, audio in flight, target, rate
  * feed-forward, drift correction, audio underrun, audio overrun).
  *
@@ -26,7 +26,7 @@
  * a number in ppm, which changes only when the timeline's rate does.
  *
  * Pure drawing with no dependency on the GPU, SDL or other modules, so that it can be tested alone
- * (od-fs/tests/fsemu). The performance graph (fsemu-perfgui.cpp) gives it each frame's audio
+ * (od-fs/tests/fsemu). The performance graph (fs/emu/perfgui.cpp) gives it each frame's audio
  * statistics.
  *
  * Copyright (c) 2026 Frode Solheim

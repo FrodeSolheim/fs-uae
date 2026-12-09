@@ -4,13 +4,13 @@
  * Copyright (c) 2025-2026 Frode Solheim
  */
 
-#include "fsapp-refable.h"
+#include "fs/app/refable.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
 
-#include "fsapp-util.h"
+#include "fs/app/util.h"
 
 void fsapp_refable_init(fsapp_refable_t *refable)
 {

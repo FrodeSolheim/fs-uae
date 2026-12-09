@@ -1,15 +1,15 @@
 /*
- * Time: sleeping, waiting until a time, and the wall clock (see fsapp-time.h).
+ * Time: sleeping, waiting until a time, and the wall clock (see fs/app/time.h).
  *
  * Copyright (c) 2025-2026 Frode Solheim
  */
 
-#include "fsapp-time.h"
+#include "fs/app/time.h"
 
 #include <string>
 
-#include "fsapp-os.h"
-#include "fsapp-util.h"
+#include "fs/app/os.h"
+#include "fs/app/util.h"
 
 int fsapp_time_log_level = SDL_LOG_PRIORITY_INFO;
 

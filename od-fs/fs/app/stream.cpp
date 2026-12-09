@@ -4,7 +4,7 @@
  * Copyright (c) 2025-2026 Frode Solheim
  */
 
-#include "fsapp-stream.h"
+#include "fs/app/stream.h"
 
 #include <stdlib.h>
 

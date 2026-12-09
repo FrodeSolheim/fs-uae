@@ -5,33 +5,33 @@
  * Copyright (c) 2026 Frode Solheim
  */
 
-#include "fsapp-mainthread.h"
+#include "fs/app/mainthread.h"
 
 #include <SDL3/SDL_opengl.h>
 
 #include <utility>
 #include <vector>
 
-#include "fsapp-adornment.h"
-#include "fsapp-automation-screenshot.h"
-#include "fsapp-automation-ui.h"
-#include "fsapp-automation.h"
-#include "fsapp-bitmap.h"
-#include "fsapp-compositor.h"
-#include "fsapp-drop.h"
-#include "fsapp-gl.h"
-#include "fsapp-gldraw.h"
-#include "fsapp-input.h"
-#include "fsapp-main.h"
-#include "fsapp-presentation.h"
-#include "fsapp-pythonthread.h"
-#include "fsapp-snapshot.h"
-#include "fsapp-surface.h"
-#include "fsapp-testaids.h"
-#include "fsapp-time.h"
+#include "fs/app/adornment.h"
+#include "fs/app/automation-screenshot.h"
+#include "fs/app/automation-ui.h"
+#include "fs/app/automation.h"
+#include "fs/app/bitmap.h"
+#include "fs/app/compositor.h"
+#include "fs/app/drop.h"
+#include "fs/app/gl.h"
+#include "fs/app/gldraw.h"
+#include "fs/app/input.h"
+#include "fs/app/main.h"
+#include "fs/app/presentation.h"
+#include "fs/app/pythonthread.h"
+#include "fs/app/snapshot.h"
+#include "fs/app/surface.h"
+#include "fs/app/testaids.h"
+#include "fs/app/time.h"
 #include "fs/thread.h"
 #include "fs/trace.h"
-#include "fsapp-window.h"
+#include "fs/app/window.h"
 
 namespace
 {
@@ -106,7 +106,7 @@ static struct {
     // True once fsapp_mainthread_run has started; hooks are registered before.
     bool running;
     // True while the drawing side runs on the main thread, in one-thread mode (see
-    // fsapp-mainthread.h). Only used on the main thread.
+    // fs/app/mainthread.h). Only used on the main thread.
     bool drawing_side;
     // The snapshot the host window side writes for the next frame (the surface layout's storage is
     // the surface module's, fsapp_surface_write_snapshot).
@@ -124,7 +124,7 @@ static struct {
 static SDL_AtomicInt g_pacer_swap_interval;
 static SDL_AtomicInt g_pacer_follows_host_vertical_blank;
 
-// The registered hooks (see fsapp-mainthread.h), each kind in the order registered.
+// The registered hooks (see fs/app/mainthread.h), each kind in the order registered.
 static struct {
     std::vector<fsapp_mainthread_event_hook_t> event;
     std::vector<fsapp_mainthread_frame_hook_t> frame;
@@ -187,11 +187,11 @@ static struct {
     int64_t gl_grab_quit_idle_ns;
     SDL_TimerID gl_grab_quit_timer;
     // The automation screenshots taken so far: the number of the last one taken
-    // (fsapp-automation-screenshot.h).
+    // (fs/app/automation-screenshot.h).
     int64_t screenshots_taken;
 } drawing;
 
-// Drawing without a pacer (on demand, see fsapp-mainthread.h).
+// Drawing without a pacer (on demand, see fs/app/mainthread.h).
 static struct {
     // Set by the events that change the window (host window side), so a frame is drawn.
     bool window_changed;
@@ -218,7 +218,7 @@ static SDL_AtomicInt g_frame_wake_pending;
 // any thread.
 static SDL_AtomicInt g_swap_count;
 
-// The render thread (render thread mode, see fsapp-mainthread.h).
+// The render thread (render thread mode, see fs/app/mainthread.h).
 static struct {
     // The mode, decided once on the main thread (fsapp_mainthread_has_render_thread).
     bool decided;
@@ -537,7 +537,7 @@ static void handle_event(SDL_Event *event)
     // event hooks and the copy for the UI).
     fsapp_main_convert_event_to_pixels(event);
     // The shortcuts first: a key event of a shortcut goes nowhere else, nor does a drop event (the
-    // dropped file goes to the UI thread as an app event, fsapp-drop.h). Then routing, which
+    // dropped file goes to the UI thread as an app event, fs/app/drop.h). Then routing, which
     // decides whether the event goes to the event hooks (the emulation's input) and to the copy for
     // the UI thread, then fsapp, which also makes that copy.
     if (!fsapp_main_handle_shortcut_event(event) && !fsapp_drop_handle_event(event)) {
@@ -596,8 +596,8 @@ static bool check_quit(void)
     return fsapp_mainthread.quit_requested();
 }
 
-// Gives the navigation repeats that are due (fsapp-input.h) on the host window side, also while the
-// drawing side waits in one-thread mode, as handle_event does.
+// Gives the navigation repeats that are due (fs/app/input.h) on the host window side, also while
+// the drawing side waits in one-thread mode, as handle_event does.
 static void handle_navigation_repeats(void)
 {
     bool drawing_side = fsapp_mainthread.drawing_side;
@@ -871,7 +871,7 @@ static bool frame_is_needed(void)
 // end, from another thread wakes the loop (fsapp_frame_wake), and the rest comes as events.
 static void frame_wait_idle(int64_t timeout_ns)
 {
-    // A navigation repeat ends the wait when it is due (fsapp-input.h), so that a held direction
+    // A navigation repeat ends the wait when it is due (fs/app/input.h), so that a held direction
     // repeats without a pacer and with the host window idle.
     int64_t repeat_ns;
     if (fsapp_input_get_repeat_deadline_ns(&repeat_ns)) {
@@ -958,7 +958,7 @@ static void frame_write_snapshot(const fsapp_snapshot_t *untaken)
 {
     fsapp_snapshot_window_t *window = &fsapp_mainthread.snapshot.window;
     window->sdl_window = g_window;
-    // The size in window coordinates is kept up to date from the window events (fsapp-main.cpp);
+    // The size in window coordinates is kept up to date from the window events (fs/app/main.cpp);
     // the size in pixels is read now.
     window->width = g_window_width;
     window->height = g_window_height;
@@ -977,7 +977,7 @@ static void frame_write_snapshot(const fsapp_snapshot_t *untaken)
     window->refresh_rate_known = display.refresh_rate_known;
     window->host_vertical_blank_observed = display.host_vertical_blank_observed;
     // The surface layout: the pending record (if any) taken and applied, the flat list, and the
-    // record's content and destroyed surfaces (fsapp-surface.h).
+    // record's content and destroyed surfaces (fs/app/surface.h).
     fsapp_surface_write_snapshot(&fsapp_mainthread.snapshot.layout,
                                  untaken ? &untaken->layout : NULL);
     fsapp_adornment_write_snapshot(&fsapp_mainthread.snapshot.adornments,
@@ -1075,8 +1075,9 @@ static void drawing_quit(void)
 
 // Makes the drawing side's state when its first frame starts: everything fsapp does with GL is done
 // on the drawing side, none of it on the host window side, which only creates the window and the GL
-// context. It logs the OpenGL information, checks the OpenGL version, loads fsapp's GL functions
-// (fsapp-gl.h) and makes the compositor's programs and vertex buffer (fsapp-gldraw.h); when the
+// context. It reads the context's profile, logs the OpenGL information, checks the OpenGL version,
+// loads fsapp's GL functions
+// (fs/app/gl.h) and makes the compositor's programs and vertex buffer (fs/app/gldraw.h); when the
 // version is below 2.1, a function is missing or a program cannot be made, it stops the program
 // with an error and returns false, and the frame is not drawn.
 // (The compositor's textures are made as the surfaces are first uploaded, and the first swap
@@ -1085,6 +1086,7 @@ static void drawing_quit(void)
 static bool drawing_init(void)
 {
     FSAPP_MAINTHREAD_ASSERT_DRAWING_SIDE();
+    fsapp_gl_read_profile();
     fsapp_gl_log_information();
     char *version_error = fsapp_gl_check_version();
     if (version_error != NULL) {
@@ -1320,7 +1322,7 @@ static void gl_grab_write(int64_t swap_number, int w, int h)
     SDL_free(rgba);
 }
 
-// The automation channel's screenshots (fsapp-automation-screenshot.h): those requested up to the
+// The automation channel's screenshots (fs/app/automation-screenshot.h): those requested up to the
 // snapshot this frame was drawn from, which have not been taken yet, are taken from the back buffer
 // just before the swap.
 static void frame_take_screenshots(int64_t swap_number)
@@ -1462,7 +1464,7 @@ static void frame_host_vertical_blank(fsapp_frame_record_t *record)
 
 // The presentations the windowing system has reported since the frame before, the swaps still
 // waiting for theirs (this one included) and the display's refreshes, in the frame's record
-// (fsapp-presentation.h); with the simulated display's lead (FSAPP_SIMULATED_DISPLAY_LEAD_US), the
+// (fs/app/presentation.h); with the simulated display's lead (FSAPP_SIMULATED_DISPLAY_LEAD_US), the
 // swap held before this one, presented at its tick, instead of the presentations. The pacer feeds
 // the presentations to its predicted host vertical blank; the display's refreshes are only
 // recorded, and the host vertical blank in the record is found as before (the swap return).
@@ -1634,7 +1636,7 @@ static void frame_after_swap(const fsapp_frame_record_t *record)
 
 // ----------------------------------------------------------------------------
 
-// The drawing side of a frame (see fsapp-mainthread.h), from the snapshot it has taken (with the
+// The drawing side of a frame (see fs/app/mainthread.h), from the snapshot it has taken (with the
 // start times of the host window side's phases, the events and the per-frame work's frame hooks,
 // for the frame's record).
 static void fsapp_mainthread_draw_frame(void)
@@ -1667,7 +1669,7 @@ static void fsapp_mainthread_draw_frame(void)
     }
 
     // Drawing below: the frame plan, then its opaque entries, front to back, and its translucent
-    // entries behind the emulation surface (fsapp-compositor.h).
+    // entries behind the emulation surface (fs/app/compositor.h).
 
     record.phase_ns[FSAPP_FRAME_PHASE_DRAWING_BELOW] = (int64_t)SDL_GetTicksNS();
     fsapp_compositor_draw_below(&drawing.taken.snapshot);
@@ -1779,7 +1781,7 @@ static int SDLCALL render_thread_function(void *data)
         drawing.init_tried = true;
     }
     while (render_wait_for_frame()) {
-        // The frame starts: a UI frame requested for it runs now (fsapp-pythonthread.h).
+        // The frame starts: a UI frame requested for it runs now (fs/app/pythonthread.h).
         fsapp_pythonthread_on_frame_started();
         fsapp_mainthread_draw_frame();
     }
@@ -1829,7 +1831,7 @@ static void render_thread_start(void)
 // frame (a swap, a glFinish() or the pacer's bounded wait). The render thread waits for the main
 // thread only on macOS, in a swap after the host window changed (a resize, a fullscreen switch),
 // until the main thread has run the GL context's update that SDL sends to the main queue (see
-// create_window in fsapp-main.cpp); so the main thread pumps the events, which runs the main
+// create_window in fs/app/main.cpp); so the main thread pumps the events, which runs the main
 // queue, until the render thread has ended. The context is then current on the main thread again,
 // as in one-thread mode after the loop.
 static void render_thread_stop(void)
@@ -1959,7 +1961,7 @@ static void fsapp_mainthread_frame(void)
         return;
     }
 
-    // The frame starts: a UI frame requested for it runs now (fsapp-pythonthread.h).
+    // The frame starts: a UI frame requested for it runs now (fs/app/pythonthread.h).
 
     fsapp_pythonthread_on_frame_started();
 
@@ -1987,7 +1989,7 @@ void fsapp_mainthread_run(fsapp_mainthread_quit_requested_t quit_requested)
     frame_wake_init();
     // Requests are dispatched from now on (with the channel on).
     fsapp_automation_start();
-    // The mode is decided before the host window is created (fsapp-main.cpp), or here at the
+    // The mode is decided before the host window is created (fs/app/main.cpp), or here at the
     // latest, and recorded at the start of the trace.
     bool render_thread = fsapp_mainthread_has_render_thread();
     if (FS_IsTraceEnabled()) {

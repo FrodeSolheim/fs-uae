@@ -1,8 +1,8 @@
 #ifndef FSEMU_KEYBOARD_H_ /* Not FSEMU_KEYBOARD_H, which is the H key below. */
 #define FSEMU_KEYBOARD_H_
 
-#include "fsemu-common.h"
-// #include "fsemu-scancode.h"
+#include "fs/emu/common.h"
+// #include "fs/emu/scancode.h"
 
 #ifdef FSEMU_OS_MACOS
 #define FSEMU_KEYBOARD_MOD_NAME "Cmd"

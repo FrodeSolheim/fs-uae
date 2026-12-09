@@ -1,12 +1,12 @@
 /*
- * The automation channel's synthetic input (see fsapp-automation-input.h): the sdl commands and the
- * holds of presses.
+ * The automation channel's synthetic input (see fs/app/automation-input.h): the sdl commands and
+ * the holds of presses.
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsapp-automation-input.h"
+#include "fs/app/automation-input.h"
 
 #include <SDL3/SDL.h>
 
@@ -16,12 +16,12 @@
 #include <windows.h>
 #endif
 
-#include "fsapp-automation.h"
-#include "fsapp-clicks.h"
-#include "fsapp-input.h"
-#include "fsapp-keynames.h"
-#include "fsapp-main.h"
-#include "fsapp-synthetic.h"
+#include "fs/app/automation.h"
+#include "fs/app/clicks.h"
+#include "fs/app/input.h"
+#include "fs/app/keynames.h"
+#include "fs/app/main.h"
+#include "fs/app/synthetic.h"
 
 namespace
 {
@@ -193,7 +193,7 @@ static void send_pending_done(void *pending)
         fsapp_automation_create_pending_done((fsapp_automation_pending_t *)pending));
 }
 
-// The request's key, by its name (fsapp-keynames.h); replies err and returns false for an unknown
+// The request's key, by its name (fs/app/keynames.h); replies err and returns false for an unknown
 // name.
 static bool find_key(fsapp_automation_request_t *request, SDL_Scancode *scancode)
 {
@@ -449,7 +449,7 @@ static float get_double_click_radius(void)
 }
 
 // Pushes the button's press or release at the channel's position, with the click count SDL would
-// give: a press is counted (fsapp-clicks.h), a release has its press's count.
+// give: a press is counted (fs/app/clicks.h), a release has its press's count.
 static bool push_button(Uint8 button, bool down)
 {
     fsapp_clicks_t *clicks = &g_input.clicks[button - 1];

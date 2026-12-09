@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 
-#include "fsuae-directories.h"
+#include "fs/uae/directories.h"
 
 #ifdef __cplusplus
 extern "C" {

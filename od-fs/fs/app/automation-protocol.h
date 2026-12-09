@@ -1,5 +1,5 @@
 /*
- * The automation channel's protocol (see fsapp-automation.h): splitting the input into lines,
+ * The automation channel's protocol (see fs/app/automation.h): splitting the input into lines,
  * parsing and checking requests, and making replies, with cJSON. Pure (no SDL, threads or other
  * modules, only cJSON and the C++ standard library), so that its tests (od-fs/tests/fsapp) can
  * compile it alone with cJSON.

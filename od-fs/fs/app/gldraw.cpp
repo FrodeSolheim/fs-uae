@@ -5,15 +5,29 @@
  * Copyright (c) 2026 Frode Solheim
  */
 
-#include "fsapp-gldraw.h"
+#include "fs/app/gldraw.h"
 
 #include <string>
 
-#include "fsapp-gl.h"
-#include "fsapp-mainthread.h"
+#include "fs/app/gl.h"
+#include "fs/app/mainthread.h"
 
 // The attribute location of the unit quad's corners, bound before linking.
 #define POSITION_LOCATION 0
+
+// The shaders below are GLSL 1.20, without their #version line: compiled after this header. In a
+// compatibility context they are GLSL 1.20 as they are. In a core context they are GLSL 1.50, which
+// has none of the four words of GLSL 1.20 that they use: the header maps them (the colour output to
+// an out variable of its own, which is the only one, so at location 0).
+static const char *g_compatibility_header = "#version 120\n";
+static const char *g_core_vertex_header = "#version 150\n"
+                                          "#define attribute in\n"
+                                          "#define varying out\n";
+static const char *g_core_fragment_header = "#version 150\n"
+                                            "#define varying in\n"
+                                            "#define texture2D texture\n"
+                                            "out vec4 fsapp_frag_color;\n"
+                                            "#define gl_FragColor fsapp_frag_color\n";
 
 // The unit quad, as a triangle fan from its bottom left corner (y up, as in normalized device
 // coordinates): the vertex shader stretches it to the rectangle.
@@ -24,8 +38,7 @@ static const GLfloat g_unit_quad[] = {0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 
 // of its top left corner, and its size): the whole texture (0, 0, 1, 1) unless the drawing says
 // otherwise (a part given to fsapp_gldraw_draw_texture, or fsapp_gldraw_draw_texture_part). The
 // quad is at z = 0: its depth is the depth range's (see set_depth).
-static const char *g_vertex_shader = R"(#version 120
-attribute vec2 a_position;
+static const char *g_vertex_shader = R"(attribute vec2 a_position;
 uniform vec4 u_rect;
 uniform vec4 u_texrect;
 varying vec2 v_texcoord;
@@ -36,8 +49,7 @@ void main()
 }
 )";
 
-static const char *g_texture_opaque_shader = R"(#version 120
-uniform sampler2D u_texture;
+static const char *g_texture_opaque_shader = R"(uniform sampler2D u_texture;
 varying vec2 v_texcoord;
 void main()
 {
@@ -46,8 +58,7 @@ void main()
 )";
 
 // u_opaque is 1 to take the content's alpha as 1 (an opaque surface drawn at an opacity), else 0.
-static const char *g_texture_translucent_shader = R"(#version 120
-uniform sampler2D u_texture;
+static const char *g_texture_translucent_shader = R"(uniform sampler2D u_texture;
 uniform float u_opacity;
 uniform float u_opaque;
 varying vec2 v_texcoord;
@@ -66,12 +77,10 @@ void main()
 // filtering never blends the picture's edges with what lies outside the source rectangle (other
 // pixels of the upload region, or what the texture held before). The mapping of the source to the
 // picture is unchanged (only the outer half of each edge texel samples the edge texel's centre);
-// with nearest filtering the clamp changes nothing.
-// When shaders come back, their passes run here, in fsapp: between the content's texture and this
-// draw into the picture rectangle (fsemu or the top only chooses a shader and hands fsapp its GLSL
-// and parameters).
-static const char *g_streamed_shader = R"(#version 120
-uniform sampler2D u_texture;
+// with nearest filtering the clamp changes nothing. A pass chain (fs/app/chain.h) runs between the
+// content's texture and this draw: its copy pass draws with this program too, and this draws its
+// output into the picture rectangle.
+static const char *g_streamed_shader = R"(uniform sampler2D u_texture;
 uniform vec4 u_clamp;
 varying vec2 v_texcoord;
 void main()
@@ -81,8 +90,7 @@ void main()
 }
 )";
 
-static const char *g_fill_shader = R"(#version 120
-uniform vec4 u_color;
+static const char *g_fill_shader = R"(uniform vec4 u_color;
 void main()
 {
     gl_FragColor = u_color;
@@ -95,8 +103,7 @@ void main()
 // with a one-pixel smooth edge centred on the radius. u_area is the area's top left corner, its
 // width + height and the drawable's height; u_dots the spacing, the smallest radius and how much
 // it grows.
-static const char *g_dots_shader = R"(#version 120
-uniform vec4 u_color;
+static const char *g_dots_shader = R"(uniform vec4 u_color;
 uniform vec4 u_area;
 uniform vec4 u_dots;
 void main()
@@ -122,8 +129,7 @@ void main()
 // bottom; pixels, y down), u_inside the surface's box alike, u_inside_radii its corners' radii
 // (top left, top right, bottom right, bottom left), u_erf_scale 1 / (sigma * sqrt(2)) and
 // u_height the drawable's height.
-static const char *g_shadow_shader = R"(#version 120
-uniform vec4 u_color;
+static const char *g_shadow_shader = R"(uniform vec4 u_color;
 uniform vec4 u_box;
 uniform vec4 u_inside;
 uniform vec4 u_inside_radii;
@@ -230,6 +236,9 @@ typedef struct {
 static struct {
     program_t programs[FSAPP_GLDRAW_PROGRAM_COUNT];
     GLuint vertex_buffer;
+    // The vertex array object that a core context needs (0 in a compatibility context, which uses
+    // the default one).
+    GLuint vertex_array;
     // While a program is begun: it, and the drawable size in pixels that rectangles are given in.
     const program_t *current;
     int pixel_width;
@@ -265,7 +274,11 @@ static char g_error_message[256];
 static GLuint compile_shader(GLenum type, const char *source, const char *what)
 {
     GLuint shader = fsapp_gl.CreateShader(type);
-    fsapp_gl.ShaderSource(shader, 1, &source, NULL);
+    const char *sources[2] = {
+        fsapp_gl_core ? (type == GL_VERTEX_SHADER ? g_core_vertex_header : g_core_fragment_header)
+                      : g_compatibility_header,
+        source};
+    fsapp_gl.ShaderSource(shader, 2, sources, NULL);
     fsapp_gl.CompileShader(shader);
     GLint compiled = GL_FALSE;
     fsapp_gl.GetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
@@ -358,6 +371,9 @@ const char *fsapp_gldraw_init(void)
     fsapp_gl.BindBuffer(GL_ARRAY_BUFFER, gldraw.vertex_buffer);
     fsapp_gl.BufferData(GL_ARRAY_BUFFER, sizeof(g_unit_quad), g_unit_quad, GL_STATIC_DRAW);
     fsapp_gl.BindBuffer(GL_ARRAY_BUFFER, 0);
+    if (fsapp_gl_core) {
+        fsapp_gl.GenVertexArrays(1, &gldraw.vertex_array);
+    }
     SDL_Log("OpenGL programs and vertex buffer made (%d programs)", FSAPP_GLDRAW_PROGRAM_COUNT);
     return NULL;
 }
@@ -373,6 +389,9 @@ void fsapp_gldraw_begin_program(fsapp_gldraw_program_t program, int pixel_width,
     gldraw.pixel_height = pixel_height;
     fsapp_gl.UseProgram(gldraw.current->program);
     fsapp_gl.ActiveTexture(GL_TEXTURE0);
+    if (gldraw.vertex_array != 0) {
+        fsapp_gl.BindVertexArray(gldraw.vertex_array);
+    }
     fsapp_gl.BindBuffer(GL_ARRAY_BUFFER, gldraw.vertex_buffer);
     fsapp_gl.VertexAttribPointer(POSITION_LOCATION, 2, GL_FLOAT, GL_FALSE, 0, NULL);
     fsapp_gl.EnableVertexAttribArray(POSITION_LOCATION);
@@ -503,6 +522,9 @@ void fsapp_gldraw_end_program(void)
     glDepthRange(0.0, 1.0);
     fsapp_gl.DisableVertexAttribArray(POSITION_LOCATION);
     fsapp_gl.BindBuffer(GL_ARRAY_BUFFER, 0);
+    if (gldraw.vertex_array != 0) {
+        fsapp_gl.BindVertexArray(0);
+    }
     fsapp_gl.UseProgram(0);
     gldraw.current = NULL;
 }

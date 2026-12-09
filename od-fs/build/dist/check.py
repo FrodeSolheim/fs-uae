@@ -168,11 +168,11 @@ VERSION_PATTERN = r"\d+\.\d+\.\d+(?:-dev\.\d{8}T\d{4}\+g[0-9a-f]{10,})?"
 
 
 # The version string in the FS-UAE executable, which it logs at start-up (FSUAE_VERSION_STRING in
-# od-fs/fsuae/fsuae-buildinfo.cpp), as a C string.
+# od-fs/fs/uae/buildinfo.cpp), as a C string.
 PROGRAM_VERSION_PATTERN = rb"FS-UAE version ([\x21-\x7e]+)\0"
 
 # The build header in the FS-UAE executable, which it logs first in FS-UAE-5.log.txt
-# (g_build_header in od-fs/fsuae/fsuae-buildinfo.cpp), as a C string: the version line, then
+# (g_build_header in od-fs/fs/uae/buildinfo.cpp), as a C string: the version line, then
 # indented "<name>: <value>" lines.
 BUILD_HEADER_PATTERN = rb"(FS-UAE version [\x21-\x7e]+(?:\n  [\x20-\x7e]+)+)\0"
 
@@ -365,7 +365,7 @@ class Dist:
     @property
     def helper(self) -> str:
         """Where the crash reporting SDK's helper is: next to the real executable, where FS-UAE
-        runs it from (od-fs/fsuae/fsuae-crashreporter.cpp)."""
+        runs it from (od-fs/fs/uae/crashreporter.cpp)."""
         return posixpath.join(posixpath.dirname(self.program) or self.libs_dir, helper_name(self))
 
     @property

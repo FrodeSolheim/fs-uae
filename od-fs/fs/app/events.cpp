@@ -4,13 +4,14 @@
  * Copyright (c) 2025-2026 Frode Solheim
  */
 
-#include "fsapp-events.h"
-
 #include <Python.h>
+
+#include "fs/app/events.h"
+
 #include <SDL3/SDL.h>
 #include <glib.h>
 
-#include "fsapp-pythonthread.h"
+#include "fs/app/pythonthread.h"
 
 // #define fslib_list_new g_list_new
 // or fslist_new

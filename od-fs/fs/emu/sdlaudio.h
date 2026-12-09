@@ -1,8 +1,8 @@
 #ifndef FSEMU_SDLAUDIO_H
 #define FSEMU_SDLAUDIO_H
 
-#include "fsemu-common.h"
-#include "fsemu-sdl.h"
+#include "fs/emu/common.h"
+#include "fs/emu/sdl.h"
 
 #ifdef FSEMU_SDL
 

@@ -3,8 +3,8 @@
 
 #include <stdbool.h>
 
-#include "fsemu-common.h"
-#include "fsemu-types.h"
+#include "fs/emu/common.h"
+#include "fs/emu/types.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,7 +22,7 @@ void fsemu_layout_set_video_size(int width, int height);
 void fsemu_layout_set_pixel_aspect_ratio(double pixel_aspect_ratio);
 
 // The emulation surface's rectangle in the host window (pixels), where the video is laid out. Set
-// on the drawing side when the picture rectangle is worked out (fsemu-video.cpp).
+// on the drawing side when the picture rectangle is worked out (fs/emu/video.cpp).
 void fsemu_layout_set_client_area(const fsemu_rect_t *rect);
 void fsemu_layout_client_area(fsemu_rect_t *rect);
 

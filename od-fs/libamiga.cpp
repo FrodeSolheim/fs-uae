@@ -11,7 +11,7 @@
 #include "events.h"
 #include "fs/asyncqueue.h"
 #include "fs/log.h"
-#include "fsemu-glib.h"
+#include "fs/emu/glib.h"
 #include "gui.h"
 #include "inputdevice.h"
 #include "keyboard.h"
@@ -150,8 +150,8 @@ void amiga_floppy_set_writable_images(int writable)
     g_fs_uae_writable_disk_images = writable;
 }
 
-#include "fsapp-time.h"
-#include "fsemu-types.h"
+#include "fs/app/time.h"
+#include "fs/emu/types.h"
 
 int amiga_init(void)
 {
@@ -672,7 +672,7 @@ static int amiga_parse_option(const char *option, const char *value, int type)
 
 // ----------------------------------------------------------------------------
 
-#include "fsemu-glib.h"
+#include "fs/emu/glib.h"
 
 static bool initialized;
 static GList *pending_options;

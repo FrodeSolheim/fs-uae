@@ -483,7 +483,7 @@ class TextField(Widget):
 
     def _cancel_blink(self) -> None:
         if self._blink_timer is not None:
-            get_api().cancel(self._blink_timer)
+            self._blink_timer.cancel()
             self._blink_timer = None
 
     def _blink(self) -> None:

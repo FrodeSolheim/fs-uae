@@ -1,10 +1,10 @@
 #define FSEMU_INTERNAL
-#include "fsemu-alsaaudio.h"
+#include "fs/emu/alsaaudio.h"
 
 #include "fs/log.h"
-#include "fsapp-time.h"
-#include "fsemu-audio.h"
-#include "fsemu-audiobuffer.h"
+#include "fs/app/time.h"
+#include "fs/emu/audio.h"
+#include "fs/emu/audiobuffer.h"
 
 #ifdef FSEMU_ALSA
 
@@ -77,7 +77,7 @@ static int fsemu_alsaaudio_write(void *buffer, int bytes)
 
 static void fsemu_alsaaudio_callback(snd_pcm_sframes_t want_frames)
 {
-    // REVIEW: This driver is not built (FSEMU_ALSA is off in fsemu-config.h) and no longer
+    // REVIEW: This driver is not built (FSEMU_ALSA is off in fs/emu/config.h) and no longer
     // compiles against the audio buffer; its times were moved to nanoseconds (sdl-clock 07)
     // without compiling them.
     static int64_t last_time_ns;

@@ -17,9 +17,10 @@
 #include "config.h"
 #endif
 
-#include "fsuae-buildinfo.h"
-
 #include <Python.h>
+
+#include "fs/uae/buildinfo.h"
+
 #include <SDL3/SDL.h>
 #include <string.h>
 

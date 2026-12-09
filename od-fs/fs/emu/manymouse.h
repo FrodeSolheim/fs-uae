@@ -1,7 +1,7 @@
 #ifndef FSEMU_MANYMOUSE_H
 #define FSEMU_MANYMOUSE_H
 
-#include "fsemu-config.h"
+#include "fs/emu/config.h"
 
 #ifdef FSEMU_MANYMOUSE
 

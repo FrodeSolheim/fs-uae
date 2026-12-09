@@ -1,11 +1,11 @@
 /*
- * Whether the emulation follows the host vertical blank with vsync on (see fsemu-follow.h).
+ * Whether the emulation follows the host vertical blank with vsync on (see fs/emu/follow.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsemu-follow.h"
+#include "fs/emu/follow.h"
 
 void fsemu_follow_init(fsemu_follow_t *follow)
 {

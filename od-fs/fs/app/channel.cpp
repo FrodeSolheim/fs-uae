@@ -4,15 +4,16 @@
  * Copyright (c) 2025-2026 Frode Solheim
  */
 
-#include "fsapp-channel.h"
-
 #include <Python.h>
+
+#include "fs/app/channel.h"
+
 #include <SDL3/SDL.h>
 #include <glib.h>
 
-#include "fsapp-frame.h"
-#include "fsapp-main.h"
-#include "fsapp-util.h"
+#include "fs/app/frame.h"
+#include "fs/app/main.h"
+#include "fs/app/util.h"
 
 typedef struct fsapp_channel_message {
     int type;

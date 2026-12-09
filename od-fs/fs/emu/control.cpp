@@ -1,11 +1,11 @@
 #define FSEMU_INTERNAL
-#include "fsemu-control.h"
+#include "fs/emu/control.h"
 
-#include "fsapp-events.h"
-#include "fsemu-action.h"
-#include "fsemu-savestate.h"
+#include "fs/app/events.h"
+#include "fs/emu/action.h"
+#include "fs/emu/savestate.h"
 // FIXME: Merge quit into control module
-#include "fsemu-quit.h"
+#include "fs/emu/quit.h"
 
 static struct {
     // Read on any thread (fsemu_control_is_paused); set on the main thread.

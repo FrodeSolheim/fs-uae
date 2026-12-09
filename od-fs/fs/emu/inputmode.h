@@ -3,8 +3,8 @@
 
 #include <stdint.h>
 
-#include "fsemu-common.h"
-#include "fsemu-inputdevice.h"
+#include "fs/emu/common.h"
+#include "fs/emu/inputdevice.h"
 
 #ifdef __cplusplus
 extern "C" {

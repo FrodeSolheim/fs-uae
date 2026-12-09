@@ -1,18 +1,17 @@
-#include "fsuae-mainthread.h"
+#include "fs/uae/mainthread.h"
 
-#include <Python.h>
 #include <glib.h>
 #include <glib/genviron.h>
 #include <glib/gstdio.h>
 
-#include "fsapp-channel.h"
-#include "fsapp-frame.h"
-#include "fsapp-input.h"
-#include "fsapp-main.h"
-#include "fsapp-mainthread.h"
-#include "fsapp.h"
-#include "fsemu-input.h"
-#include "fsemu-sdlinput.h"
+#include "fs/app/channel.h"
+#include "fs/app/frame.h"
+#include "fs/app/input.h"
+#include "fs/app/main.h"
+#include "fs/app/mainthread.h"
+#include "fs/app/app.h"
+#include "fs/emu/input.h"
+#include "fs/emu/sdlinput.h"
 
 // The program's part of the main loop (fsapp_mainthread_run): its frame hook (the main channel and
 // the input grab) and the quit flag. fsemu registers its own hooks in fsemu_mainloop_init.
@@ -102,7 +101,7 @@ static void handle_main_channel_messages(void)
 
 static void handle_mouse_grab(void)
 {
-    // Applied while wanted and the emulation surface has keyboard focus (fsapp-input.h).
+    // Applied while wanted and the emulation surface has keyboard focus (fs/app/input.h).
     bool desired_state = fsapp_input_is_grab_applied();
 
     // In window coordinates, SDL's own unit, for SDL_WarpMouseInWindow.

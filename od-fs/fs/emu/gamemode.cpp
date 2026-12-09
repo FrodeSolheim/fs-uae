@@ -1,19 +1,19 @@
 #define FSEMU_INTERNAL
-#include "fsemu-gamemode.h"
+#include "fs/emu/gamemode.h"
 
 #include <stdlib.h>
 
 #include "fs/log.h"
-#include "fsemu-config.h"
-#include "fsemu-glib.h"
-#include "fsemu-option.h"
-#include "fsemu-options.h"
+#include "fs/emu/config.h"
+#include "fs/emu/glib.h"
+#include "fs/emu/option.h"
+#include "fs/emu/options.h"
 
 int fsemu_gamemode_log_level = SDL_LOG_PRIORITY_INFO;
 
 #ifdef FSEMU_OS_LINUX
 
-#include "../3rdparty/gamemode/lib/gamemode_client.h"
+#include "3rdparty/gamemode/lib/gamemode_client.h"
 
 static bool gamemode_enabled;
 static bool gamemode_suspended;

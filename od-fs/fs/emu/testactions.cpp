@@ -1,5 +1,5 @@
 /*
- * Test actions (see fsemu-testactions.h).
+ * Test actions (see fs/emu/testactions.h).
  *
  * Each action has an SDL timer, which marks it due and wakes the main loop (also while it idles,
  * as when paused); the main thread carries it out in fsemu's next frame hook.
@@ -9,13 +9,13 @@
  */
 
 #define FSEMU_INTERNAL
-#include "fsemu-testactions.h"
+#include "fs/emu/testactions.h"
 
 #include <SDL3/SDL.h>
 
-#include "fsapp-frame.h"
-#include "fsemu-control.h"
-#include "fsemu-perfgui.h"
+#include "fs/app/frame.h"
+#include "fs/emu/control.h"
+#include "fs/emu/perfgui.h"
 
 #define FSEMU_TESTACTIONS_MAX 32
 

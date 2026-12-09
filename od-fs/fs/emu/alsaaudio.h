@@ -1,7 +1,7 @@
 #ifndef FSEMU_ALSAAUDIO_H
 #define FSEMU_ALSAAUDIO_H
 
-#include "fsemu-common.h"
+#include "fs/emu/common.h"
 
 #ifdef FSEMU_ALSA
 

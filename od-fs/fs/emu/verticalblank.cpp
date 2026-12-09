@@ -1,11 +1,11 @@
 /*
- * The predicted host vertical blank (see fsemu-verticalblank.h).
+ * The predicted host vertical blank (see fs/emu/verticalblank.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsemu-verticalblank.h"
+#include "fs/emu/verticalblank.h"
 
 #include <limits.h>
 #include <math.h>

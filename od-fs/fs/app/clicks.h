@@ -1,5 +1,5 @@
 /*
- * The click count of synthetic mouse buttons (the automation channel's, fsapp-automation-input.h):
+ * The click count of synthetic mouse buttons (the automation channel's, fs/app/automation-input.h):
  * the count SDL3 gives a real mouse's presses (SDL_MouseButtonEvent.clicks; SDL_mouse.c), 2 for a
  * double click, which fsgui uses. A press counts one more than the button's last press when it
  * comes before the double-click time has passed since that press, and no further than the

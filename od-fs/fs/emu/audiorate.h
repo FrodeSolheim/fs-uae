@@ -2,7 +2,7 @@
  * The audio rate adjustment's controller: from the audio buffer level measured at each emulated
  * frame's end to the factor the top applies to Paula's sample clock (the rate feed-forward plus
  * the drift correction). Pure code with no SDL, clock or global state, so that it can be tested
- * alone against a simulated audio device (od-fs/tests/fsemu); fsemu-audio.cpp feeds it.
+ * alone against a simulated audio device (od-fs/tests/fsemu); fs/emu/audio.cpp feeds it.
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -34,7 +34,7 @@ extern "C" {
 #define FSEMU_AUDIORATE_BAND 0.25
 #define FSEMU_AUDIORATE_AFTER_UNDERRUNS_FRAMES 25
 
-// The controller's state, owned by the caller. Only fsemu-audiorate.cpp looks inside.
+// The controller's state, owned by the caller. Only fs/emu/audiorate.cpp looks inside.
 typedef struct fsemu_audiorate_t {
     // The drift correction's integrator (a share of the rate) and its last value.
     double integral;
@@ -42,7 +42,7 @@ typedef struct fsemu_audiorate_t {
 } fsemu_audiorate_t;
 
 // The excess rule's state, owned by the caller, apart from the controller's (the rule never
-// changes what the controller has learnt). Only fsemu-audiorate.cpp looks inside.
+// changes what the controller has learnt). Only fs/emu/audiorate.cpp looks inside.
 typedef struct fsemu_audiorate_excess_rule_t {
     // Whether the audio device was overdue at the last frame's end, and the frames left in which
     // a level above the band is taken for the silence that audio underruns handed over.

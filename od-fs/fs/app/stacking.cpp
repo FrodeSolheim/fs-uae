@@ -1,10 +1,10 @@
 /*
- * Stacking (fsapp-stacking.h, which describes the rules).
+ * Stacking (fs/app/stacking.h, which describes the rules).
  *
  * Copyright (c) 2026 Frode Solheim
  */
 
-#include "fsapp-stacking.h"
+#include "fs/app/stacking.h"
 
 #include <algorithm>
 #include <vector>

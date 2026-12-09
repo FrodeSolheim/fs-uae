@@ -21,6 +21,7 @@ import fsemu
 from uae.config.pathoptions import with_slashes
 from uae.options.blacklisted import blacklisted_uae_options
 
+from fsuae import shader
 from fsuae.messages import (
     FSUAE_MESSAGES_EARLY_STOP,
     FSUAE_MESSAGES_RESTART_WITH_CONFIG,
@@ -47,7 +48,7 @@ def restart_with_config_text(text: str, launch: int, base_dir: str | None) -> No
         # relative paths are then from the working directory.
         logger.warning("The base directory %r has a line break, not sent", base_dir)
         base_dir = None
-    # The launch number and the base directory on the first two lines (fsuae-messages.h).
+    # The launch number and the base directory on the first two lines (fs/uae/messages.h).
     post_fsuae_message(FSUAE_MESSAGES_RESTART_WITH_CONFIG, f"{launch}\n{base_dir or ''}\n{text}")
     if not _started:
         # Ends the messages the emulation thread handles before starting the core.
@@ -62,15 +63,24 @@ def restart_with_options(options: list[tuple[str, str]], launch: int, base_dir: 
     and macOS, `\\` in the paths of path options is sent as `/` (with_slashes), so that paths from
     files that are not .uae files (an .fs-uae file's [uae] section) work too; a .uae file's were
     converted when it was loaded already. Other values, such as Windows device names, are sent as
-    they are."""
+    they are. The fs.shader key (FS-UAE's own) sets the session's shader, or its absence removes it
+    (fsuae.shader)."""
     lines: list[str] = []
+    shader_value: str | None = None
     for key, value in with_slashes(options):
         if key in blacklisted_uae_options:
             continue
-        if key == "performance_gui":
+        if key == "fs.performance_gui":
             # FS-UAE's own option, for fsemu's performance graph (not for the emulation core).
             fsemu.set_performance_gui(value.strip())
             continue
+        if key == "fs.shader":
+            # FS-UAE's own option, the preset of the emulation surface's pass chain.
+            shader_value = value
+            continue
         lines.append(f"{key}={value}\n")
 
+    session_shader = shader.SessionShader.instance()
+    if session_shader is not None:
+        session_shader.start(shader_value, base_dir, launch)
     restart_with_config_text("".join(lines), launch, base_dir)

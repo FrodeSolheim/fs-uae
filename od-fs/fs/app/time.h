@@ -13,9 +13,9 @@
 
 #include <SDL3/SDL.h>
 
-#include "fsapp-config.h"
+#include "fs/app/config.h"
 #include "fs/log.h"
-#include "fsapp-util.h"
+#include "fs/app/util.h"
 
 // A bit uncertain about the effects of doing _mm_pause here, but
 // it isn't likely to do any harm, and could have positive effects

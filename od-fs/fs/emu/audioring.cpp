@@ -1,5 +1,5 @@
 /*
- * The audio ring buffer (see fsemu-audioring.h).
+ * The audio ring buffer (see fs/emu/audioring.h).
  *
  * The read and write positions count the bytes of the stream from its start (they never wrap), so
  * the level is their difference; the byte in the buffer is at the position modulo the capacity (a
@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsemu-audioring.h"
+#include "fs/emu/audioring.h"
 
 #include <string.h>
 

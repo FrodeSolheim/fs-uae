@@ -1,10 +1,10 @@
 /*
- * The frame plan (fsapp-frame-plan.h, which describes the rules and the steps).
+ * The frame plan (fs/app/frame-plan.h, which describes the rules and the steps).
  *
  * Copyright (c) 2026 Frode Solheim
  */
 
-#include "fsapp-frame-plan.h"
+#include "fs/app/frame-plan.h"
 
 #include <algorithm>
 #include <cmath>

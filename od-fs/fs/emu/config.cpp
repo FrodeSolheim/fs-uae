@@ -1,7 +1,7 @@
 #define FSEMU_INTERNAL
-#include "fsemu-config.h"
+#include "fs/emu/config.h"
 
-#include "fsemu-option.h"
+#include "fs/emu/option.h"
 
 int fsemu_config_read_bool_default(const char *name, bool *result, bool default_value)
 {

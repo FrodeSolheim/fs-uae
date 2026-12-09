@@ -2,7 +2,7 @@
 #define FSEMU_MEDIA_H
 
 #include "fs/log.h"
-#include "fsemu-config.h"
+#include "fs/emu/config.h"
 
 #ifdef __cplusplus
 extern "C" {

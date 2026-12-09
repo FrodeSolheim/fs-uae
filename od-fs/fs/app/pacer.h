@@ -2,11 +2,11 @@
  * The pacer: the part of a program with content on its own clock (FS-UAE's emulation, a video
  * player) that decides when each frame of the host window is finished and swapped.
  *
- * The program sets and clears it with fsapp_mainthread_set_pacer (fsapp-mainthread.h, whose top
+ * The program sets and clears it with fsapp_mainthread_set_pacer (fs/app/mainthread.h, whose top
  * comment describes how the main loop calls it).
  *
  * Its wait hook is where the program hands over its content: it uploads the slices of the paced
- * surface's streamed content as they come and commits a frame once it is whole (fsapp-surface.h,
+ * surface's streamed content as they come and commits a frame once it is whole (fs/app/surface.h,
  * "Streamed content"), so that the main loop draws the new frame into the picture rectangle right
  * after the wait; what is behind it, which shows in the bars around the picture, was drawn before
  * the wait.
@@ -19,7 +19,7 @@
 
 #include <stdbool.h>
 
-#include "fsapp-frame.h"
+#include "fs/app/frame.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -2,12 +2,12 @@
  * The test scene: a scene of known surfaces, adornments and an emulation surface that fsapp draws
  * in place of the UI, from a file, for tests (the compositor test, od-fs/tests/compositor).
  *
- * FSAPP_TEST_SCENE=<path> makes fsapp_pythonthread_start (fsapp-pythonthread.h) load the scene and
+ * FSAPP_TEST_SCENE=<path> makes fsapp_pythonthread_start (fs/app/pythonthread.h) load the scene and
  * start its stand-in UI thread instead of the Python UI thread, so no session and no Python UI is
  * started; the host window and its GL context are created and drawn as always. The stand-in UI
- * thread runs UI frames as the Python UI does (fsapp-pythonthread.h): it creates the host window
+ * thread runs UI frames as the Python UI does (fs/app/pythonthread.h): it creates the host window
  * at its start (fsapp_main_create_window); its first UI frame creates, draws, shows and commits the
- * surfaces with the calls fsgui uses (fsapp-surface.h) and creates the adornments with fsapp's
+ * surfaces with the calls fsgui uses (fs/app/surface.h) and creates the adornments with fsapp's
  * adornment calls; and later UI frames make the scene's changes (at, below) with the same calls,
  * committing only what the scene's commit lines say, until it is stopped. It sleeps between UI
  * frames, with no timers. The GL grab writes the grabs the scene names next to the scene file, with
@@ -30,7 +30,7 @@
  *       Its position and size, and the rectangles of its move, draw and commit lines, are in its
  *       buffer pixels: at a display scale other than 1 (FSAPP_TEST_DISPLAY_SCALE), a "1 only"
  *       surface covers its device rectangle (fsapp_pixels_get_device_rectangle). The stacking
- *       options give its place in the stacking order (fsapp-stacking.h):
+ *       options give its place in the stacking order (fs/app/stacking.h):
  *         band background|normal|panel   a top-level's band (normal unless given)
  *         child <surface index>          a child of that surface (one earlier in the file)
  *         popup <surface index>          a popup of that surface (one earlier in the file)
@@ -133,7 +133,7 @@
  * Stream instructions, also in the groups of at lines, for the emulation surface's streamed content
  * (an emulation surface earlier in the file). A scene with any sets a stand-in pacer for the
  * emulation surface (from a frame hook on the host window side, as fsemu does), whose wait hook
- * carries out the frame instructions due with fsapp's calls for streamed content (fsapp-surface.h)
+ * carries out the frame instructions due with fsapp's calls for streamed content (fs/app/surface.h)
  * on the drawing side, in the first frame after the at line's swap, and returns new content after a
  * commit; otherwise it waits about a host refresh period in the frame wait and returns no new
  * content. The picture and drop instructions are carried out by a drawing hook of the scene, before
@@ -142,14 +142,16 @@
  * scene without stream instructions runs without a pacer. Not made by the stand-in UI thread.
  *
  *   frame <w> <h> crop <x> <y> <w> <h> picture <x> <y> <w> <h> <outside r g b> <top r g b>
- *         <bottom r g b> [slices <n>] [stop <k>]
+ *         <bottom r g b> [slices <n>] [stop <k>] [pattern halves|alternate] [rows <r>]
  *       A generated frame (in the content's format) with an upload region of w x h pixels, in the
  *       outside colour except the crop (inside the region), whose top half (its first h / 2 rows)
- *       and bottom half are in the top and bottom colours. Its rows are further apart than the
- *       region is wide, with pixels in another colour after each row. It is begun, uploaded in n
- *       slices of whole rows (4 by default) and committed with the crop as the source rectangle
- *       and the picture rectangle (in the emulation surface's coordinates). With stop k, only the
- *       first k slices are uploaded, and it is never committed (the next frame abandons it).
+ *       and bottom half are in the top and bottom colours, or with pattern alternate, whose rows
+ *       alternate between the top and the bottom colour (its first row in the top colour). Its
+ *       rows are further apart than the region is wide, with pixels in another colour after each
+ *       row. It is begun, uploaded in n slices of whole rows (4 by default) and committed with the
+ *       crop as the source rectangle, the picture rectangle (in the emulation surface's
+ *       coordinates) and r rows per line (1 by default). With stop k, only the first k slices are
+ *       uploaded, and it is never committed (the next frame abandons it).
  *   picture <x> <y> <w> <h>
  *       Sets the picture rectangle (in the emulation surface's coordinates) of the content shown,
  *       without a commit.
@@ -160,6 +162,44 @@
  *   resume
  *       Clears the stand-in pacer (the content is drawn again without one), and sets it again,
  *       from the scene's frame hook in the first frame after the swap.
+ *
+ * Chain instructions, for a pass chain on the emulation surface's streamed content
+ * (fs/app/chain.h). A chain description is read from the lines that build it, which may stand
+ * anywhere (in at groups or not: they only describe), and set on the emulation surface (one earlier
+ * in the file) by chain-set lines, which the stand-in UI thread carries out with fsapp's builder
+ * and set call: in the group of the at line before it, or in the first UI frame, right after it
+ * makes the scene, when it stands before the first at line.
+ *
+ *   chain-begin
+ *       Begins a chain description; the chain lines below add to it, up to the next chain-begin.
+ *   chain-pass <vertex file> <fragment file> [version <n>] [filter linear|nearest]
+ *              [scale-x <type> <value>] [scale-y <type> <value>]
+ *              [wrap border|edge|repeat|mirrored-repeat] [modulus <n>]
+ *              [format rgba8|float|srgb] [mipmap]
+ *       Adds a pass of the GLSL in the files (paths relative to the scene file, read when the
+ *       scene is), with the version for both stages (none: no version), sampling its input with
+ *       the filter (linear by default) and the wrap mode (border by default), mipmapped with
+ *       mipmap, sized per axis by a scale type, source, viewport or original with a factor or
+ *       absolute with a size in pixels (viewport 1.0 by default), with the frame count modulo the
+ *       modulus (none by default), into a framebuffer of the format (8-bit RGBA by default).
+ *   chain-parameter <value>
+ *       Adds a parameter with the value to the chain description, after the others: its index
+ *       is their number.
+ *   chain-texture <image file> [filter linear|nearest]
+ *                 [wrap border|edge|repeat|mirrored-repeat] [mipmap]
+ *       Adds a lookup texture to the chain description, after the others (its index is their
+ *       number), decoded from the image file (a path relative to the scene file, read when the
+ *       scene is, with fsapp_image_load) into 8-bit RGBA, sampled with the filter (linear by
+ *       default) and the wrap mode (border by default), mipmapped or not (not by default).
+ *   chain-bind <name> <kind> <meaning> [<texture> [<index>]]
+ *       Binds the name in the last pass's GLSL. The kind is sampler, vec2, attribute, mat4, float
+ *       or int. The meaning is texture, texture-size, input-size or tex-coord, of a texture:
+ *       source, original, or pass, prev or lookup with an index (fsapp_chain_texture_t); or
+ *       output-size, mvp, vertex-coord, colour, frame-count, frame-direction, or parameter with an
+ *       index (fsapp_chain_meaning_t).
+ *   chain-set [none]
+ *       Sets the last chain description on the emulation surface (built anew each time), or with
+ *       none removes the chain.
  *
  * A line that is not one of these stops the program with an error naming the file, the line number
  * and the line.
@@ -196,7 +236,7 @@ void fsapp_testscene_start(fsapp_testscene_t *scene);
 // One UI frame of the stand-in UI thread: the first creates the surfaces (committed whole) and the
 // adornments, and each makes the changes of the groups whose swap has been made (at) and requests
 // the next UI frame while a group is still to come. The UI thread ends the UI frame
-// (fsapp-pythonthread.cpp).
+// (fs/app/pythonthread.cpp).
 void fsapp_testscene_run_ui_frame(fsapp_testscene_t *scene);
 
 #ifdef __cplusplus

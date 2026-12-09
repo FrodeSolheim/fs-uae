@@ -7,7 +7,7 @@
 #ifndef FSAPP_FONT_H
 #define FSAPP_FONT_H
 
-#include "fsapp-config.h"
+#include "fs/app/config.h"
 
 struct fsapp_font;
 typedef struct fsapp_font fsapp_font_t;

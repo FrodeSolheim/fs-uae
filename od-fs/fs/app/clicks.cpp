@@ -1,11 +1,11 @@
 /*
- * The click count of synthetic mouse buttons (see fsapp-clicks.h), as SDL_mouse.c counts.
+ * The click count of synthetic mouse buttons (see fs/app/clicks.h), as SDL_mouse.c counts.
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsapp-clicks.h"
+#include "fs/app/clicks.h"
 
 #include <cmath>
 

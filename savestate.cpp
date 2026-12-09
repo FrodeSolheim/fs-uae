@@ -66,6 +66,10 @@
 #include "fsdb.h"
 #include "gfxboard.h"
 
+#ifdef FSUAE
+#include "uae/fs.h"
+#endif
+
 int savestate_state = 0;
 int savestate_last_save_result = -1;
 static int savestate_first_capture;
@@ -930,6 +934,9 @@ bool savestate_restore_finish(void)
 	savestate_state = 0;
 	init_hz();
 	audio_activate();
+#ifdef FSUAE
+	uae_fs_on_state_restored();
+#endif
 	return true;
 }
 

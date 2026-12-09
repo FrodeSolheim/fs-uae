@@ -1,8 +1,8 @@
 #ifndef FSEMU_MONITOR_H
 #define FSEMU_MONITOR_H
 
-#include "fsemu-config.h"
-#include "fsemu-types.h"
+#include "fs/emu/config.h"
+#include "fs/emu/types.h"
 
 #define FSEMU_MONITOR_FLAG_LEFT (1 << 0)
 #define FSEMU_MONITOR_FLAG_MIDDLE_LEFT (1 << 1)

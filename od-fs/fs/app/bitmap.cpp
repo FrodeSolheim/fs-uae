@@ -4,15 +4,15 @@
  * Copyright (c) 2025-2026 Frode Solheim
  */
 
-#include "fsapp-bitmap.h"
+#include "fs/app/bitmap.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 #include "fs/file.h"
-#include "fsapp-data.h"
+#include "fs/app/data.h"
 #include "fs/log.h"
-#include "fsapp-util.h"
+#include "fs/app/util.h"
 
 #ifdef SDLMAME_SDL2
 // Hack for MAME, which includes its own png.h

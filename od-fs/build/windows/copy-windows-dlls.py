@@ -12,6 +12,9 @@ which FS-UAE does not use (and some would pull in Tcl/Tk and ncurses): the exten
 dist purge list (od-fs/build/dist/assemble.sh), which dists leave out, including CPython's test and
 example extension modules.
 
+Some DLLs load others by name (LoadLibrary) instead of importing them, which objdump cannot see:
+those in LOADED_BY_NAME are copied with the DLL that loads them, as if it imported them.
+
 Used by the Windows dist (od-fs/build/dist/assemble.sh) and the development build layout
 (od-fs/build/windows/dev_layout.py, which imports it).
 """
@@ -32,6 +35,14 @@ IGNORED_PYTHON_MODULES = [
     "_ctypes_test",
 ]
 IGNORED_PYTHON_MODULE_PREFIXES = ("_test", "xx", "_xx")
+
+# The DLLs a DLL loads by name (lower case) that FS-UAE needs: MSYS2's SDL3_image loads an image
+# library when it first decodes such a file. JPEG and PNG are the formats of shader presets' lookup
+# textures (FreeType imports libpng anyway); FS-UAE needs none of the others (AVIF, JPEG XL, TIFF,
+# WebP).
+LOADED_BY_NAME = {
+    "sdl3_image.dll": ["libjpeg-8.dll", "libpng16-16.dll"],
+}
 
 
 def find_objdump() -> str:
@@ -71,7 +82,8 @@ def copy_dlls(prefix: str, dest_dir: str, binaries: list[str]) -> None:
     needed: set[str] = set()
     while queue:
         path = queue.pop()
-        for dll in dependencies(objdump, path):
+        loaded = LOADED_BY_NAME.get(os.path.basename(path).lower(), [])
+        for dll in dependencies(objdump, path) + loaded:
             key = dll.lower()
             if key in seen:
                 continue

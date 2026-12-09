@@ -1,5 +1,5 @@
 /*
- * The floppy commands and their outcomes (see fsuae-floppy.h).
+ * The floppy commands and their outcomes (see fs/uae/floppy.h).
  *
  * Each drive has at most one request queued (its path set in changed_prefs, the insertion not
  * begun yet) and one waiting (its insertion begun in the disk code). The disk code reports where an
@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsuae-floppy.h"
+#include "fs/uae/floppy.h"
 
 #include <SDL3/SDL.h>
 
@@ -32,7 +32,7 @@
 #include "options.h"
 #include "uae/fs.h"
 
-#include "fsuae-report.h"
+#include "fs/uae/report.h"
 
 namespace
 {

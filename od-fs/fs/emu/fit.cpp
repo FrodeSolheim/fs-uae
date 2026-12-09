@@ -1,11 +1,11 @@
 /*
- * The picture's fit into the emulation surface (fsemu-fit.h).
+ * The picture's fit into the emulation surface (fs/emu/fit.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsemu-fit.h"
+#include "fs/emu/fit.h"
 
 #include <math.h>
 

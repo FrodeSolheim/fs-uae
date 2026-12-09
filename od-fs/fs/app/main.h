@@ -15,8 +15,8 @@ extern "C" {
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "fsapp-channel.h"
-#include "fsapp-window.h"
+#include "fs/app/channel.h"
+#include "fs/app/window.h"
 
 extern uint32_t SDL_EVENT_FSAPP_WINDOW;
 extern uint32_t SDL_EVENT_FSAPP_CUSTOM;
@@ -30,7 +30,7 @@ bool fsapp_main_init(int argc, char *argv[], int *error);
 bool fsapp_main_install_python_log(void);
 
 // fsapp's handling of an event the shortcut registry did not consume (window operations, quitting),
-// after routing (fsapp-input.h), and its raw copy for the UI thread when copy_for_ui is set.
+// after routing (fs/app/input.h), and its raw copy for the UI thread when copy_for_ui is set.
 void fsapp_main_handle_event(SDL_Event *event, bool copy_for_ui);
 
 void fsapp_main_handle_dialog_result(void);
@@ -42,22 +42,22 @@ void fsapp_main_handle_dialog_result(void);
 // the new SDL_SystemTheme as intdata, when it differs from the one before.
 #define FSAPP_SYSTEM_THEME_CHANGED_EVENT "FSAPP_SYSTEM_THEME_CHANGED"
 
-// A test aid (FSAPP_TEST_INPUT's theme item, fsapp-testaids.h): from now on, the system's theme is
+// A test aid (FSAPP_TEST_INPUT's theme item, fs/app/testaids.h): from now on, the system's theme is
 // this one instead of SDL's. Any thread; it takes effect with the next
 // SDL_EVENT_SYSTEM_THEME_CHANGED, which the caller pushes.
 void fsapp_main_set_test_system_theme(SDL_SystemTheme theme);
 
 // Shortcuts: keys (with modifiers) of the program's, looked up in fsapp's shortcut registry
-// (fsapp-shortcuts.h has the rules) for each key event before anything else sees it. The key events
-// of a shortcut are consumed: they reach neither routing (fsapp-input.h), the event hooks (the
-// Amiga), fsapp's handling nor the copy for the UI thread. fsapp registers F11 and Mod+F
+// (fs/app/shortcuts.h has the rules) for each key event before anything else sees it. The key
+// events of a shortcut are consumed: they reach neither routing (fs/app/input.h), the event hooks
+// (the Amiga), fsapp's handling nor the copy for the UI thread. fsapp registers F11 and Mod+F
 // (fullscreen), Mod+G (the input grab, fsapp_input_toggle_grab) and Mod+Q (quit); Python code
 // registers with _fsapp.register_shortcut, whose callback runs on the UI thread in its next UI
 // frame.
 
 // Mod, the modifier of the program's shortcuts: Left Alt, or Left GUI (Cmd) on macOS. The modifier
 // key itself is no shortcut; routing keeps it, and the keys pressed while it is held, from the
-// Amiga (fsapp-routing.h).
+// Amiga (fs/app/routing.h).
 SDL_Keymod fsapp_main_get_shortcut_mod(void);
 
 // The key of Mod: SDL_SCANCODE_LALT, or SDL_SCANCODE_LGUI on macOS.
@@ -79,7 +79,7 @@ int fsapp_main_register_shortcut(SDL_Keycode key, SDL_Keymod modifiers,
 // false for any other event. Host window side, before the event hooks.
 bool fsapp_main_handle_shortcut_event(const SDL_Event *event);
 
-// The menu input (Guide, or Start and Select together; fsapp-input.h) while the emulation has the
+// The menu input (Guide, or Start and Select together; fs/app/input.h) while the emulation has the
 // input: queues the callback registered with _fsapp.register_menu_input for the UI thread's next UI
 // frame, with the shortcuts' callbacks, and returns true; returns false and does nothing if none is
 // registered. The callback is registered once, and never unregistered. Host window side.
@@ -120,10 +120,10 @@ fsapp_window_t *fsapp_main_create_window(const char *title, int width, int heigh
 void fsapp_main_set_window_background_color(fsapp_window_t *window, SDL_Color color);
 
 // The host window's background colour, set from the UI (the colour the compositor clears with).
-// Call on the main loop's host window side (fsapp-mainthread.h), once the host window exists.
+// Call on the main loop's host window side (fs/app/mainthread.h), once the host window exists.
 SDL_Color fsapp_main_get_background_color(void);
 
-// Sets the dots drawn on the host window's background colour (fsapp-window.h; none with spacing 0,
+// Sets the dots drawn on the host window's background colour (fs/app/window.h; none with spacing 0,
 // as at the start), and wakes the main loop when they change. Called on the UI thread (_fsapp's
 // set_window_background_dots does the same).
 void fsapp_main_set_window_background_dots(fsapp_window_t *window,
@@ -141,7 +141,7 @@ void fsapp_main_set_relative_mouse(bool relative_mouse);
 
 // The host window's size in window coordinates, for host window operations (SDL's own unit), and
 // its size in pixels, which surfaces and layout are in. They differ with high pixel density. Call
-// on the main loop's host window side (fsapp-mainthread.h), once the host window exists; the
+// on the main loop's host window side (fs/app/mainthread.h), once the host window exists; the
 // drawing side has them in the frame's snapshot.
 void fsapp_main_get_window_size(int *width, int *height);
 void fsapp_main_get_window_size_in_pixels(int *width, int *height);

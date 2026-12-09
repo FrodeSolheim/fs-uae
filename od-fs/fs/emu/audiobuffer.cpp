@@ -1,10 +1,10 @@
 #define FSEMU_INTERNAL
-#include "fsemu-audiobuffer.h"
+#include "fs/emu/audiobuffer.h"
 
-#include "fsapp-time.h"
+#include "fs/app/time.h"
 #include "fs/trace.h"
-#include "fsemu-audio.h"
-#include "fsemu-frame.h"
+#include "fs/emu/audio.h"
+#include "fs/emu/frame.h"
 
 // The size of the audio ring buffer: about 740 ms at 44.1 kHz, far above the ceiling (4 × the
 // target audio buffer level).

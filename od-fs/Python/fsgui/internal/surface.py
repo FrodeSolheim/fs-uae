@@ -24,7 +24,7 @@ class Surface:
         return self.handle.size
 
     def resize(self, size: tuple[int, int]) -> None:
-        self.handle.resize(*size)
+        self.handle.resize(size)
 
     def canvas(self) -> Canvas:
         """A new canvas for drawing in the surface's buffer (take a new one after a resize)."""

@@ -3,10 +3,10 @@
 
 #include <stdbool.h>
 
-#include "fsapp-refable.h"
-#include "fsemu-common.h"
-#include "fsemu-keyboard.h"
-#include "fsemu-types.h"
+#include "fs/app/refable.h"
+#include "fs/emu/common.h"
+#include "fs/emu/keyboard.h"
+#include "fs/emu/types.h"
 
 #ifdef __cplusplus
 extern "C" {

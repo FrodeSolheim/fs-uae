@@ -1,6 +1,6 @@
 /*
  * Whether the emulation follows the host vertical blank with vsync on, decided with hysteresis.
- * Kept apart from fsemu-frame.cpp, which decides it once per frame, so that it can be tested alone
+ * Kept apart from fs/emu/frame.cpp, which decides it once per frame, so that it can be tested alone
  * (od-fs/tests/fsemu).
  *
  * Copyright (c) 2026 Frode Solheim

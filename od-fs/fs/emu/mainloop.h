@@ -1,9 +1,9 @@
 /*
  * fsemu's part of fsapp's main loop: the emulation surface, fsemu's hooks and its pacer.
  *
- * The emulation surface has streamed content (fsapp-surface.h, "Streamed content"). fsemu's pacer
+ * The emulation surface has streamed content (fs/app/surface.h, "Streamed content"). fsemu's pacer
  * paces the main loop by the emulated frames: its wait hook takes in their slices and commits each
- * whole frame to fsapp (fsemu-video.h). fsemu's drawing hook refits the picture rectangle to the
+ * whole frame to fsapp (fs/emu/video.h). fsemu's drawing hook refits the picture rectangle to the
  * surface's rectangle in every frame, also while paused, and drops the content when the session
  * has stopped. fsapp draws the content, and what is behind the surface shows in the bars around
  * it; fsemu makes no GL calls.
@@ -20,28 +20,29 @@ extern "C" {
 
 #include <SDL3/SDL.h>
 
-#include "fsemu-slotplanner.h"
+#include "fs/emu/slotplanner.h"
 
 struct fsapp_surface;
 
 // Create the emulation surface (with streamed content: the emulated frames, which fsemu's pacer
-// takes in and commits; focusable, and fsapp's emulation surface, fsapp-input.h) and register
+// takes in and commits; focusable, and fsapp's emulation surface, fs/app/input.h) and register
 // fsemu's shortcuts and its hooks with fsapp's main loop: its event hook (below), frame hook (input
-// reconfiguration, setting or clearing fsemu's pacer, and telling fsapp whether a session runs),
-// drawing hook (the video setup at the drawing side's first frame, and the picture's fit in every
-// frame) and display hook. fsemu's pacer paces the main loop by the emulated frames: it is set from
-// the session's first emulated frame until pause or the session's end, and again on resume
-// (fsemu_mainloop_set_session and _set_paused); otherwise the main loop runs without a pacer. Call
-// on the main thread before the UI thread starts and before the program registers its own hooks.
+// reconfiguration, setting or clearing fsemu's pacer, and enabling click-to-grab while a session
+// runs), drawing hook (the video setup at the drawing side's first frame, and the picture's fit in
+// every frame) and display hook. fsemu's pacer paces the main loop by the emulated frames: it is
+// set from the session's first emulated frame until pause or the session's end, and again on
+// resume (fsemu_mainloop_set_session and _set_paused); otherwise the main loop runs without a
+// pacer. Call on the main thread before the UI thread starts and before the program registers its
+// own hooks.
 //
-// The event hook gets only the input that fsapp's routing gives the emulation (fsapp-input.h):
+// The event hook gets only the input that fsapp's routing gives the emulation (fs/app/input.h):
 // keys and gamepad buttons and axes while the emulation surface has keyboard focus or the input
-// grab is applied, mouse input while the grab is applied and the click on the Amiga that turns it
-// on (fsemu tells fsapp whether a session runs, for it), each release where its press went;
-// and every hotplug event (keyboards, mice, joysticks and gamepads added or removed). It is not
-// called for shortcuts, for the menu input (Guide, or Start and Select together: Start pressed
-// first reaches it, and gets a release made by fsapp when Select completes the chord), for input
-// that goes to a UI surface or nowhere, or for other events.
+// grab is applied, mouse input while the grab is applied, each release where its press went; and
+// every hotplug event (keyboards, mice, joysticks and gamepads added or removed). It is not called
+// for the press that turns the grab on (the click on the Amiga, with click-to-grab enabled while a
+// session runs) or its release, for shortcuts, for the menu input (Guide, or Start and Select
+// together: Start pressed first reaches it, and gets a release made by fsapp when Select completes
+// the chord), for input that goes to a UI surface or nowhere, or for other events.
 void fsemu_mainloop_init(void);
 
 // True once fsemu's video is initialised, which its drawing hook does at the main loop's first
@@ -83,7 +84,7 @@ void fsemu_mainloop_on_following_changed(void);
 void fsemu_mainloop_restart_slot_timing(void);
 
 // The slot timing the main thread publishes for the emulation thread's slot planner
-// (fsemu-slotplanner.h) after each swap: a consistent copy of the prediction the slots are planned
+// (fs/emu/slotplanner.h) after each swap: a consistent copy of the prediction the slots are planned
 // from (the predicted host vertical blank, its interval and its observations, kept plannable
 // through the prediction's own restarts by fsemu_slotplanner_follow_prediction, with the
 // compositor's lead the swap deadlines are planned that much before it), and the slot
@@ -93,7 +94,7 @@ void fsemu_mainloop_restart_slot_timing(void);
 // (fsemu_mainloop_restart_slot_timing). Thread safe.
 bool fsemu_mainloop_get_slot_timing(fsemu_slotplanner_prediction_t *prediction, int64_t *margin_ns);
 
-// The predicted host vertical blank (fsemu-verticalblank.h), fed from the frame records with vsync
+// The predicted host vertical blank (fs/emu/verticalblank.h), fed from the frame records with vsync
 // on (their swap returns, and the presentations they report), in nanoseconds: the predicted one at
 // or after at_or_after_ns (0 when there is no prediction), the refresh interval it predicts with
 // (0 when there is none), whether it has settled, and whether it is steady (true before there is a

@@ -1,29 +1,29 @@
 #define FSEMU_INTERNAL
-#include "fsemu-frame.h"
+#include "fs/emu/frame.h"
 
 #include <stdio.h>
 
-#include "fsapp-events.h"
-#include "fsapp-time.h"
+#include "fs/app/events.h"
+#include "fs/app/time.h"
 #include "fs/trace.h"
-#include "fsapp-util.h"
-#include "fsemu-action.h"
-#include "fsemu-audio.h"
-#include "fsemu-automation.h"
-#include "fsemu-control.h"
-#include "fsemu-emuthread.h"
-#include "fsemu-follow.h"
-#include "fsemu-frameinfo.h"
-#include "fsemu-input.h"
-#include "fsemu-mainloop.h"
-#include "fsemu-module.h"
-#include "fsemu-option.h"
-#include "fsemu-perfgui.h"
-#include "fsemu-quit.h"
-#include "fsemu-recording.h"
-#include "fsemu-slotplanner.h"
-#include "fsemu-stripe.h"
-#include "fsemu-video.h"
+#include "fs/app/util.h"
+#include "fs/emu/action.h"
+#include "fs/emu/audio.h"
+#include "fs/emu/automation.h"
+#include "fs/emu/control.h"
+#include "fs/emu/emuthread.h"
+#include "fs/emu/follow.h"
+#include "fs/emu/frameinfo.h"
+#include "fs/emu/input.h"
+#include "fs/emu/mainloop.h"
+#include "fs/emu/module.h"
+#include "fs/emu/option.h"
+#include "fs/emu/perfgui.h"
+#include "fs/emu/quit.h"
+#include "fs/emu/recording.h"
+#include "fs/emu/slotplanner.h"
+#include "fs/emu/stripe.h"
+#include "fs/emu/video.h"
 
 #include <atomic>
 #include <math.h>
@@ -670,7 +670,7 @@ static void fsemu_frame_update_timing_vsync_based(int frame_number, double hz,
     fsemu_frame_epoch_ns = fsemu_frame_planned_start_ns;
 }
 
-// With vsync on, whether the emulation follows the host vertical blank (fsemu-follow.h), as last
+// With vsync on, whether the emulation follows the host vertical blank (fs/emu/follow.h), as last
 // decided; it follows until the host refresh rate is measured. Written by the emulation thread,
 // read by any thread (the main loop's pacer). Relaxed: the main loop is told of a change
 // (fsemu_mainloop_on_following_changed) after it is stored, and a stale value only lasts a frame.
@@ -953,7 +953,7 @@ static void fsemu_frame_wait_until_frame_start_vsync(int frame_number)
 }
 
 // While the emulation follows the host vertical blank: plans the frame's slot with the slot planner
-// (fsemu-slotplanner.h), once the predicted host vertical blank that the main thread publishes
+// (fs/emu/slotplanner.h), once the predicted host vertical blank that the main thread publishes
 // (fsemu_mainloop_get_slot_timing) has enough observations, and spins until its planned start. The
 // emulation thread does not wait for the main thread: the planned start, the slot end and the swap
 // deadline come from the prediction alone, so a late swap does not move them. The swap deadline and

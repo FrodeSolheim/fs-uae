@@ -1,6 +1,6 @@
 /*
  * The stripe recorder: what the emulation thread does along the real timeline, recorded per
- * emulated frame as the spans of the performance graph's background stripe (fsemu-graphrows.h),
+ * emulated frame as the spans of the performance graph's background stripe (fs/emu/graphrows.h),
  * with the frame's emulation done.
  *
  * The emulation thread's hooks (the frame's start, the start gate, the line waits, the extra CPU

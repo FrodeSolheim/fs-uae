@@ -5,8 +5,8 @@
  *
  * A pure unit with no SDL, clock, thread or other module, so that its tests (od-fs/tests/fsapp)
  * compile its source file alone. The caller passes the applied surfaces in the stacking order
- * (fsapp-stacking.h) with each event, and runs the shortcut registry (fsapp-shortcuts.h) and the
- * menu input recogniser (fsapp-navigation.h) first, passing on their answers.
+ * (fs/app/stacking.h) with each event, and runs the shortcut registry (fs/app/shortcuts.h) and the
+ * menu input recogniser (fs/app/navigation.h) first, passing on their answers.
  *
  * The rules:
  *
@@ -55,11 +55,12 @@
  *   focuses (it is for the focused tree, as the Amiga's menus are), on the emulation surface too,
  *   and does not grab. A press of the middle button lets go of the grab when it is applied (it
  *   never turns it on), and goes nowhere, nor does its release. A left press without the grab, on
- *   the emulation surface: with a session, focuses its tree and, when that makes the emulation
- *   surface the key target, turns the grab on (the click on the Amiga); without a session, it
- *   focuses its tree and goes to it. A press that applies the grab (the click on the Amiga, or one
- *   whose focus applies a suspended grab again) is consumed, with its release: it reaches neither
- *   the Amiga, whose pointer is not where the user aimed, nor the surface.
+ *   the emulation surface: with click-to-grab enabled (click_grabs), focuses its tree and, when
+ *   that makes the emulation surface the key target, turns the grab on (the click on the Amiga);
+ *   with it disabled, it focuses its tree and goes to it, unless that focus applies a suspended
+ *   grab again. A press that applies the grab (the click on the Amiga, or one whose focus applies
+ *   a suspended grab again) is consumed, with its release: it reaches neither the Amiga, whose
+ *   pointer is not where the user aimed, nor the surface.
  * - While any popup is open (shown, so not while its tree is hidden), a press (any button, the
  *   middle one too) without the grab applied outside every open popup is the outside click: it is
  *   consumed (no surface gets it, nothing is raised or focused, the grab is not toggled), its
@@ -104,7 +105,7 @@ typedef struct fsapp_routing_surface {
     // Identifies the surface (never NULL); routing never dereferences it.
     const void *id;
     fsapp_routing_rectangle_t rectangle;
-    // Whether it is shown: it and all its ancestors are visible (fsapp-stacking.h).
+    // Whether it is shown: it and all its ancestors are visible (fs/app/stacking.h).
     bool visible;
     bool focusable;
     // Whether its role takes pointer input (an overlay does not). A hidden surface or one with an
@@ -131,8 +132,9 @@ typedef struct fsapp_routing_input {
     int surface_count;
     // The emulation surface's id, or NULL for none.
     const void *emulation_surface;
-    // Whether a session runs (set by fsemu): a click on the Amiga grabs only then.
-    bool session;
+    // Click-to-grab: whether a left press on the emulation surface may turn the grab on (the click
+    // on the Amiga).
+    bool click_grabs;
 } fsapp_routing_input_t;
 
 typedef enum fsapp_routing_event_kind {

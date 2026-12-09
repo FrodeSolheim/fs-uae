@@ -103,7 +103,7 @@ case "$FSUAE_VERSION" in
 esac
 
 # The build's identity, which FS-UAE logs in the build header at the top of FS-UAE.log.txt (see
-# od-fs/fsuae/fsuae-buildinfo.cpp), and shows in the About window (the version and origin).
+# od-fs/fs/uae/buildinfo.cpp), and shows in the About window (the version and origin).
 # They go into od-fs/fsuae-build.h, not config.h, so that configuring again (with a new version
 # after a commit, and a new build date) only rebuilds the file that uses them.
 #
@@ -239,7 +239,7 @@ DIS_FEATURE([STATIC_BUILD], [static], [static], [static build (works on Windows)
 AS_IF([test "x$enable_static" = xyes], [PKG_CONFIG="$PKG_CONFIG --static"])
 
 # The dist layout: FS-UAE finds its Python code, Python standard library, resources and plugins in
-# folders relative to its executable, as a dist has them (od-fs/fsuae/fsuae-path.cpp).
+# folders relative to its executable, as a dist has them (od-fs/fs/uae/path.cpp).
 # od-fs/configure (every development build) and the dist build (od-fs/build/dist/build.sh) turn it
 # on. Off by default, so that a plain "./configure && make install" (Linux distributions, make
 # distcheck) gets the system install layout: <bindir>/../share/<share dir name>, where
@@ -252,7 +252,7 @@ DIS_FEATURE([DIST_LAYOUT], [dist_layout], [dist-layout],
 # Host triplet in the form the dists use for Libs/<triplet> and their archive names (the same names
 # as od-fs/build/triplet.sh gives): config.sub's canonical $host has a vendor part on Linux
 # (x86_64-pc-linux-gnu), turns arm64 into aarch64 and adds a version to darwin. FS-UAE uses it to
-# find its Python home in the dist layout (Libs/<triplet>, fsuae-path.cpp), and the dist scripts
+# find its Python home in the dist layout (Libs/<triplet>, fs/uae/path.cpp), and the dist scripts
 # read it from the configured build (HOST_TRIPLET in the Makefile). Other hosts keep $host.
 # REVIEW: The arm-linux-gnueabihf and darwin mappings are untested (no 32-bit ARM build yet, not
 # run on a Mac; native configures on a Mac add a Darwin version, e.g. aarch64-apple-darwin23.1.0).
@@ -545,7 +545,7 @@ AC_CHECK_LIB([winmm], [main])
 AC_CHECK_LIB([ws2_32], [main])
 AC_CHECK_LIB([gdi32], [main])
 AC_CHECK_LIB([iphlpapi], [main])
-# The known folders (SHGetKnownFolderPath, FOLDERID_*) in od-fs/fsuae/fsuae-directories.c.
+# The known folders (SHGetKnownFolderPath, FOLDERID_*) in od-fs/fs/uae/directories.c.
 AC_CHECK_LIB([shell32], [main])
 AC_CHECK_LIB([ole32], [main])
 AC_CHECK_LIB([uuid], [main])
@@ -643,7 +643,7 @@ AC_SUBST([PDB_LDFLAGS])
 # od-fs/build/env/packages/sentry-native) from the prefix DIR, with its helper DIR/bin/sentry-crash,
 # which make copies next to the executable. Off by default; od-fs/configure turns a --with-sentry
 # without DIR into --with-sentry=<the env prefix>. The SDK is started only in a build with a DSN
-# (--with-sentry-dsn), which only the official dist runs give; see od-fs/fsuae/fsuae-crashreporter.h.
+# (--with-sentry-dsn), which only the official dist runs give; see od-fs/fs/uae/crashreporter.h.
 # The libraries are linked by path, so that the prefix's other libraries are not linked instead of
 # the system's.
 AC_ARG_WITH([sentry], [AS_HELP_STRING([--with-sentry=DIR],

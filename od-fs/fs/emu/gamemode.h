@@ -1,7 +1,7 @@
 #ifndef FSEMU_GAMEMODE_H
 #define FSEMU_GAMEMODE_H
 
-#include "fsemu-common.h"
+#include "fs/emu/common.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -52,7 +52,7 @@ These are created when they are first used:
 - `Cache` (`cache_dir`): files FS-UAE can delete and recreate without loss of data.
 - `Screenshots`: the screenshots you take (below), created when you take the first one.
 
-FS-UAE also looks for Kickstart ROMs in a `Kickstarts` folder in the base folder, as FS-UAE 3 and FS-UAE Launcher keep them, but never creates it (see [Kickstart ROMs](Kickstart%20ROMs.md)). Each folder is found by its name, whatever its case (`roms` works too). Your other folders, such as `Floppies` or `Hard Drives`, are your own: the file requesters start in the base folder the first time, so they are one step away.
+FS-UAE also looks for Kickstart ROMs in a `Kickstarts` folder in the base folder, as FS-UAE 3 and FS-UAE Launcher keep them, but never creates it (see [Kickstart ROMs](Kickstart%20ROMs.md)). It looks for shader presets in a `Shaders` folder in the base folder too, after the configuration's own folder, and never creates that either (see [Shaders](Shaders.md)). Each folder is found by its name, whatever its case (`roms` works too). Your other folders, such as `Floppies` or `Hard Drives`, are your own: the file requesters start in the base folder the first time, so they are one step away.
 
 The settings file is `Settings.ini` in the base folder. If there is none, but there is a `Data/Settings.ini` (FS-UAE Launcher's), FS-UAE uses that one, so the two share their settings.
 

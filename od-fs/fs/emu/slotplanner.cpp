@@ -1,11 +1,11 @@
 /*
- * The slot planner (see fsemu-slotplanner.h).
+ * The slot planner (see fs/emu/slotplanner.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsemu-slotplanner.h"
+#include "fs/emu/slotplanner.h"
 
 #include <math.h>
 #include <stddef.h>

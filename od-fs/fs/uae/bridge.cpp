@@ -1,12 +1,12 @@
-#include "fsuae-bridge.h"
+#include "fs/uae/bridge.h"
 
 #include <SDL3/SDL.h>
 #include <stdlib.h>
 #include <uae/uae.h>
 
-#include "fsemu-audio.h"
-#include "fsuae-events.h"
-#include "fsuae-init.h"
+#include "fs/emu/audio.h"
+#include "fs/uae/events.h"
+#include "fs/uae/init.h"
 #include "libuae.h"
 
 static void fsuae_bridge_gui_message(const char *message)

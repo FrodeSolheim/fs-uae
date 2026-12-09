@@ -1,16 +1,16 @@
 /*
- * Presentation feedback (see fsapp-presentation.h): the backend for SDL's video driver, and the
+ * Presentation feedback (see fs/app/presentation.h): the backend for SDL's video driver, and the
  * presentations and display refreshes reported, until they are taken.
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsapp-presentation.h"
+#include "fs/app/presentation.h"
 
 #include <time.h>
 
-#include "fsapp-presentation-backend.h"
+#include "fs/app/presentation-backend.h"
 
 // How many presentations, and display refreshes, can wait to be taken; when it is full, the oldest
 // is dropped.

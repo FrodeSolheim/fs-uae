@@ -1,5 +1,5 @@
 """Whether this build reports crashes: a reporting build is configured with the crash reporter
-(--with-sentry) and a DSN, which only official builds are (od-fs/fsuae/fsuae-crashreporter.h).
+(--with-sentry) and a DSN, which only official builds are (od-fs/fs/uae/crashreporter.h).
 Other builds send no crash reports and make no network connections."""
 
 import _fsuae_main

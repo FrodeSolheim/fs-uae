@@ -2,8 +2,8 @@
 #define FSEMU_AUDIO_H
 
 #include "fs/log.h"
-#include "fsemu-common.h"
-#include "fsemu-types.h"
+#include "fs/emu/common.h"
+#include "fs/emu/types.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -35,7 +35,7 @@ typedef struct {
     // The audio buffer level's average over recent frames (ns).
     int64_t avg_latency_ns;
     int min_buffer_bytes;
-    // The audio rate adjustment's parts for the frame (fsemu-audiorate.h), in ppb, and whether the
+    // The audio rate adjustment's parts for the frame (fs/emu/audiorate.h), in ppb, and whether the
     // controller was frozen.
     int rate_feed_forward_ppb;
     int drift_correction_ppb;
@@ -93,7 +93,7 @@ int64_t fsemu_audio_get_latency_ns(void);
 // the emulated frame. Set by the emulation thread before fsemu_frame_end.
 void fsemu_audio_set_pending_bytes(int bytes);
 
-// The audio rate adjustment for the current emulated frame (fsemu-audiorate.h): the factor to
+// The audio rate adjustment for the current emulated frame (fs/emu/audiorate.h): the factor to
 // apply to the emulator's sample clock, whose sample interval is the nominal one divided by
 // (1 + adjustment). Computed at the frame's start from the audio buffer level measured at the end
 // of the frame before. Emulation thread.

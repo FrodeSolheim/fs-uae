@@ -42,7 +42,7 @@ MEMORY_DUMP_SUFFIX = ".dmp"
 SEND_MARKER_SUFFIX = ".send"
 
 # The SDK's database in the cache directory (FSUAE_CRASHREPORTER_DATABASE_NAME in
-# od-fs/fsuae/fsuae-crashreporter.h), and the folder in it where the SDK's helper leaves a crash's
+# od-fs/fs/uae/crashreporter.h), and the folder in it where the SDK's helper leaves a crash's
 # envelope and memory dump, <event id>.envelope and <event id>.dmp.
 SDK_DATABASE_NAME = "sentry-native"
 SDK_CACHE_FOLDER = "cache"

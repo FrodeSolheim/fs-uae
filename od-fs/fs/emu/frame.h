@@ -3,8 +3,8 @@
 
 #include <stdint.h>
 
-#include "fsapp-time.h"
-#include "fsemu-config.h"
+#include "fs/app/time.h"
+#include "fs/emu/config.h"
 
 // FIXME: Check / define order of
 // - fsemu_frame_end
@@ -35,8 +35,8 @@ bool fsemu_frame_warping(void);
 // emulation thread before fsemu_frame_start, which takes it into account.
 void fsemu_frame_set_core_warping(bool warping);
 
-// With vsync on, whether the emulation follows the host vertical blank (fsemu-follow.h), as decided
-// at the start of the last frame (true before the first). Any thread.
+// With vsync on, whether the emulation follows the host vertical blank (fs/emu/follow.h), as
+// decided at the start of the last frame (true before the first). Any thread.
 bool fsemu_frame_is_following_host_vertical_blank(void);
 
 // Whether the slots are whole-frame slots while following the host vertical blank (the default;
@@ -93,7 +93,7 @@ void fsemu_frame_start(double hz);
 
 // The emulation session has ended (its last frame has been posted, or it ended before its first):
 // fsemu's pacer is told so, the frames it left in the video queue are dropped, and the UI thread
-// gets the app event FSEMU_FRAME_SESSION_ENDED_EVENT (fsapp-events.h; Python's
+// gets the app event FSEMU_FRAME_SESSION_ENDED_EVENT (fs/app/events.h; Python's
 // fsemu.SESSION_ENDED_EVENT). A session that starts after it (FS-UAE's stop command) starts as the
 // first did, at frame number 0. Called on the emulation thread.
 void fsemu_frame_on_session_ended(void);

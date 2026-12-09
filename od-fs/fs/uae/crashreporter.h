@@ -1,7 +1,7 @@
 /*
  * The crash reporter: sentry-native, in builds configured with --with-sentry and a DSN
  * (FSUAE_WITH_SENTRY and FSUAE_SENTRY_DSN in configure.ac). Every call to the SDK is in
- * fsuae-crashreporter.cpp, so that changing the SDK or its backend touches that file only.
+ * fs/uae/crashreporter.cpp, so that changing the SDK or its backend touches that file only.
  *
  * The SDK holds every report on disk: its consent is required and never given, so it sends
  * nothing, and with its native backend the helper executable (sentry-crash, next to the real

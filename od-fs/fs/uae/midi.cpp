@@ -1,11 +1,11 @@
 /*
- * The built-in MT-32 and CM-32L emulation's session warning, and its test aid (see fsuae-midi.h).
+ * The built-in MT-32 and CM-32L emulation's session warning, and its test aid (see fs/uae/midi.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsuae-midi.h"
+#include "fs/uae/midi.h"
 
 #include <SDL3/SDL.h>
 
@@ -21,7 +21,7 @@
 #include "uae.h"
 #include "uae/fs.h"
 
-#include "fsuae-report.h"
+#include "fs/uae/report.h"
 
 // The rate a game sets the serial port to for MIDI (serial.cpp passes it to setbaud as the
 // original rate).

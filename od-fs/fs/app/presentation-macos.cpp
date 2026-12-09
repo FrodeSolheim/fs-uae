@@ -1,5 +1,5 @@
 /*
- * The display's refreshes on macOS (see fsapp-presentation.h and fsapp-presentation-backend.h),
+ * The display's refreshes on macOS (see fs/app/presentation.h and fs/app/presentation-backend.h),
  * from CVDisplayLink.
  *
  * macOS reports no presentation for OpenGL: neither NSOpenGLContext nor CGL says when a swap was
@@ -23,7 +23,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsapp-presentation-backend.h"
+#include "fs/app/presentation-backend.h"
 
 #ifdef __APPLE__
 #define FSAPP_PRESENTATION_MACOS

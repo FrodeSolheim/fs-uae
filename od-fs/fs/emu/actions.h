@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#include "fsemu-action.h"
+#include "fs/emu/action.h"
 
 #ifdef __cplusplus
 extern "C" {

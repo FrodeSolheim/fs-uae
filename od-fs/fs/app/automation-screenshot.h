@@ -1,5 +1,5 @@
 /*
- * The automation channel's screenshot command (fsapp-automation.h): the composited window at the
+ * The automation channel's screenshot command (fs/app/automation.h): the composited window at the
  * next swap, written as PNG, with the swap and the frame number of the emulated frame it shows. See
  * od-fs/Docs/Development/Automation channel.md.
  *

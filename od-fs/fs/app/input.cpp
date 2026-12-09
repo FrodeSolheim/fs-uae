@@ -1,25 +1,26 @@
 /*
- * Input on the host window side (fsapp-input.h, which describes it).
+ * Input on the host window side (fs/app/input.h, which describes it).
  *
  * Copyright (c) 2026 Frode Solheim
  */
 
-#include "fsapp-input.h"
-
 #include <Python.h>
+
+#include "fs/app/input.h"
+
 #include <SDL3/SDL.h>
 
 #include <string>
 #include <vector>
 
-#include "fsapp-events.h"
-#include "fsapp-frame.h"
-#include "fsapp-main.h"
-#include "fsapp-mainthread.h"
-#include "fsapp-navigation.h"
-#include "fsapp-pythonthread.h"
-#include "fsapp-routing.h"
-#include "fsapp-surface.h"
+#include "fs/app/events.h"
+#include "fs/app/frame.h"
+#include "fs/app/main.h"
+#include "fs/app/mainthread.h"
+#include "fs/app/navigation.h"
+#include "fs/app/pythonthread.h"
+#include "fs/app/routing.h"
+#include "fs/app/surface.h"
 
 namespace
 {
@@ -75,7 +76,8 @@ static struct {
     // The navigation mapper and the menu input recogniser.
     fsapp_navigation_t *navigation;
     fsapp_surface_t *emulation_surface;
-    bool session;
+    // Click-to-grab for the emulation surface (fsapp_input_set_click_grabs).
+    bool click_grabs;
     // Whether SDL's text input is on for the host window.
     bool text_input;
     // The text input area given to SDL while text input is on (window coordinates), and the
@@ -136,10 +138,10 @@ const void *fsapp_input_get_key_target(void)
     return fsapp_routing_get_key_target(get_routing());
 }
 
-void fsapp_input_set_session(bool session)
+void fsapp_input_set_click_grabs(bool click_grabs)
 {
     FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE();
-    fsapp_input.session = session;
+    fsapp_input.click_grabs = click_grabs;
 }
 
 // Moves the pending motion of the surface (NULL: the host window's handler) to the queue. Under the
@@ -372,7 +374,7 @@ static void route(const fsapp_routing_event_t *event, fsapp_routing_result_t *re
     fsapp_routing_input_t input = {};
     input.surfaces = fsapp_surface_get_routing_surfaces(&input.surface_count);
     input.emulation_surface = fsapp_input.emulation_surface;
-    input.session = fsapp_input.session;
+    input.click_grabs = fsapp_input.click_grabs;
     bool grab_wanted = fsapp_routing_is_grab_wanted(routing);
     const void *key_target = fsapp_routing_get_key_target(routing);
     fsapp_routing_handle_event(routing, &input, event, result);
@@ -1072,7 +1074,7 @@ PyObject *fsapp_input_python_take_window_state(PyObject *self, PyObject *args)
                          window.last.fullscreen ? Py_True : Py_False);
 }
 
-// The fields of a queued event for _fsapp_surface.take_events (fsapp-input.h), or NULL.
+// The fields of a queued event for _fsapp_surface.take_events (fs/app/input.h), or NULL.
 static PyObject *build_event_data(const queued_event &event)
 {
     switch (event.kind) {

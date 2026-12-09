@@ -1,21 +1,21 @@
 #define FSEMU_INTERNAL
-#include "fsemu-audio.h"
+#include "fs/emu/audio.h"
 
 #ifdef FSEMU_ALSA
-#include "fsemu-alsaaudio.h"
+#include "fs/emu/alsaaudio.h"
 #endif
 #include "fs/log.h"
-#include "fsemu-audiobuffer.h"
-#include "fsemu-audiorate.h"
-#include "fsemu-frame.h"
+#include "fs/emu/audiobuffer.h"
+#include "fs/emu/audiorate.h"
+#include "fs/emu/frame.h"
 // #include "fsemu-nullaudio.h"
-#include "fsemu-option.h"
+#include "fs/emu/option.h"
 #ifdef FSEMU_SDL
-#include "fsemu-sdlaudio.h"
+#include "fs/emu/sdlaudio.h"
 #endif
-#include "fsapp-time.h"
+#include "fs/app/time.h"
 #include "fs/trace.h"
-#include "fsapp-util.h"
+#include "fs/app/util.h"
 
 #include <math.h>
 

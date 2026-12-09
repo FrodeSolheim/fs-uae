@@ -110,6 +110,12 @@ class PathService:
         return self._directories["saves_dir"]
 
     @property
+    def shaders_dir(self) -> str:
+        """The Shaders folder (Shaders), where the shader key's relative paths are looked for after
+        the configuration's base directory; never created by FS-UAE."""
+        return self._directories["shaders_dir"]
+
+    @property
     def kickstart_dir(self) -> str:
         """The directory users are told to put Kickstart ROMs in."""
         return self.roms_dir

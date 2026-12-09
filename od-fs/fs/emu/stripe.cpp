@@ -1,5 +1,5 @@
 /*
- * The stripe recorder (see fsemu-stripe.h).
+ * The stripe recorder (see fs/emu/stripe.h).
  *
  * Each frame's record is a list of changes of category (from an offset after the record's start
  * on, the time is spent as a category), ending with a change to NONE at the record's end. The
@@ -16,7 +16,7 @@
  */
 
 #define FSEMU_INTERNAL
-#include "fsemu-stripe.h"
+#include "fs/emu/stripe.h"
 
 #include <string.h>
 
@@ -25,7 +25,7 @@
 
 #include <SDL3/SDL.h>
 
-// How many frames' records are kept: as many as the frame info (fsemu-frameinfo.h) keeps, which
+// How many frames' records are kept: as many as the frame info (fs/emu/frameinfo.h) keeps, which
 // is how far back the graph looks, also for the frames between two swaps while warping.
 #define FSEMU_STRIPE_FRAMES 256
 

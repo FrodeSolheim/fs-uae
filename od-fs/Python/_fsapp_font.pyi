@@ -1,5 +1,5 @@
 # _fsapp_font.pyi
-"""Typing stubs for the `_fsapp_font` C extension (fsapp/fsapp-font.h): TrueType fonts, measured
+"""Typing stubs for the `_fsapp_font` C extension (fs/app/font.h): TrueType fonts, measured
 and drawn in a surface's buffer (pixels). Call them on the UI thread."""
 
 def load(

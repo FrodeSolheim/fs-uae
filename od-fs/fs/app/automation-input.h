@@ -1,9 +1,9 @@
 /*
- * The automation channel's synthetic input (fsapp-automation.h; od-fs/Docs/Development/Automation
- * channel.md): the sdl commands, SDL events pushed as real ones are (fsapp-synthetic.h), through
+ * The automation channel's synthetic input (fs/app/automation.h; od-fs/Docs/Development/Automation
+ * channel.md): the sdl commands, SDL events pushed as real ones are (fs/app/synthetic.h), through
  * the shortcuts, routing, focus, navigation and the emulation's input mapping: sdl.key.down,
  * sdl.key.up, sdl.key.press, sdl.text, sdl.mouse.move, sdl.mouse.move_by, sdl.mouse.down,
- * sdl.mouse.up and sdl.mouse.click; and grab, the input grab (fsapp-input.h), and status's grab.
+ * sdl.mouse.up and sdl.mouse.click; and grab, the input grab (fs/app/input.h), and status's grab.
  *
  * Each command is done once the main thread has handled its events (a marker after them,
  * fsapp_automation_call_after_events). A press or a click is held (fsapp_automation_input_hold)
@@ -11,7 +11,7 @@
  * the keys held down with sdl.key.down are released too. The modifiers of key events are those of
  * the keys the channel holds down. Mouse positions are host window pixels, sent in window
  * coordinates (fsapp_main_convert_to_window_position), and button presses have SDL's click count
- * (fsapp-clicks.h). All of it runs on the main thread, but for the holds' counting of frames.
+ * (fs/app/clicks.h). All of it runs on the main thread, but for the holds' counting of frames.
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -23,7 +23,7 @@
 #include <SDL3/SDL.h>
 #include <stdint.h>
 
-#include "fsapp-automation.h"
+#include "fs/app/automation.h"
 
 #ifdef __cplusplus
 extern "C" {

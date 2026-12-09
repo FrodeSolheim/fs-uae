@@ -1,6 +1,6 @@
 /*
  * The slot planner: plans each emulated frame's emulation slot while the emulation follows the
- * host vertical blank, from the predicted host vertical blank (fsemu-verticalblank.h).
+ * host vertical blank, from the predicted host vertical blank (fs/emu/verticalblank.h).
  *
  * Each emulated frame is meant for a predicted host vertical blank, one host refresh after the
  * previous frame's; its swap deadline is the compositor's lead before it (the latest swap for that

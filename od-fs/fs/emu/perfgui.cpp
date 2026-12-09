@@ -3,32 +3,32 @@
 // ----------------------------------------------------------------------------
 
 #define FSEMU_INTERNAL
-#include "fsemu-perfgui.h"
+#include "fs/emu/perfgui.h"
 
 #include <stdint.h>
 #include <string.h>
 
-#include "fsapp-adornment.h"
-#include "fsapp-color.h"
-#include "fsapp-main.h"
-#include "fsapp-mainthread.h"
-#include "fsapp-time.h"
+#include "fs/app/adornment.h"
+#include "fs/app/color.h"
+#include "fs/app/main.h"
+#include "fs/app/mainthread.h"
+#include "fs/app/time.h"
 #include "fs/trace.h"
-#include "fsemu-audio.h"
-#include "fsemu-audioring.h"
-#include "fsemu-audiostrip.h"
-#include "fsemu-frame.h"
-#include "fsemu-frameinfo.h"
-#include "fsemu-graphrows.h"
-#include "fsemu-mainloop.h"
-#include "fsemu-module.h"
-#include "fsemu-option.h"
-#include "fsemu-stripe.h"
-#include "fsemu-video.h"
+#include "fs/emu/audio.h"
+#include "fs/emu/audioring.h"
+#include "fs/emu/audiostrip.h"
+#include "fs/emu/frame.h"
+#include "fs/emu/frameinfo.h"
+#include "fs/emu/graphrows.h"
+#include "fs/emu/mainloop.h"
+#include "fs/emu/module.h"
+#include "fs/emu/option.h"
+#include "fs/emu/stripe.h"
+#include "fs/emu/video.h"
 
-// The graph is one 480 x 360 image: the left half is the video part (the rows, fsemu-graphrows.h,
+// The graph is one 480 x 360 image: the left half is the video part (the rows, fs/emu/graphrows.h,
 // one row per emulated frame), the right half the audio strip, with each frame's audio in the same
-// row as its video. Each half is the content of an adornment (fsapp-adornment.h), drawn by fsapp
+// row as its video. Each half is the content of an adornment (fs/app/adornment.h), drawn by fsapp
 // from its own texture, so the halves do not blend into each other with the linear filter.
 //
 // The image is premultiplied, since the detailed graph's adornments are translucent. The sidebars'
@@ -74,7 +74,7 @@ static fsemu_perfgui_mode_t fsemu_perfgui_adornments_mode;
 // frame (until it was taken in, the image must not change).
 static struct {
     bool initialized;
-    // The audio strip's palette (fsemu-audiostrip.h) for the mode, NULL before the first.
+    // The audio strip's palette (fs/emu/audiostrip.h) for the mode, NULL before the first.
     const fsemu_audiostrip_palette_t *audio_palette;
     // The rate feed-forward the audio strip's header shows (in tenths of a ppm, as it is shown),
     // INT64_MIN when the header has not been drawn.
@@ -91,7 +91,7 @@ static struct {
     // The newest frame fed to the rows, and whether the rows were told of a pause.
     int last_frame;
     bool paused;
-    // The next frame whose stripe (fsemu-stripe.h) is given to its row, and room for its spans.
+    // The next frame whose stripe (fs/emu/stripe.h) is given to its row, and room for its spans.
     int next_stripe_frame;
     fsemu_stripe_span_t stripe_spans[FSEMU_STRIPE_MAX_SPANS];
     // Set when new adornments are created: the whole image is committed to them.
@@ -123,7 +123,7 @@ static void fsemu_perfgui_fill_audio_row(uint8_t *row, const void *color)
 }
 
 // Draws the audio row of frame into row (the start of the image row's right half) from the frame's
-// audio statistics (fsemu-audiostrip.h).
+// audio statistics (fs/emu/audiostrip.h).
 static void fsemu_perfgui_draw_audio_row(int frame, uint8_t *row)
 {
     fsemu_audio_frame_stats_t stats;

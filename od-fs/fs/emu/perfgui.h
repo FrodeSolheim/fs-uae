@@ -7,15 +7,15 @@
 
 #include <SDL3/SDL.h>
 
-#include "fsapp-frame.h"
-#include "fsemu-config.h"
+#include "fs/app/frame.h"
+#include "fs/emu/config.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-// The performance graph, drawn by fsapp as adornments (fsapp-adornment.h) that fsemu fills, as two
-// strips from one 480 x 360 image: video on the left (its rows, fsemu-graphrows.h: one row per
+// The performance graph, drawn by fsapp as adornments (fs/app/adornment.h) that fsemu fills, as two
+// strips from one 480 x 360 image: video on the left (its rows, fs/emu/graphrows.h: one row per
 // emulated frame), audio on the right (each frame's audio in the same row). The sidebars are opaque
 // grey strips attached in front of the emulation surface, each filling the bar beside the picture
 // (shown only when its bar is at least 240 pixels wide). The detailed graph is translucent colour

@@ -1,15 +1,15 @@
 #define FSEMU_INTERNAL
-#include "fsemu-inifile.h"
+#include "fs/emu/inifile.h"
 
-#include "fsapp-util.h"
-#include "fsemu-glib.h"
+#include "fs/app/util.h"
+#include "fs/emu/glib.h"
 
 struct fsemu_inifile {
     GHashTable *groups;
 };
 
 #define INI_MAX_LINE 1024
-#include "../3rdparty/inih/ini.c"
+#include "3rdparty/inih/ini.c"
 
 static void free_group(void *data)
 {

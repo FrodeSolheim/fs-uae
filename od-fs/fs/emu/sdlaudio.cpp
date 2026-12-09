@@ -1,13 +1,13 @@
 #define FSEMU_INTERNAL
-#include "fsemu-sdlaudio.h"
+#include "fs/emu/sdlaudio.h"
 
 #include "fs/log.h"
-#include "fsapp-time.h"
+#include "fs/app/time.h"
 #include "fs/trace.h"
-#include "fsemu-audio.h"
-#include "fsemu-audiobuffer.h"
-#include "fsemu-frame.h"
-#include "fsemu-option.h"
+#include "fs/emu/audio.h"
+#include "fs/emu/audiobuffer.h"
+#include "fs/emu/frame.h"
+#include "fs/emu/option.h"
 
 #ifdef FSEMU_SDL
 

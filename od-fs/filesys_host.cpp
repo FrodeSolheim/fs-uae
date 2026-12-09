@@ -16,7 +16,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #endif
-#include "fsapp-file.h"
+#include "fs/app/file.h"
 #include "fsdb_host.h"
 #include "uae.h"
 

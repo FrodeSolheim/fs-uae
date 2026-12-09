@@ -1,5 +1,5 @@
 # fsemu_c.pyi
-"""Typing stubs for the `fsemu_c` C extension (fsemu/fsemu-python.cpp)."""
+"""Typing stubs for the `fsemu_c` C extension (fs/emu/python.cpp)."""
 
 def emulation_surface() -> object:
     """The emulation surface's capsule, the same one each time (fsemu.adopt_emulation_surface)."""
@@ -18,7 +18,7 @@ def get_picture_rectangle() -> tuple[tuple[int, int, int, int], tuple[int, int, 
     """The emulation surface's rectangle and its picture rectangle (fsemu.get_picture_rectangle)."""
 
 def post(action: int) -> None:
-    """Posts an input action (fsemu-action.h)."""
+    """Posts an input action (fs/emu/action.h)."""
 
 def set_paused(paused: bool) -> None:
     """Pauses or resumes: posted to the main thread; the change comes back as the app event

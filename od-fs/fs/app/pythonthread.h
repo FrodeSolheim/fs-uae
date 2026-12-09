@@ -1,6 +1,6 @@
 /*
  * The UI thread: runs the Python UI in UI frames, each handing over its record to the main loop
- * (fsapp-surface.h).
+ * (fs/app/surface.h).
  *
  * Copyright (c) 2025-2026 Frode Solheim
  */
@@ -24,12 +24,13 @@ extern "C" {
 // is stopped; it lets go of the GIL meanwhile. Each UI frame runs the file dialogs' results and
 // then fsapp._frame.frame(), which runs the due timers (fsapp's timer service), the rest of the UI
 // frame's work and the timers due by then, and returns the next timer's time on SDL's clock (or
-// None), and then hands over the UI frame's record (fsapp-surface.h), which wakes the main loop.
-// An exception in either ends the thread (see fsapp_pythonthread_has_failed). The UI thread does not hold keep drawing
-// (fsapp_frame_take_keep_drawing), so the main loop idles while the UI changes nothing.
+// None), and then hands over the UI frame's record (fs/app/surface.h), which wakes the main loop.
+// An exception in either ends the thread (see fsapp_pythonthread_has_failed). The UI thread does
+// not hold keep drawing (fsapp_frame_take_keep_drawing), so the main loop idles while the UI
+// changes nothing.
 //
 // With FSAPP_TEST_SCENE=<path> set, it starts the test scene's stand-in UI thread instead, with no
-// Python UI (fsapp-testscene.h), and sets up the GL grab for the scene (call this after any other
+// Python UI (fs/app/testscene.h), and sets up the GL grab for the scene (call this after any other
 // fsapp_mainthread_set_gl_grab, before the main loop runs). A scene that cannot be read stops the
 // program with an error (fsapp_main_stop_with_error), and no UI thread is started.
 void fsapp_pythonthread_start(const char *module_name, const char *function_name);
@@ -40,7 +41,7 @@ void fsapp_pythonthread_start(const char *module_name, const char *function_name
 // (fsapp_events_push), by a file dialog's result, for a Python shortcut pressed
 // (fsapp_main_handle_shortcut_event), for a requested UI frame
 // (fsapp_pythonthread_on_frame_started), for the automation channel's ui.* commands
-// (fsapp-automation-ui.h) and by fsapp_pythonthread_stop.
+// (fs/app/automation-ui.h) and by fsapp_pythonthread_stop.
 void fsapp_pythonthread_wake(void);
 
 // Requests a UI frame at the next host window frame (for animation): requests a host window frame

@@ -1,8 +1,8 @@
 #ifndef FSEMU_EVENTS_H
 #define FSEMU_EVENTS_H
 
-#include "fsemu-common.h"
-#include "fsemu-types.h"
+#include "fs/emu/common.h"
+#include "fs/emu/types.h"
 
 #ifdef __cplusplus
 extern "C" {

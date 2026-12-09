@@ -1,5 +1,5 @@
 /*
- * Presentation feedback on Wayland (see fsapp-presentation.h and fsapp-presentation-backend.h):
+ * Presentation feedback on Wayland (see fs/app/presentation.h and fs/app/presentation-backend.h):
  * the presentation-time protocol (wp_presentation).
  *
  * The wp_presentation global is bound on an event queue of fsapp's own, so its events and those of
@@ -14,7 +14,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsapp-presentation-backend.h"
+#include "fs/app/presentation-backend.h"
 
 #if defined(__linux__) && __has_include(<wayland-client-core.h>)
 #define FSAPP_PRESENTATION_WAYLAND

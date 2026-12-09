@@ -168,6 +168,6 @@
 
 // ----------------------------------------------------------------------------
 
-#include "fsemu-common.h"
+#include "fs/emu/common.h"
 
 #endif /* FSEMU_CONFIG_H */

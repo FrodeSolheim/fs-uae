@@ -1,22 +1,23 @@
 /*
- * The UI thread: runs the Python UI in UI frames, each handing over its record (fsapp-surface.h).
+ * The UI thread: runs the Python UI in UI frames, each handing over its record (fs/app/surface.h).
  *
  * Copyright (c) 2025-2026 Frode Solheim
  */
 
-#include "fsapp-pythonthread.h"
-
 #include <Python.h>
+
+#include "fs/app/pythonthread.h"
+
 #include <SDL3/SDL.h>
 
 #include <atomic>
 
-#include "fsapp-automation-ui.h"
-#include "fsapp-frame.h"
-#include "fsapp-main.h"
-#include "fsapp-surface.h"
-#include "fsapp-testscene.h"
-#include "fsapp-time.h"
+#include "fs/app/automation-ui.h"
+#include "fs/app/frame.h"
+#include "fs/app/main.h"
+#include "fs/app/surface.h"
+#include "fs/app/testscene.h"
+#include "fs/app/time.h"
 #include "fs/trace.h"
 
 // Set when the UI thread is to end (fsapp_pythonthread_stop).
@@ -314,7 +315,7 @@ static int python_thread_main(void)
     return 0;
 }
 
-// One UI frame of the test scene's stand-in UI thread (fsapp-testscene.h), which sets no timers.
+// One UI frame of the test scene's stand-in UI thread (fs/app/testscene.h), which sets no timers.
 static bool testscene_ui_frame(void *data, int64_t *wake_at_ns)
 {
     fsapp_testscene_run_ui_frame((fsapp_testscene_t *)data);
@@ -362,7 +363,7 @@ void fsapp_pythonthread_start(const char *module_name, const char *function_name
     g_ui_wake.mutex = SDL_CreateMutex();
     g_ui_wake.condition = SDL_CreateCondition();
 
-    // A test scene's stand-in UI thread runs in place of the Python UI (fsapp-testscene.h).
+    // A test scene's stand-in UI thread runs in place of the Python UI (fs/app/testscene.h).
     const char *test_scene_path = SDL_getenv("FSAPP_TEST_SCENE");
     if (test_scene_path != NULL && test_scene_path[0] != '\0') {
         SDL_Log("Test scene: %s (FSAPP_TEST_SCENE), in place of the Python UI", test_scene_path);

@@ -1,10 +1,11 @@
-#define FSEMU_INTERNAL
-#include "fsemu-inputdevice.h"
-
 #include <Python.h>
+
+#define FSEMU_INTERNAL
+#include "fs/emu/inputdevice.h"
+
 #include <stdlib.h>
 
-#include "fsemu-input.h"
+#include "fs/emu/input.h"
 
 static void fsemu_inputdevice_free(fsemu_inputdevice_t *device)
 {

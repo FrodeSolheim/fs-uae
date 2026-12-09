@@ -1,10 +1,10 @@
 import os
 
 version = os.environ.get("FSAPP_PACKAGE_VERSION", "0.0.0")
-# Who made the build (FSUAE_BUILD_ORIGIN in configure.ac, set by main in fsuae-main.cpp).
+# Who made the build (FSUAE_BUILD_ORIGIN in configure.ac, set by main in fs/uae/main.cpp).
 origin = os.environ.get("FSAPP_PACKAGE_ORIGIN", "Unofficial build")
 # The development stage the title bar shows after the name, such as "alpha", or "" for none
-# (FSUAE_PRERELEASE in configure.ac, set by main in fsuae-main.cpp).
+# (FSUAE_PRERELEASE in configure.ac, set by main in fs/uae/main.cpp).
 prerelease = os.environ.get("FSAPP_PACKAGE_PRERELEASE", "")
 
 # The last year of FS-UAE's copyright, as the About window shows it: updated by hand (release

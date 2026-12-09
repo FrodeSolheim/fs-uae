@@ -303,6 +303,7 @@ DIRECTORIES = (
     ("cache_dir", "Cache"),
     ("logs_dir", "Logs"),
     ("screenshots_dir", "Screenshots"),
+    ("shaders_dir", "Shaders"),
     ("settings_file", "Settings file"),
 )
 DIRECTORY_LABEL_WIDTH = 120

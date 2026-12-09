@@ -1,11 +1,11 @@
 #define FSEMU_INTERNAL
-#include "fsemu-manymouse.h"
+#include "fs/emu/manymouse.h"
 
 #ifdef FSEMU_MANYMOUSE
 
 #include <stdbool.h>
 
-#include "../manymouse/manymouse.h"
+#include "manymouse/manymouse.h"
 
 static struct {
     bool initialized;

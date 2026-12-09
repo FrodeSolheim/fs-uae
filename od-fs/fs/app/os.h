@@ -7,7 +7,7 @@
 #ifndef FSAPP_OS_H
 #define FSAPP_OS_H
 
-#include "fsapp-config.h"
+#include "fs/app/config.h"
 
 #ifdef _WIN32
 #define FSAPP_OS_WINDOWS 1

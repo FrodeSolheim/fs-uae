@@ -137,7 +137,7 @@ class UAEConfigService:
 
 
 def session_event(raw: tuple[object, ...]) -> tuple[int, SessionEvent] | None:
-    """An event as the take returns it (od-fs/fsuae/fsuae-report.h), with its launch, or None
+    """An event as the take returns it (od-fs/fs/uae/report.h), with its launch, or None
     (logged) when it is not one."""
     match raw:
         case ("outcome", int(launch), int(request), str(key), str(kind), str(value), str(reason)):

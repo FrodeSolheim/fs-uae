@@ -1,14 +1,14 @@
-#include "fsuae-events.h"
+#include "fs/uae/events.h"
 
 #include <glib.h>
 #include <uae/uae.h>
 
-#include "fsapp-time.h"
+#include "fs/app/time.h"
 #include "fs/trace.h"
-#include "fsapp-util.h"
-#include "fsemu-frame.h"
-#include "fsemu-input.h"
-#include "fsemu-media.h"
+#include "fs/app/util.h"
+#include "fs/emu/frame.h"
+#include "fs/emu/input.h"
+#include "fs/emu/media.h"
 
 #define fsuae_log SDL_Log
 

@@ -3,9 +3,9 @@
 
 #include <stdbool.h>
 
-#include "fsemu-common.h"
-#include "fsemu-config.h"
-#include "fsemu-types.h"
+#include "fs/emu/common.h"
+#include "fs/emu/config.h"
+#include "fs/emu/types.h"
 
 #ifdef __cplusplus
 extern "C" {

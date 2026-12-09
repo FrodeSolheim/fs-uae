@@ -1,10 +1,10 @@
 #define FSEMU_INTERNAL
-#include "fsemu.h"
+#include "fs/emu/emu.h"
 
-#include "fsapp-time.h"
-#include "fsemu-glib.h"
-#include "fsemu-option.h"
-#include "fsemu-video.h"
+#include "fs/app/time.h"
+#include "fs/emu/glib.h"
+#include "fs/emu/option.h"
+#include "fs/emu/video.h"
 
 static struct {
     int64_t startup_time_ns;

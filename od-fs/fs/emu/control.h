@@ -4,7 +4,7 @@
 #include <stdbool.h>
 
 #include "fs/log.h"
-#include "fsemu-config.h"
+#include "fs/emu/config.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,7 +18,7 @@ bool fsemu_control_is_paused(void);
 // Main thread only.
 void fsemu_control_set_paused(bool paused);
 
-// The app event (fsapp-events.h) pushed for the UI thread when the pause state changes, from any
+// The app event (fs/app/events.h) pushed for the UI thread when the pause state changes, from any
 // source (the Mod+P shortcut, the test actions, the UI), with intdata 1 when paused and 0 when not
 // (Python's fsemu.pause).
 #define FSEMU_CONTROL_PAUSED_EVENT "FSEMU_PAUSED"

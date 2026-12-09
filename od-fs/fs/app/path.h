@@ -7,7 +7,7 @@
  * A pure unit with no SDL or other module (only plutovg, in od-fs/3rdparty/plutovg), so that its
  * tests (od-fs/tests/fsapp) compile it alone with plutovg.
  *
- * The buffer is fsapp's (fsapp-surface.h): premultiplied 0xAARRGGBB pixels in native byte order,
+ * The buffer is fsapp's (fs/app/surface.h): premultiplied 0xAARRGGBB pixels in native byte order,
  * which is plutovg's own format, width pixels per row with no padding. Shapes are blended over
  * what is in it (source over). A stroke is centred on the path, as in SVG.
  *

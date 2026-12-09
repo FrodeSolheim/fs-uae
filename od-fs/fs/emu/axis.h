@@ -1,8 +1,8 @@
 #ifndef FSEMU_AXIS_H
 #define FSEMU_AXIS_H
 
-#include "fsemu-button.h"
-#include "fsemu-common.h"
+#include "fs/emu/button.h"
+#include "fs/emu/common.h"
 
 #ifdef __cplusplus
 extern "C" {

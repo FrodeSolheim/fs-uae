@@ -1,5 +1,5 @@
 #define FSEMU_INTERNAL
-#include "fsemu-sdlgamecontrollerdb.h"
+#include "fs/emu/sdlgamecontrollerdb.h"
 
 #include <stddef.h>
 

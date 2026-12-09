@@ -1,14 +1,14 @@
 #define FSEMU_INTERNAL
-#include "fsemu-option.h"
+#include "fs/emu/option.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <strings.h>
 
 #include "fs/log.h"
-#include "fsapp-util.h"
-#include "fsemu-glib.h"
-#include "fsemu-inifile.h"
+#include "fs/app/util.h"
+#include "fs/emu/glib.h"
+#include "fs/emu/inifile.h"
 
 int fsemu_option_log_level = SDL_LOG_PRIORITY_INFO;
 

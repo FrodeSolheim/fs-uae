@@ -1,8 +1,8 @@
 #ifndef FSEMU_APPLICATION_H
 #define FSEMU_APPLICATION_H
 
-#include "fsemu-config.h"
-#include "fsemu-types.h"
+#include "fs/emu/config.h"
+#include "fs/emu/types.h"
 
 #ifdef __cplusplus
 extern "C" {

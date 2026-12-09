@@ -1,6 +1,6 @@
 """fsemu's pause state for the UI: set from Python (posted to the main thread, where fsemu's pause
 actions run) and followed from any source (the Mod+P shortcut, the test actions, the UI) through
-the app event fsemu sends when it changes (FSEMU_PAUSED, fsemu-control.h), on the UI thread. The
+the app event fsemu sends when it changes (FSEMU_PAUSED, fs/emu/control.h), on the UI thread. The
 state is kept from when the object is made, so a window made later shows it."""
 
 from typing import Self

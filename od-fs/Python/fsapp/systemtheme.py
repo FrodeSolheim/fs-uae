@@ -1,5 +1,5 @@
 """The system's theme (light or dark), as SDL reports it: fsapp reads it on the main thread when it
-starts and when it changes (od-fs/fsapp/fsapp-main.h), and queues the app event
+starts and when it changes (od-fs/fs/app/main.h), and queues the app event
 SYSTEM_THEME_CHANGED_EVENT (EventName.FSAPP_SYSTEM_THEME_CHANGED) with the new theme as intdata
 when it changes."""
 

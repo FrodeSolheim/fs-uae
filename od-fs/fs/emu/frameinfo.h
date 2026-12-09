@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#include "fsemu-config.h"
+#include "fs/emu/config.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -49,9 +49,9 @@ typedef struct {
     int64_t emulation_done_ns;
 
     // While the emulation follows the host vertical blank and the frame's slot was planned
-    // (fsemu-slotplanner.h): its swap deadline, and the slot margin it was planned with. Written at
-    // the slot start, before the frame's first slice is posted; 0 for frames that were not planned
-    // (the start gate's, and every frame when not following).
+    // (fs/emu/slotplanner.h): its swap deadline, and the slot margin it was planned with. Written
+    // at the slot start, before the frame's first slice is posted; 0 for frames that were not
+    // planned (the start gate's, and every frame when not following).
     int64_t deadline_ns;
     int64_t slot_margin_ns;
 

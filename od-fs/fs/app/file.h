@@ -7,8 +7,8 @@
 #ifndef FSAPP_FILE_H
 #define FSAPP_FILE_H
 
-#include "fsapp-config.h"
-#include "fsapp-os.h"
+#include "fs/app/config.h"
+#include "fs/app/os.h"
 
 // #ifdef HAVE_CONFIG_H
 // #include "config.h"

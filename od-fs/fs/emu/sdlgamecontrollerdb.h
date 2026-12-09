@@ -1,7 +1,7 @@
 #ifndef FSEMU_SDLGAMECONTROLLERDB_H
 #define FSEMU_SDLGAMECONTROLLERDB_H
 
-#include "fsemu-config.h"
+#include "fs/emu/config.h"
 
 #ifdef __cplusplus
 extern "C" {

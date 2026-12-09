@@ -1,6 +1,6 @@
 /*
  * The picture's fit into the emulation surface: the picture rectangle for a source of a size and
- * pixel aspect ratio, under a fit policy. Pure, kept apart from fsemu-layout.cpp (which adds the
+ * pixel aspect ratio, under a fit policy. Pure, kept apart from fs/emu/layout.cpp (which adds the
  * zoom modes and the policies' state) so that it can be tested alone (od-fs/tests/fsemu).
  *
  * Copyright (c) 2026 Frode Solheim

@@ -14,9 +14,10 @@
 #ifndef FSUAE_REPORT_H
 #define FSUAE_REPORT_H
 
-#include <Python.h>
 #include <SDL3/SDL.h>
 #include <stddef.h>
+
+#include "fs/app/pyobject.h"
 
 #ifdef __cplusplus
 extern "C" {

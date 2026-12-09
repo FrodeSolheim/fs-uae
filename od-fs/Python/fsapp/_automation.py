@@ -1,4 +1,4 @@
-"""The automation channel's ui.* commands on the UI thread (od-fs/fsapp/fsapp-automation-ui.h,
+"""The automation channel's ui.* commands on the UI thread (od-fs/fs/app/automation-ui.h,
 od-fs/Docs/Development/Automation channel.md).
 
 The main thread defers each ui.* request (ok) and queues it for the UI thread, with its arguments

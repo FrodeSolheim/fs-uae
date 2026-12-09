@@ -1,14 +1,14 @@
 /*
- * Files dragged over and dropped on the host window (see fsapp-drop.h).
+ * Files dragged over and dropped on the host window (see fs/app/drop.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsapp-drop.h"
+#include "fs/app/drop.h"
 
-#include "fsapp-events.h"
-#include "fsapp-input.h"
+#include "fs/app/events.h"
+#include "fs/app/input.h"
 
 // Pushes an app event with the surface under the event's position and the position in it.
 static void push_with_target(const char *type, const SDL_DropEvent *drop, const char *path)

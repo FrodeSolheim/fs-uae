@@ -1,10 +1,12 @@
-#define FSEMU_INTERNAL
-#include "fsemu-inputport.h"
+#include <Python.h>
 
-#include "fsapp-util.h"
-#include "fsemu-glib.h"
-#include "fsemu-input.h"
-#include "fsemu-option.h"
+#define FSEMU_INTERNAL
+#include "fs/emu/inputport.h"
+
+#include "fs/app/util.h"
+#include "fs/emu/glib.h"
+#include "fs/emu/input.h"
+#include "fs/emu/option.h"
 
 // FIXME: Many of these functions should probably run from the "main" thread
 // - in FS-UAE 5 that would be the python UI thread actually...
@@ -271,8 +273,6 @@ void fsemu_inputport_set_device_by_index(fsemu_inputport_t *port, int device_ind
 }
 
 // -------------------------------------------------------------------------------------------------
-
-#include <Python.h>
 
 static void *pycapsule_getpointer_checked(PyObject *capsule, const char *name)
 {

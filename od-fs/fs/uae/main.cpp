@@ -1,11 +1,12 @@
-#include "fsuae-main.h"
+#include <Python.h>
+
+#include "fs/uae/main.h"
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
-#include "fsemu-emuthread.h"
+#include "fs/emu/emuthread.h"
 #endif
 
-#include <Python.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <glib.h>
@@ -15,31 +16,31 @@
 
 #include "fs/log.h"
 #include "fs/thread.h"
-#include "fsapp-automation.h"
-#include "fsapp-channel.h"
-#include "fsapp-instance.h"
-#include "fsapp-main.h"
-#include "fsapp-mainthread.h"
-#include "fsapp-pythonthread.h"
+#include "fs/app/automation.h"
+#include "fs/app/channel.h"
+#include "fs/app/instance.h"
+#include "fs/app/main.h"
+#include "fs/app/mainthread.h"
+#include "fs/app/pythonthread.h"
 #include "fs/trace.h"
-#include "fsuae-bridge.h"
-#include "fsuae-buildinfo.h"
-#include "fsuae-crashreporter.h"
-#include "fsuae-extras.h"
-#include "fsuae-hardware.h"
-#include "fsuae-init.h"
-#include "fsuae-mainthread.h"
-#include "fsuae-messages.h"
-#include "fsuae-path.h"
-#include "fsuae-plugins.h"
-#include "fsuae-report.h"
+#include "fs/uae/bridge.h"
+#include "fs/uae/buildinfo.h"
+#include "fs/uae/crashreporter.h"
+#include "fs/uae/extras.h"
+#include "fs/uae/hardware.h"
+#include "fs/uae/init.h"
+#include "fs/uae/mainthread.h"
+#include "fs/uae/messages.h"
+#include "fs/uae/path.h"
+#include "fs/uae/plugins.h"
+#include "fs/uae/report.h"
 #include "uae/uae.h"
 
 #define FSEMU_INTERNAL 1
-#include "fsemu-frame.h"
-#include "fsemu-mainloop.h"
-#include "fsemu-quit.h"
-#include "fsemu-video.h"
+#include "fs/emu/frame.h"
+#include "fs/emu/mainloop.h"
+#include "fs/emu/quit.h"
+#include "fs/emu/video.h"
 
 // static bool g_condition;
 //  static bool g_available;
@@ -256,7 +257,7 @@ static bool stop_emulation_thread(void)
     return stopped;
 }
 
-// The automation channel's status field session (fsapp-automation.h): none before an emulation
+// The automation channel's status field session (fs/app/automation.h): none before an emulation
 // thread is started and while the core waits between sessions, starting until a session's first
 // emulated frame, running from then on, and stopping from the stop command until the session's
 // stopped event, and once FS-UAE quits or the emulation has ended.

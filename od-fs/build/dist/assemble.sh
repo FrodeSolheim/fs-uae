@@ -39,7 +39,7 @@ OBJCOPY="${OBJCOPY:-$HOST_TRIPLET-objcopy}"
 # The crash reporting SDK's helper (sentry-native's sentry-crash), in a build configured with
 # --with-sentry (see build.sh): the helper in the env prefix (SENTRY_CRASH in the build's Makefile),
 # which make copied next to fs-uae. The dist has it next to the real executable, where FS-UAE runs
-# it from (od-fs/fsuae/fsuae-crashreporter.cpp).
+# it from (od-fs/fs/uae/crashreporter.cpp).
 SENTRY_CRASH="$(sed -n 's/^SENTRY_CRASH *= *//p' "$BUILD_DIR/Makefile")"
 
 # The debug symbols of FS-UAE's executable: each platform's section below puts its symbol files here,
@@ -130,7 +130,7 @@ LIBS_TRIPLET_DIR="$LIBS_DIR/$HOST_TRIPLET"
 
 # The Python home, where the standard library zip and lib-dynload go (in its lib): Libs/<triplet>,
 # so that several platforms' dists can be unpacked into one directory, a combined dist (FS-UAE sets
-# the home, fsuae-path.cpp). The macOS app bundle keeps it in Contents/Resources/Python.
+# the home, fs/uae/path.cpp). The macOS app bundle keeps it in Contents/Resources/Python.
 # Python/FS-UAE.zip is shared.
 
 if [ "$OS" = "MACOS" ]; then

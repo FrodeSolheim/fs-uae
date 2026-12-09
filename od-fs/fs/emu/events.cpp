@@ -1,5 +1,5 @@
 #define FSEMU_INTERNAL
-#include "fsemu-events.h"
+#include "fs/emu/events.h"
 
 #include <SDL3/SDL.h>
 

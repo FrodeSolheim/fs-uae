@@ -1,5 +1,5 @@
 /*
- * The data directory, Paths.ini and directory detection (see fsuae-directories.h).
+ * The data directory, Paths.ini and directory detection (see fs/uae/directories.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -20,7 +20,7 @@
 #include <io.h>
 #endif
 
-#include "fsuae-directories.h"
+#include "fs/uae/directories.h"
 
 #include <errno.h>
 #include <stdarg.h>
@@ -65,6 +65,7 @@ static const known_dir_info_t known_dir_infos[FSUAE_DIRECTORIES_KNOWN_DIR_COUNT]
     {"cache_dir", "Cache", {"Cache"}},
     {"logs_dir", "Logs", {"Cache/Logs"}},
     {"screenshots_dir", "Screenshots", {NULL}},
+    {"shaders_dir", "Shaders", {"Data/Shaders"}},
 };
 
 static const fsuae_directories_known_dir_t startup_dirs[] = {

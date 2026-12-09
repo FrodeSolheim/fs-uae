@@ -1,7 +1,7 @@
 """The crash reports' global settings (fsuae/services/settingsservice.py): whether to send crash
 reports (ask, the default; always; never) and whether a report includes the log and the memory
 dump of the stacks (1, or not set). The C side reads crash_reports too, before it starts the
-crash reporter (od-fs/fsuae/fsuae-crashreporter.cpp): with never it is not started, so a change
+crash reporter (od-fs/fs/uae/crashreporter.cpp): with never it is not started, so a change
 from never takes effect at the next start."""
 
 from enum import StrEnum

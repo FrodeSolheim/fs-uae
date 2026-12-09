@@ -1,14 +1,14 @@
 #define FSEMU_INTERNAL
-#include "fsemu-savestate.h"
+#include "fs/emu/savestate.h"
 
 #include <stdio.h>
 
-#include "fsapp-file.h"
-#include "fsapp-time.h"
-#include "fsapp-util.h"
-#include "fsemu-action.h"
-#include "fsemu-glib.h"
-#include "fsemu-recording.h"
+#include "fs/app/file.h"
+#include "fs/app/time.h"
+#include "fs/app/util.h"
+#include "fs/emu/action.h"
+#include "fs/emu/glib.h"
+#include "fs/emu/recording.h"
 
 #define FSEMU_SAVESTATE_MAX_SLOT 9
 

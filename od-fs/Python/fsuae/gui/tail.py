@@ -91,7 +91,7 @@ class Tail:
             centre_y = half
         if self._adornment is not None and look == self._look:
             if self._adornment.rectangle != rectangle:
-                self._adornment.set_rectangle(*rectangle)
+                self._adornment.set_rectangle(rectangle)
             return
         if self._adornment is not None:
             self._adornment.destroy()

@@ -4,14 +4,14 @@
  * Copyright (c) 2025-2026 Frode Solheim
  */
 
-#include "fsapp-data.h"
+#include "fs/app/data.h"
 
 #include <SDL3/SDL.h>
 #include <glib.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "fsapp-os.h"
+#include "fs/app/os.h"
 #include "fs/file.h"
 #include "fs/path.h"
 

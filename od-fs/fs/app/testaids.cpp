@@ -1,11 +1,11 @@
 /*
- * Test aids for headless runs of the main loop (see fsapp-testaids.h).
+ * Test aids for headless runs of the main loop (see fs/app/testaids.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsapp-testaids.h"
+#include "fs/app/testaids.h"
 
 #include <SDL3/SDL.h>
 
@@ -13,9 +13,9 @@
 #include <string>
 #include <vector>
 
-#include "fsapp-main.h"
-#include "fsapp-synthetic.h"
-#include "fsapp-time.h"
+#include "fs/app/main.h"
+#include "fs/app/synthetic.h"
+#include "fs/app/time.h"
 
 // The simulated display: set when the main loop starts, and only read after that.
 static struct {

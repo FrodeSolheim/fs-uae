@@ -6,9 +6,9 @@
  *
  * The calls can be made from any thread. Their changes are taken in when the next frame of the
  * host window starts: the place, the rectangle and the flags through the frame's snapshot
- * (fsapp-snapshot.h), the content in the frame's UI upload (before the wait). The changes to an
+ * (fs/app/snapshot.h), the content in the frame's UI upload (before the wait). The changes to an
  * attached adornment made inside a UI frame on the UI thread (its creation and destruction
- * included) go with the UI frame's record instead (fsapp-surface.h), so that they show in the same
+ * included) go with the UI frame's record instead (fs/app/surface.h), so that they show in the same
  * swap as the UI frame's surface changes. The UI upload uploads
  * only the rows that a commit names as damaged, and the whole content when the adornment's texture
  * is new or its content size changes. When there are several commits before a frame takes them in,
@@ -18,7 +18,7 @@
  * BGRA (fsapp_adornment_commit_copy). fsapp draws the adornments from their content every frame,
  * with no hook called, so they stay visible also without a pacer.
  *
- * They are drawn by the frame plan's rules (fsapp-frame-plan.h), as the surfaces are: one attached
+ * They are drawn by the frame plan's rules (fs/app/frame-plan.h), as the surfaces are: one attached
  * in front of a surface just in front of it and behind the surfaces in front of it, one attached
  * behind a surface just behind it (in front of its shadow) and in front of the surfaces behind it,
  * one in front of everything in front of every surface, later ones in front on the same place.
@@ -76,7 +76,7 @@ typedef enum fsapp_adornment_filter {
 typedef enum fsapp_adornment_format {
     // Bytes R, G, B, A.
     FSAPP_ADORNMENT_FORMAT_RGBA,
-    // Bytes B, G, R, A, as a surface's buffer (fsapp-surface.h).
+    // Bytes B, G, R, A, as a surface's buffer (fs/app/surface.h).
     FSAPP_ADORNMENT_FORMAT_BGRA,
 } fsapp_adornment_format_t;
 
@@ -172,7 +172,7 @@ bool fsapp_adornment_has_changed(void);
 // flat list, where it is not drawn anyway.
 //
 // untaken is the adornments of the next snapshot when the drawing side has not taken it yet (render
-// thread mode, fsapp-mainthread.h), else NULL (always in one-thread mode). What it hands over only
+// thread mode, fs/app/mainthread.h), else NULL (always in one-thread mode). What it hands over only
 // once is then carried over into this one: its destroyed adornments are added to those destroyed
 // since, its change to this one's, and its new content is kept for an adornment that has none
 // newer, or else replaced by the newer content with the damaged rows of both combined (as commits

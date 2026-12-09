@@ -1,10 +1,10 @@
 /*
- * The conversions between SDL's window coordinates and pixels (fsapp-pixels.h).
+ * The conversions between SDL's window coordinates and pixels (fs/app/pixels.h).
  *
  * Copyright (c) 2026 Frode Solheim
  */
 
-#include "fsapp-pixels.h"
+#include "fs/app/pixels.h"
 
 #include <cmath>
 

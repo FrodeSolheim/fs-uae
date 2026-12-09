@@ -1,7 +1,7 @@
 /*
  * The snapshot: the per-frame record that the main loop's host window side writes and its drawing
  * side takes when its frame starts. It is all of the host window side's state that the drawing side
- * reads (see fsapp-mainthread.h), so that the drawing side can run on a render thread without new
+ * reads (see fs/app/mainthread.h), so that the drawing side can run on a render thread without new
  * locks.
  *
  * In one-thread mode, the drawing side takes each snapshot right after it is written. In render
@@ -17,8 +17,8 @@
  * snapshot already taken has what is handed over only once cleared.
  *
  * Streamed content (the emulation surface's) is not in the snapshot: its client hands it to the
- * drawing side itself (fsapp-surface.h, "Streamed content"), which keeps it by the surface's id
- * (fsapp-streamed.h). The snapshot only says which surfaces have it, with their fill colour, which
+ * drawing side itself (fs/app/surface.h, "Streamed content"), which keeps it by the surface's id
+ * (fs/app/streamed.h). The snapshot only says which surfaces have it, with their fill colour, which
  * fills the whole surface while it has no content, when it is filled while empty.
  *
  * Copyright (c) 2026 Frode Solheim
@@ -30,9 +30,9 @@
 #include <SDL3/SDL.h>
 #include <stdbool.h>
 
-#include "fsapp-adornment.h"
-#include "fsapp-pacer.h"
-#include "fsapp-window.h"
+#include "fs/app/adornment.h"
+#include "fs/app/pacer.h"
+#include "fs/app/window.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -100,7 +100,7 @@ typedef struct fsapp_surface_shadow {
     int edges;
 } fsapp_surface_shadow_t;
 
-// A surface in the flat list, from the host window side's applied state (fsapp-surface.h).
+// A surface in the flat list, from the host window side's applied state (fs/app/surface.h).
 typedef struct fsapp_snapshot_surface {
     // Identifies the surface (and the drawing side's texture for it) from frame to frame. The
     // drawing side never dereferences it.
@@ -111,7 +111,7 @@ typedef struct fsapp_snapshot_surface {
     int y;
     int width;
     int height;
-    // Its ratio: how many device pixels one of its buffer pixels covers (fsapp-pixels.h).
+    // Its ratio: how many device pixels one of its buffer pixels covers (fs/app/pixels.h).
     double ratio;
     // Where the device rectangle is drawn, in pixels with sub-pixel edges: its drawn rectangle at
     // its ratio, or the device rectangle itself. A surface with a buffer has its whole texture
@@ -175,7 +175,7 @@ typedef struct fsapp_snapshot_content {
 } fsapp_snapshot_content_t;
 
 // The surface layout: the flat list, from the host window side's applied state in every frame, and
-// what the record that this frame takes in brought (fsapp-surface.h).
+// what the record that this frame takes in brought (fs/app/surface.h).
 typedef struct fsapp_snapshot_layout {
     // Whether this frame takes in a record: the drawing side deletes the textures of its destroyed
     // surfaces and uploads its content in the UI upload, and then marks it taken in
@@ -186,7 +186,7 @@ typedef struct fsapp_snapshot_layout {
     uint64_t ui_frame;
     // The flat list: the surfaces with content (a buffer committed at least once) or streamed
     // content that are shown (they and their ancestors visible) and not empty, from back to front
-    // in the stacking order, which the host window side computes (fsapp-stacking.h).
+    // in the stacking order, which the host window side computes (fs/app/stacking.h).
     const fsapp_snapshot_surface_t *surfaces;
     int surface_count;
     // The record's content: the surfaces committed in it.
@@ -198,7 +198,7 @@ typedef struct fsapp_snapshot_layout {
     int destroyed_count;
 } fsapp_snapshot_layout_t;
 
-// An adornment (fsapp-adornment.h).
+// An adornment (fs/app/adornment.h).
 typedef struct fsapp_snapshot_adornment {
     // Identifies the adornment (and the drawing side's texture for it) from frame to frame; the
     // drawing side hands it back to fsapp_adornment_on_uploaded.
@@ -266,7 +266,7 @@ typedef struct fsapp_snapshot {
     fsapp_snapshot_pacer_t pacer;
     fsapp_snapshot_phases_t phases;
     // The number of automation screenshots requested when the snapshot was written
-    // (fsapp-automation-screenshot.h): the drawing side takes those it has not taken yet at the
+    // (fs/app/automation-screenshot.h): the drawing side takes those it has not taken yet at the
     // swap of a frame drawn from it.
     int64_t screenshots;
 } fsapp_snapshot_t;

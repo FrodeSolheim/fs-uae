@@ -17,7 +17,7 @@
 #include <Python.h>
 
 #define FSUAE_INTERNAL
-#include "fsuae-path.h"
+#include "fs/uae/path.h"
 
 #include <SDL3/SDL.h>
 #include <glib.h>

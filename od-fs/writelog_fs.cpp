@@ -129,7 +129,7 @@ TCHAR *conlogfile = NULL;
 // While the automation channel is on (FSUAE_AUTOMATION=stdio), stdin has its requests and stdout
 // its replies: the debugger console then never reads stdin, and writes to stderr instead of stdout.
 // The glue checks the variable itself, as UAE host code does not use the modules; keep the value in
-// step with fsapp-automation.cpp, where "stdio" is the only one that turns the channel on.
+// step with fs/app/automation.cpp, where "stdio" is the only one that turns the channel on.
 static bool automation_channel_is_on(void)
 {
 	static int on = -1;

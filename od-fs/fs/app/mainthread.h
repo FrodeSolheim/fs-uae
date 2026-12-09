@@ -6,12 +6,12 @@
  * render thread mode the main thread runs the host window side and the render thread the drawing
  * side (below, "The two modes"):
  *
- * - The host window side: the events (the shortcuts, fsapp-main.h, which consume their key events;
- *   then routing, fsapp-input.h, which gives input to the event hooks or to the focused surface;
+ * - The host window side: the events (the shortcuts, fs/app/main.h, which consume their key events;
+ *   then routing, fs/app/input.h, which gives input to the event hooks or to the focused surface;
  *   then fsapp's handling, which carries out window operations such as resizing and fullscreen at
  *   once, and copies the events that routing leaves to the UI for the UI thread), the display hooks
  *   when the host display changes and the frame hooks. It then writes the frame's snapshot
- *   (fsapp-snapshot.h): the window's size in pixels and in window coordinates, its scale, its
+ *   (fs/app/snapshot.h): the window's size in pixels and in window coordinates, its scale, its
  *   background colour, the host refresh rate and whether every swap waits for a host vertical
  *   blank, the surface layout (the pending record of a UI frame taken and applied, the flat list,
  *   and the record's content and destroyed surfaces), the adornments, and the pacer.
@@ -32,7 +32,7 @@
  *   starts the render thread, which makes it current and runs the drawing side's frames; the main
  *   thread runs only the host window side and never waits for the render thread (but to join it
  *   when the loop ends). The host window side writes the next snapshot into one slot under a short
- *   lock (fsapp-snapshot.h), writing over one not taken yet, and carrying over what that one hands
+ *   lock (fs/app/snapshot.h), writing over one not taken yet, and carrying over what that one hands
  *   over only once (a record, destroyed surfaces and adornments, new adornment content: each by the
  *   module that owns it); the render thread takes the newest when its frame starts, or else draws
  *   from the one it has, without handing anything over twice. With a pacer in its snapshot the
@@ -47,26 +47,26 @@
  *
  * Without a pacer the loop draws on demand: the host window side runs on every wake (and after
  * every event), but the drawing side only runs when a frame is needed: the UI handed over a
- * record, the window changed (resized, exposed, ...), an adornment changed (fsapp-adornment.h), the
- * pacer was set or cleared, a frame was requested (fsapp_frame_request), or keep drawing is held
- * (fsapp_frame_take_keep_drawing). It is drawn at up to the host refresh rate (60 Hz when not
+ * record, the window changed (resized, exposed, ...), an adornment changed (fs/app/adornment.h),
+ * the pacer was set or cleared, a frame was requested (fsapp_frame_request), or keep drawing is
+ * held (fsapp_frame_take_keep_drawing). It is drawn at up to the host refresh rate (60 Hz when not
  * known): a frame is due one refresh period after the previous one was (or now, when later), and
  * the loop waits for it in the frame wait, then runs the host window side again, which starts the
  * frame; a wake ends that wait too, so the host window side runs again first. When the pacer is
  * cleared, the next frame is due at once, and swap interval 1 applies before its swap.
  *
- * The phases of a frame, named the same in code (fsapp_frame_phase_t in fsapp-frame.h), the log
+ * The phases of a frame, named the same in code (fsapp_frame_phase_t in fs/app/frame.h), the log
  * and the performance graph:
  *
  *  1. the events (events): the host window side's event pump and quit check;
  *  2. per-frame work (frame_work): the display hooks and the frame hooks on the host window side,
  *     and the snapshot, then the drawing hooks, which start the drawing side;
  *  3. the UI upload (ui_upload): clearing the window, uploading the content of the record the
- *     frame takes in, if it has one, and the adornments' new content (fsapp-adornment.h), and then
+ *     frame takes in, if it has one, and the adornments' new content (fs/app/adornment.h), and then
  *     marking the record taken in;
  *  4. drawing below (drawing_below): working out the frame plan, then its opaque surfaces and
  *     adornments and the emulation surface's fill, front to back, and the translucent ones behind
- *     the emulation surface (fsapp-compositor.h);
+ *     the emulation surface (fs/app/compositor.h);
  *  5. the wait (wait): the pacer's wait hook (below), or nothing without a pacer;
  *  6. drawing the paced surface (drawing_paced): the surface the pacer names (the emulation
  *     surface), from its streamed content, whenever it is visible; without a pacer, a visible
@@ -83,7 +83,7 @@
  *     waits until the next frame is due (below), before the next frame's phases start.
  *
  * A program with content on its own clock (FS-UAE's emulation, a video player) paces the loop with
- * a pacer (fsapp_pacer_t in fsapp-pacer.h), set and cleared on the host window side at any time
+ * a pacer (fsapp_pacer_t in fs/app/pacer.h), set and cleared on the host window side at any time
  * and taking effect when the next frame starts (through the snapshot). Its wait hook returns when
  * the frame should be finished and swapped: with new content, with no new content (the paced
  * surface's old content is drawn again), or on quit (the frame ends without drawing or swapping).
@@ -92,7 +92,7 @@
  * (the render thread in render thread mode), its other hooks on the host window side. The swap
  * interval belongs to whoever paces: the pacer's own while one is set, else 1.
  *
- * The drawing side's waits use the frame wait (fsapp_frame_wait in fsapp-frame.h) on SDL's clock,
+ * The drawing side's waits use the frame wait (fsapp_frame_wait in fs/app/frame.h) on SDL's clock,
  * which ends when woken from any thread (fsapp_frame_wake, which wakes both sides), at a time or
  * on quit; sending on the main channel wakes it. The host window side's own waits (until a frame
  * is due, idle) pump the events in both modes.
@@ -102,15 +102,15 @@
  * in each side's entry points (FSAPP_MAINTHREAD_ASSERT_DRAWING_SIDE and
  * FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE).
  *
- * Everything a UI frame changes reaches the loop through one record (fsapp-surface.h), which the UI
- * thread hands over in a pending slot under a short lock at the end of the UI frame, waking the
+ * Everything a UI frame changes reaches the loop through one record (fs/app/surface.h), which the
+ * UI thread hands over in a pending slot under a short lock at the end of the UI frame, waking the
  * loop; a record makes a frame needed. The host window side takes the pending record when it writes
  * the snapshot and applies it to its applied state (the live surfaces the flat list is built from,
  * rebuilt only when the layout changed); the snapshot carries the flat list in every frame, and the
  * record's content (each committed surface's buffer and size) and destroyed surfaces in the frame
  * that takes it. The drawing side uploads the content in the UI upload and then marks the record
  * taken in, which lets the UI thread start its next UI frame. The UI thread sleeps between UI
- * frames until it has a wake reason (fsapp-pythonthread.h): the host window side wakes it when it
+ * frames until it has a wake reason (fs/app/pythonthread.h): the host window side wakes it when it
  * copies events for it, and a frame that starts (on the host window side in one-thread mode, on
  * the render thread in render thread mode) after a UI frame was requested
  * (fsapp_pythonthread_request_ui_frame, which also requests the frame). Without a record the old
@@ -131,8 +131,8 @@
 #include <SDL3/SDL.h>
 #include <stdbool.h>
 
-#include "fsapp-frame.h"
-#include "fsapp-pacer.h"
+#include "fs/app/frame.h"
+#include "fs/app/pacer.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -145,7 +145,7 @@ extern "C" {
 struct fsapp_snapshot;
 struct fsapp_snapshot_window;
 
-// Called for the input events that routing gives the emulation (fsapp-input.h: keys and gamepad
+// Called for the input events that routing gives the emulation (fs/app/input.h: keys and gamepad
 // buttons and axes while the emulation surface has keyboard focus or the input grab is applied,
 // mouse input while the grab is applied; never the menu input, but a release of Start made by fsapp
 // when Start and Select become the menu input), and for every hotplug event (keyboards, mice,
@@ -157,7 +157,7 @@ typedef void (*fsapp_mainthread_event_hook_t)(SDL_Event *event);
 
 void fsapp_mainthread_add_event_hook(fsapp_mainthread_event_hook_t hook);
 
-// Calls the event hooks with an event that fsapp makes itself for the emulation (fsapp-input.h:
+// Calls the event hooks with an event that fsapp makes itself for the emulation (fs/app/input.h:
 // the release of Start when Start and Select become the menu input). Host window side.
 void fsapp_mainthread_call_event_hooks(SDL_Event *event);
 
@@ -187,7 +187,7 @@ typedef void (*fsapp_mainthread_display_hook_t)(double refresh_rate_hz, bool eve
 void fsapp_mainthread_add_display_hook(fsapp_mainthread_display_hook_t hook);
 
 // ----------------------------------------------------------------------------
-// The pacer (fsapp-pacer.h, and see the top of this file).
+// The pacer (fs/app/pacer.h, and see the top of this file).
 
 // Set the pacer (copied), or clear it with NULL, on the host window side (the main thread outside
 // the drawing side, for example in a frame hook) at any time. Takes effect when the next frame
@@ -219,18 +219,18 @@ void fsapp_mainthread_run(fsapp_mainthread_quit_requested_t quit_requested);
 void fsapp_mainthread_set_gl_grab(const char *swaps, const char *dir);
 
 // Sets whether the GL grab asks the program to quit (fsapp_main_quit) once its last grab is
-// written (false by default), for tests that end by themselves (the test scene, fsapp-testscene.h):
-// at once, or idle_ns nanoseconds later (above 0), so that a test can see whether the main loop
-// idles after the last grab (it logs the number of swaps made when it ends). Set on the main thread
-// before fsapp_mainthread_run, as the GL grab.
+// written (false by default), for tests that end by themselves (the test scene,
+// fs/app/testscene.h): at once, or idle_ns nanoseconds later (above 0), so that a test can see
+// whether the main loop idles after the last grab (it logs the number of swaps made when it ends).
+// Set on the main thread before fsapp_mainthread_run, as the GL grab.
 void fsapp_mainthread_set_quit_after_gl_grab(bool quit, int64_t idle_ns);
 
 // The number of swaps the main loop has made so far (the last swap's number, counted as the GL
 // grab counts them; 0 before the first). Any thread: for the test scene's stand-in UI thread
-// (fsapp-testscene.h), which makes its changes after given swaps.
+// (fs/app/testscene.h), which makes its changes after given swaps.
 int fsapp_mainthread_get_swap_count(void);
 
-// The snapshot of the frame being drawn (fsapp-snapshot.h), for fsapp's own code on the drawing
+// The snapshot of the frame being drawn (fs/app/snapshot.h), for fsapp's own code on the drawing
 // side (fsapp_surface_get_frame_rectangle). Drawing side, from the start of its frame.
 const struct fsapp_snapshot *fsapp_mainthread_get_drawing_snapshot(void);
 

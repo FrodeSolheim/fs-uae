@@ -2,7 +2,7 @@
  * The frames of the host window: their phases and their record, the frame wait and wake, and
  * drawing without a pacer (keep drawing and the request for one frame).
  *
- * The main loop (fsapp-mainthread.h) runs the frames; its top comment describes them, and its
+ * The main loop (fs/app/mainthread.h) runs the frames; its top comment describes them, and its
  * implementation file implements these calls.
  *
  * Copyright (c) 2026 Frode Solheim
@@ -21,7 +21,7 @@ extern "C" {
 // ----------------------------------------------------------------------------
 // The phases and the record.
 
-// The phases of a frame (see the top of fsapp-mainthread.h), in order. Their names
+// The phases of a frame (see the top of fs/app/mainthread.h), in order. Their names
 // (fsapp_frame_get_phase_name) are the enumerators' in lower case, and are used in the log and the
 // performance graph.
 typedef enum fsapp_frame_phase {
@@ -53,7 +53,7 @@ typedef enum fsapp_frame_host_vertical_blank {
     FSAPP_FRAME_HOST_VERTICAL_BLANK_OBSERVED,
 } fsapp_frame_host_vertical_blank_t;
 
-// A swap's presentation, as the windowing system reported it (fsapp-presentation.h): when it was
+// A swap's presentation, as the windowing system reported it (fs/app/presentation.h): when it was
 // shown, or that it was discarded (replaced before it was shown, or skipped).
 typedef struct fsapp_frame_presented {
     // The swap it is about (the frame record's swap number).
@@ -92,7 +92,7 @@ typedef struct fsapp_frame_presented {
 #define FSAPP_FRAME_MAX_PRESENTED 4
 
 // A refresh of the display, as the windowing system reported it from the hardware's timestamps
-// (fsapp-presentation.h; macOS only, from CVDisplayLink): the display's real vertical blank, not
+// (fs/app/presentation.h; macOS only, from CVDisplayLink): the display's real vertical blank, not
 // tied to a swap.
 typedef struct fsapp_frame_display_refresh {
     // When the display refreshed (converted to SDL's clock).
@@ -107,7 +107,7 @@ typedef struct fsapp_frame_display_refresh {
 // The most display refreshes one frame record carries (the newest ones).
 #define FSAPP_FRAME_MAX_DISPLAY_REFRESHES 8
 
-// What happened in a frame, given to the pacer's swapped hook (fsapp-pacer.h). All times are on
+// What happened in a frame, given to the pacer's swapped hook (fs/app/pacer.h). All times are on
 // SDL's clock (SDL_GetTicksNS) in nanoseconds. Frame ready and dropped frames are the pacer's own
 // and are not in it.
 typedef struct fsapp_frame_record {
@@ -128,7 +128,7 @@ typedef struct fsapp_frame_record {
     int64_t ui_frame_lag_swaps;
     int64_t ui_frame_lag_ns;
     // The presentations of earlier swaps (sometimes this one) the windowing system reported since
-    // the record before, oldest first (fsapp-presentation.h; none where it has no presentation
+    // the record before, oldest first (fs/app/presentation.h; none where it has no presentation
     // feedback). Traced, and fed by the pacer (fsemu) to its predicted host vertical blank.
     int presented_count;
     fsapp_frame_presented_t presented[FSAPP_FRAME_MAX_PRESENTED];
@@ -174,11 +174,11 @@ fsapp_frame_wait_result_t fsapp_frame_wait(int64_t until_ns);
 // calls it. The idle wait (no frame needed) blocks until an event comes, so whatever changes what
 // the main loop looks at from another thread (makes a frame needed, sets state that a frame hook
 // reads, asks to quit) calls it, or the change is seen only when the idle wait next looks again on
-// its own, after a while (see IDLE_WAIT_MS in fsapp-mainthread.cpp).
+// its own, after a while (see IDLE_WAIT_MS in fs/app/mainthread.cpp).
 void fsapp_frame_wake(void);
 
 // ----------------------------------------------------------------------------
-// Drawing without a pacer (see the top of fsapp-mainthread.h).
+// Drawing without a pacer (see the top of fs/app/mainthread.h).
 
 // Keep drawing: a counted switch that makes the main loop draw a frame every host refresh period
 // while no pacer is set, instead of only when a frame is needed. Whoever needs steady frames takes

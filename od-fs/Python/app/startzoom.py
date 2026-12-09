@@ -67,14 +67,14 @@ class StartZoom:
         # Emitted when the motion has changed (a step, the end, a cancel).
         self.moved = Signal[[]]()
         self._api = surface_api(1)
-        self._api.on_ui_frame(self._on_ui_frame)
+        self._ui_frame = self._api.on_ui_frame(self._on_ui_frame)
         emulator_window.fill_rect_changed.connect(self._on_fill_rect_changed)
         event_service.add_listener(fsemu.SESSION_ENDED_EVENT, self._on_session_ended)
         event_service.add_listener(fsemu.FIRST_FRAME_EVENT, self._on_first_frame)
 
     def close(self) -> None:
         """Stops following the UI frames, the host window's size and the session."""
-        self._api.on_ui_frame(None)
+        self._ui_frame.cancel()
         self._window.fill_rect_changed.disconnect(self._on_fill_rect_changed)
         self._events.remove_listener(self._on_session_ended, fsemu.SESSION_ENDED_EVENT)
         self._events.remove_listener(self._on_first_frame, fsemu.FIRST_FRAME_EVENT)

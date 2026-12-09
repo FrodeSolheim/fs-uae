@@ -4,7 +4,7 @@
  * Copyright (c) 2025-2026 Frode Solheim
  */
 
-#include "fsapp-file.h"
+#include "fs/app/file.h"
 
 #define _GNU_SOURCE 1
 // #include <fs/filesys.h>

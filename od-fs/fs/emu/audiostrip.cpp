@@ -1,5 +1,5 @@
 /*
- * The performance graph's audio strip (see fsemu-audiostrip.h).
+ * The performance graph's audio strip (see fs/emu/audiostrip.h).
  *
  * A row is drawn as a line of colours, one per column, each step over the one before: the
  * background, the levels and their marks, the drift correction band and the flag column.
@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsemu-audiostrip.h"
+#include "fs/emu/audiostrip.h"
 
 #include <stdio.h>
 #include <string.h>

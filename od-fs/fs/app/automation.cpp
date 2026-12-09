@@ -1,14 +1,14 @@
 /*
- * The automation channel (see fsapp-automation.h): the reader thread, dispatching on the main
+ * The automation channel (see fs/app/automation.h): the reader thread, dispatching on the main
  * thread, replies through the log writer, the pending count and the end of stdin, and fsapp's own
  * commands (status, sync, log and quit). The protocol itself (lines, parsing, checking and making
- * replies) is in fsapp-automation-protocol.cpp.
+ * replies) is in fs/app/automation-protocol.cpp.
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsapp-automation.h"
+#include "fs/app/automation.h"
 
 #include <SDL3/SDL.h>
 
@@ -19,10 +19,10 @@
 #include <vector>
 
 #include "fs/log.h"
-#include "fsapp-automation-protocol.h"
-#include "fsapp-input.h"
-#include "fsapp-main.h"
-#include "fsapp-pixels.h"
+#include "fs/app/automation-protocol.h"
+#include "fs/app/input.h"
+#include "fs/app/main.h"
+#include "fs/app/pixels.h"
 
 #ifdef _WIN32
 #include <windows.h>

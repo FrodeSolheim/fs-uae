@@ -32,8 +32,8 @@
 #include <limits.h>
 
 #include "fsdb_host.h"
-#include "fsapp-file.h"
-#include "fsapp-time.h"
+#include "fs/app/file.h"
+#include "fs/app/time.h"
 
 enum uaem_write_flags_t {
     WF_NEVER = (1 << 0),

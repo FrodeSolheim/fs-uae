@@ -1,8 +1,8 @@
-"""The base directory in the data directory's Paths.ini, as the Settings window's Folders page
-reads and changes it. The file is read as the native resolver reads it (fsuae-directories.c): UTF-8,
-"#" comments, [paths] with base_dir, cache_dir and logs_dir, each at most once and not empty; other
-keys and sections are kept as they are. Changing base_dir rewrites only its line, and a file that
-is not valid is never written over."""
+"""The base directory in the data directory's Paths.ini, as the Settings window's Folders page reads
+and changes it. The file is read as the native resolver reads it (fs/uae/directories.c): UTF-8, "#"
+comments, [paths] with base_dir, cache_dir and logs_dir, each at most once and not empty; other keys
+and sections are kept as they are. Changing base_dir rewrites only its line, and a file that is not
+valid is never written over."""
 
 import os
 import tempfile

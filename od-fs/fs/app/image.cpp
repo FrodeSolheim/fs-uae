@@ -5,15 +5,16 @@
  * Copyright (c) 2025-2026 Frode Solheim
  */
 
-#include "fsapp-image.h"
-
 #include <Python.h>
+
+#include "fs/app/image.h"
+
 #include <plutosvg.h>
 
-#include "fsapp-pythonthread.h"
-#include "fsapp-refable.h"
-#include "fsapp-surface.h"
-#include "fsapp-util.h"
+#include "fs/app/pythonthread.h"
+#include "fs/app/refable.h"
+#include "fs/app/surface.h"
+#include "fs/app/util.h"
 
 // ----------------------------------------------------------------------------
 
@@ -332,6 +333,21 @@ fsapp_image_t *fsapp_image_create_from_pixels(int width, int height, const uint8
     return image;
 }
 
+bool fsapp_image_copy_rgba_pixels(fsapp_image_t *image, void *pixels)
+{
+    SDL_Surface *converted = SDL_ConvertSurface(image->surface, SDL_PIXELFORMAT_RGBA32);
+    if (converted == NULL) {
+        return false;
+    }
+    size_t row_size = (size_t)converted->w * 4;
+    for (int y = 0; y < converted->h; y++) {
+        SDL_memcpy((uint8_t *)pixels + y * row_size,
+                   (const uint8_t *)converted->pixels + (size_t)y * converted->pitch, row_size);
+    }
+    SDL_DestroySurface(converted);
+    return true;
+}
+
 // ----------------------------------------------------------------------------
 
 // The capsule holds the image's reference from its load, released on the UI thread, where the
@@ -529,6 +545,31 @@ static PyObject *fsapp_image_python_get_pixels(PyObject *self, PyObject *args)
     return pixels;
 }
 
+// _fsapp_image.get_rgba_pixels(image): the image's own pixels as bytes R, G, B, A with straight
+// alpha, as a file has them, rows of width * 4 bytes from the top.
+static PyObject *fsapp_image_python_get_rgba_pixels(PyObject *self, PyObject *args)
+{
+    PyObject *image_capsule;
+    if (!PyArg_ParseTuple(args, "O:get_rgba_pixels", &image_capsule)) {
+        return NULL;
+    }
+    fsapp_image_t *image = (fsapp_image_t *)PyCapsule_GetPointer(image_capsule, "fsapp_image_t");
+    if (image == NULL) {
+        return NULL;
+    }
+    Py_ssize_t size = (Py_ssize_t)image->surface->w * image->surface->h * 4;
+    PyObject *pixels = PyBytes_FromStringAndSize(NULL, size);
+    if (pixels == NULL) {
+        return NULL;
+    }
+    if (!fsapp_image_copy_rgba_pixels(image, PyBytes_AS_STRING(pixels))) {
+        Py_DECREF(pixels);
+        PyErr_Format(PyExc_RuntimeError, "Could not convert the image: %s", SDL_GetError());
+        return NULL;
+    }
+    return pixels;
+}
+
 // ----------------------------------------------------------------------------
 
 static PyObject *fsapp_image_python_get_size(PyObject *self, PyObject *args)
@@ -637,6 +678,7 @@ static PyMethodDef fsapp_image_python_methods[] = {
     {"create_faded", fsapp_image_python_create_faded, METH_VARARGS, "..."},
     {"create", fsapp_image_python_create, METH_VARARGS, "..."},
     {"get_pixels", fsapp_image_python_get_pixels, METH_VARARGS, "..."},
+    {"get_rgba_pixels", fsapp_image_python_get_rgba_pixels, METH_VARARGS, "..."},
     {"load", fsapp_image_python_load, METH_VARARGS, "..."},
     {"load_data", fsapp_image_python_load_data, METH_VARARGS, "..."},
     {"load_sized_svg", fsapp_image_python_load_sized_svg, METH_VARARGS, "..."},

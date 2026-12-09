@@ -1,4 +1,6 @@
-#include "fsuae-hardware.h"
+#include <Python.h>
+
+#include "fs/uae/hardware.h"
 
 #define DUMMY_KEEP_INCLUDE_ORDER
 #include "sysconfig.h"
@@ -7,7 +9,7 @@
 
 #include "autoconf.h"
 #include "libuae.h"
-#include "midi.h"
+#include <midi.h>
 #include "rommgr.h"
 
 #include <string>

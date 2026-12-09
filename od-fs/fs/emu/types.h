@@ -1,10 +1,10 @@
 #ifndef FSEMU_TYPES_H
 #define FSEMU_TYPES_H
 
-#include "fsemu-config.h"
+#include "fs/emu/config.h"
 
 #ifdef FSEMU_SDL
-#include "fsemu-sdl.h"
+#include "fs/emu/sdl.h"
 #endif
 
 #include <stdbool.h>

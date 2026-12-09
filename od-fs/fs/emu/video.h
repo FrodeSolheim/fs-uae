@@ -4,10 +4,10 @@
  * The emulation thread posts each emulated frame in slices to a queue (fsemu_video_post_frame).
  * On the main loop's drawing side, fsemu's pacer takes them in from its wait hook
  * (fsemu_video_work) and hands them to fsapp as the emulation surface's streamed content
- * (fsapp-surface.h, "Streamed content"): a frame is begun with its upload region, each slice is
+ * (fs/app/surface.h, "Streamed content"): a frame is begun with its upload region, each slice is
  * uploaded, and at frame ready the frame is committed with its source rectangle (the crop) and its
  * picture rectangle, which fsemu's layout code works out from the crop and fit policies
- * (fsemu-layout.h). fsapp draws only the picture: what is behind the surface (the program's
+ * (fs/emu/layout.h). fsapp draws only the picture: what is behind the surface (the program's
  * backdrop) shows in the bars around it. fsemu makes no GL calls.
  *
  * Copyright (c) 2019-2026 Frode Solheim
@@ -17,11 +17,11 @@
 #define FSEMU_VIDEO_H
 
 #include "fs/log.h"
-#include "fsapp-util.h"
-#include "fsemu-common.h"
-#include "fsemu-config.h"
-#include "fsemu-layout.h"
-#include "fsemu-types.h"
+#include "fs/app/util.h"
+#include "fs/emu/common.h"
+#include "fs/emu/config.h"
+#include "fs/emu/layout.h"
+#include "fs/emu/types.h"
 
 // ----------------------------------------------------------------------------
 // Types
@@ -48,6 +48,10 @@ typedef struct fsemu_video_frame_t {
     // The pixel aspect ratio the picture is shown at: a pixel's width divided by its height (0:
     // square), set by the client, which knows the video standard and the mode.
     double pixel_aspect_ratio;
+    // How many rows of the picture make one line (2 when the client draws each line twice; 0
+    // counts as 1), set by the client: fsemu commits it with the frame, for a pass chain
+    // (fsapp_surface_commit_streamed_frame). The last slice's counts.
+    int rows_per_line;
     int flags;
     // The emulated frame whose lines the picture has, set by the client before posting it
     // (fsemu_video_get_posting_frame_number).
@@ -88,7 +92,7 @@ void fsemu_video_set_vsync(int vsync);
 
 // Reads the options the video setup uses, with the modules it sets up first that read options of
 // their own (the layout, the frame and the screenshots), once, on the main thread, where fsemu's
-// options are read (fsemu-option.h). fsemu_video_init calls it first; in render thread mode, where
+// options are read (fs/emu/option.h). fsemu_video_init calls it first; in render thread mode, where
 // fsemu_video_init runs on the render thread (fsemu's drawing hook), the frame hook calls it
 // before. Can safely be called more than once.
 void fsemu_video_read_options(void);
@@ -130,7 +134,7 @@ double fsemu_video_get_host_refresh_interval_ns(void);
 // is committed with its source rectangle and picture rectangle. Returns true if it took one in.
 // Drawing side (fsemu's pacer's wait hook).
 bool fsemu_video_work(int32_t timeout_ms);
-// The app event (fsapp-events.h; Python's fsemu.FIRST_FRAME_EVENT) the UI thread gets when a
+// The app event (fs/app/events.h; Python's fsemu.FIRST_FRAME_EVENT) the UI thread gets when a
 // frame is committed to an emulation surface with no content (a session's first frame).
 #define FSEMU_VIDEO_FIRST_FRAME_EVENT "FSEMU_FIRST_FRAME"
 
@@ -202,7 +206,7 @@ int64_t fsemu_video_get_shown_emulated_frame_number(void);
 // that frame's lines are drawn, in slices up to the last one at the end of its lines, or with
 // after_frame_end, the frame before, for a picture posted whole after that frame's end (a few
 // lines into the next frame, at the display's vertical sync). With vsync on, the start gate of
-// frame N waits for the host vertical blank that shows picture N - 2 (fsemu-frame.cpp), the one
+// frame N waits for the host vertical blank that shows picture N - 2 (fs/emu/frame.cpp), the one
 // posted at the end of frame N - 2's lines. Emulation thread.
 int fsemu_video_get_posting_frame_number(bool after_frame_end);
 

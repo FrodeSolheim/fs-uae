@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-// The app events (fsapp-events.h) of a drag and a drop. Those with a position name the surface
+// The app events (fs/app/events.h) of a drag and a drop. Those with a position name the surface
 // under it (fsapp_input_find_drop_target), by its id as surface events name it
 // (_fsapp_surface.get_id), in decimal as strdata2 (NULL over no surface), and give the position in
 // that surface's buffer pixels as floatdata and floatdata2 (in the host window's pixels over no

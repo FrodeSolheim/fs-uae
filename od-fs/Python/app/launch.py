@@ -358,7 +358,7 @@ def _start_session(launch: launches.Launch, prepared: _Prepared) -> None:
     restart_with_options(prepared.options, live.launch, prepared.base_dir)
     # The devices for the ports; DeviceRobotService connects them ("auto" lets it choose).
     # REVIEW: The ports' modes are not applied: FS-UAE 5 cannot switch a port's mode yet
-    # (change_port_device_mode is disabled in fsuae-events.cpp).
+    # (change_port_device_mode is disabled in fs/uae/events.cpp).
     for port in PORTS:
         ports.set_port_device(port, PortDevice(port).get(config) or AUTO_DEVICE)
     for listener in list(_start_listeners):

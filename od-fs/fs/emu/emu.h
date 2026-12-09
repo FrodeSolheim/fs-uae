@@ -2,10 +2,10 @@
 #define FSEMU_H
 
 #include "fs/log.h"
-#include "fsemu-common.h"
-#include "fsemu-config.h"
-#include "fsemu-types.h"
-#include "fsemu-video.h"
+#include "fs/emu/common.h"
+#include "fs/emu/config.h"
+#include "fs/emu/types.h"
+#include "fs/emu/video.h"
 
 #ifdef __cplusplus
 extern "C" {

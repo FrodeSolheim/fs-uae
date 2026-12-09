@@ -4,7 +4,9 @@ such as the emulation surface's hand-over to the emulator window)."""
 import _fsapp_surface
 
 from ._capsule import SurfaceCapsule
-from .v1 import Band, Role, ScaleSupport, Surface, SurfaceEventHandler, _surface_capsule
+from ._impl_v1 import Surface as _Surface
+from ._impl_v1 import _surface_capsule
+from .v1 import Band, Role, ScaleSupport, Surface, SurfaceEventHandler
 
 
 def adopt_child(
@@ -20,7 +22,7 @@ def adopt_child(
     _fsapp_surface.set_role(capsule, Role.CHILD, _surface_capsule(parent))
     if handler is not None:
         _fsapp_surface.set_handler(capsule, handler)
-    return Surface._wrap(capsule, (0, 0), scale_support, False)
+    return _Surface._wrap(capsule, (0, 0), scale_support, False)
 
 
 # The host window chrome's band, frontmost: in front of the panel band and the overlays. Not in

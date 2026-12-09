@@ -1,4 +1,4 @@
-# Options whose value can be the next argument (--base-dir PATH), as fsuae-init.cpp reads them.
+# Options whose value can be the next argument (--base-dir PATH), as fs/uae/init.cpp reads them.
 OPTIONS_WITH_VALUE = ("--base-dir",)
 
 

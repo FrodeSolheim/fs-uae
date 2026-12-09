@@ -1,5 +1,5 @@
 /*
- * Presentation feedback's backends (private to fsapp-presentation*.cpp): one per windowing system
+ * Presentation feedback's backends (private to fs/app/presentation*.cpp): one per windowing system
  * that reports presentations or the display's refreshes, chosen by SDL's video driver.
  *
  * A backend uses the windowing system's client library with dlopen (on Linux, as SDL or the GL
@@ -18,7 +18,7 @@
 
 #include <SDL3/SDL.h>
 
-#include "fsapp-frame.h"
+#include "fs/app/frame.h"
 
 #ifdef __cplusplus
 extern "C" {

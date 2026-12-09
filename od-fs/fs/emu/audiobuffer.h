@@ -1,14 +1,14 @@
 #ifndef FSEMU_AUDIOBUFFER_H
 #define FSEMU_AUDIOBUFFER_H
 
-// fsemu's audio ring buffer (fsemu-audioring.h): the one between the emulation thread (the writer)
+// fsemu's audio ring buffer (fs/emu/audioring.h): the one between the emulation thread (the writer)
 // and the audio callback (the reader), with the target audio buffer level, and audio overruns and
 // resets recorded in the timing trace.
 
-#include "fsemu-audioring.h"
-#include "fsemu-common.h"
-#include "fsemu-config.h"
-#include "fsemu-types.h"
+#include "fs/emu/audioring.h"
+#include "fs/emu/common.h"
+#include "fs/emu/config.h"
+#include "fs/emu/types.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -23,7 +23,8 @@ void fsemu_audiobuffer_init(void);
 
 // Writes audio. The first write starts at the target audio buffer level (counting the level
 // outside the audio ring buffer), with silence before it. A write that would take the level above
-// the ceiling is an audio overrun (fsemu-audioring.h). While warping, the audio is dropped (muted).
+// the ceiling is an audio overrun (fs/emu/audioring.h). While warping, the audio is dropped
+// (muted).
 void fsemu_audiobuffer_update(const void *data, int size);
 
 void fsemu_audiobuffer_write_silence(int size);
@@ -54,7 +55,7 @@ void fsemu_audiobuffer_clear_to_target(void);
 // Nothing before the first write.
 void fsemu_audiobuffer_fill_to_target(void);
 
-// The write position, and the position the reader goes on from (fsemu-audioring.h).
+// The write position, and the position the reader goes on from (fs/emu/audioring.h).
 int64_t fsemu_audiobuffer_get_write_position(void);
 int64_t fsemu_audiobuffer_get_read_position(void);
 

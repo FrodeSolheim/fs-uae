@@ -1,6 +1,6 @@
 /*
  * The UI sync waits: the bookkeeping behind the automation channel's ui.sync
- * (fsapp-automation-ui.h), which replies once the state of a UI frame has been shown in a swap.
+ * (fs/app/automation-ui.h), which replies once the state of a UI frame has been shown in a swap.
  *
  * UI frames are numbered from 1 (fsapp_surface_get_ui_frame), and each record carries the number
  * of the UI frame that handed it over. A UI frame that changes nothing hands over no record: what
@@ -9,7 +9,7 @@
  * in a swap. Records are shown in the order they were handed over (one is in flight at a time), so
  * the unit keeps only the latest record shown and its swap.
  *
- * A pure unit with no SDL, clock, thread or other module, like routing (fsapp-routing.h), so that
+ * A pure unit with no SDL, clock, thread or other module, like routing (fs/app/routing.h), so that
  * its tests (od-fs/tests/fsapp) compile its source file alone. Not thread-safe: the caller locks.
  *
  * Copyright (c) 2026 Frode Solheim

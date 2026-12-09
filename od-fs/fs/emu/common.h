@@ -4,7 +4,7 @@
 #include <stdbool.h>
 
 #include "fs/log.h"
-#include "fsemu-config.h"
+#include "fs/emu/config.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -29,7 +29,7 @@
  *   is exactly representable in the 16-bit depth buffer, the frontmost the nearest. A list longer
  *   than FSAPP_FRAME_PLAN_PLACE_COUNT drops the entries at the back (steps.dropped_count).
  *
- * The steps (the order in which the main loop draws a frame, see fsapp-compositor.h; step 3 is the
+ * The steps (the order in which the main loop draws a frame, see fs/app/compositor.h; step 3 is the
  * wait for the emulated frame, which has no entries):
  *
  * 1. The opaque entries, front to back. At the emulation surface's place: with no content when it

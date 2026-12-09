@@ -1,10 +1,10 @@
 /*
- * The shortcut registry (fsapp-shortcuts.h, which describes the rules).
+ * The shortcut registry (fs/app/shortcuts.h, which describes the rules).
  *
  * Copyright (c) 2026 Frode Solheim
  */
 
-#include "fsapp-shortcuts.h"
+#include "fs/app/shortcuts.h"
 
 #include <bitset>
 #include <vector>

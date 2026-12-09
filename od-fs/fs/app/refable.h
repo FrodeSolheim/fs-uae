@@ -9,7 +9,7 @@
 
 #include <SDL3/SDL.h>
 
-#include "fsapp-config.h"
+#include "fs/app/config.h"
 
 #ifdef __cplusplus
 extern "C" {

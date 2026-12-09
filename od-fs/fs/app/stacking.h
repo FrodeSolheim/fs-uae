@@ -2,7 +2,7 @@
  * Stacking: the stacking order of the surfaces, back to front, from their trees, roles, bands and
  * raise order. The compositor's flat list and routing's hit test both follow it.
  *
- * A pure unit with no SDL, clock, thread or other module, like routing (fsapp-routing.h), so that
+ * A pure unit with no SDL, clock, thread or other module, like routing (fs/app/routing.h), so that
  * its tests (od-fs/tests/fsapp) compile its source file alone.
  *
  * The rules:

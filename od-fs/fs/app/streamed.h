@@ -1,7 +1,7 @@
 /*
  * Streamed content on the drawing side: the two textures of each surface with streamed content,
  * the uploads into them and the commit that switches them (the client's calls are in
- * fsapp-surface.h, "Streamed content"), and what the compositor reads to draw it.
+ * fs/app/surface.h, "Streamed content"), and what the compositor reads to draw it.
  *
  * Everything here belongs to the main loop's drawing side. The state is kept by the surface's id
  * (fsapp_snapshot_surface_t.id), from the first call for the surface until the compositor deletes
@@ -22,7 +22,7 @@
 #include <SDL3/SDL_opengl.h>
 #include <stdbool.h>
 
-#include "fsapp-surface.h"
+#include "fs/app/surface.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -46,6 +46,12 @@ typedef struct fsapp_streamed_content {
     int region_width;
     int region_height;
     fsapp_surface_stream_filter_t filter;
+    // The last commit's rows per line (1 or more).
+    int rows_per_line;
+    // The number of commits so far: it changes with each commit.
+    Uint64 commit;
+    // The last commit's frame in the timing trace (fsapp_surface_commit_streamed_frame).
+    int64_t trace_frame;
 } fsapp_streamed_content_t;
 
 // The streamed content of the surface with that id as it is now (after a commit made in the wait,
@@ -53,7 +59,8 @@ typedef struct fsapp_streamed_content {
 void fsapp_streamed_get_content(const void *id, fsapp_streamed_content_t *content);
 
 // Destroys the streamed content of the surface with that id (a destroyed surface), if it has any:
-// deletes its textures and forgets its state. Drawing side.
+// deletes its textures and its pass chain (fs/app/chain-runner.h) and forgets its state. Drawing
+// side.
 void fsapp_streamed_destroy(const void *id);
 
 #ifdef __cplusplus

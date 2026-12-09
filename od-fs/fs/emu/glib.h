@@ -1,7 +1,7 @@
 #ifndef FSEMU_GLIB_H
 #define FSEMU_GLIB_H
 
-#include "fsemu-common.h"
+#include "fs/emu/common.h"
 
 #ifdef FSEMU_GLIB
 

@@ -3,8 +3,8 @@
  *
  * A surface's positions, sizes, buffer, damage and picture rectangle are in its buffer pixels: for
  * a surface with the scale support "any", pixels of the host window's drawable (device pixels); for
- * one with "1 only" (the default), pixels that cover ratio device pixels each (fsapp-pixels.h). The
- * host window side draws and hit tests each surface at its device rectangle
+ * one with "1 only" (the default), pixels that cover ratio device pixels each (fs/app/pixels.h).
+ * The host window side draws and hit tests each surface at its device rectangle
  * (fsapp_pixels_get_device_rectangle), with nearest sampling when its ratio is whole, else linear,
  * and gives pointer positions to it in its buffer pixels.
  *
@@ -24,7 +24,7 @@
  * the surfaces created and changed in it, with their new client state and, for those committed,
  * their content (buffer, size and damaged rectangles), the raise, lower and focus requests made in
  * it (fsapp_surface_raise, fsapp_surface_lower, fsapp_surface_request_focus), and the changes made
- * in it to the adornments attached to surfaces (fsapp-adornment.h), and hands the record over in a
+ * in it to the adornments attached to surfaces (fs/app/adornment.h), and hands the record over in a
  * pending slot under a short lock (never held while drawing, uploading or running Python), waking
  * the main loop. A UI frame that changed nothing hands over nothing (except the first UI frame,
  * which always does). Setters that set the value a surface already has change nothing. The UI
@@ -58,7 +58,7 @@
  * drawn rectangle of the frame's swap gives.
  *
  * The stacking order (back to front) of the applied surfaces is computed from their roles, parents,
- * bands and raise order (fsapp-stacking.h, which has the rules); the flat list and routing's list
+ * bands and raise order (fs/app/stacking.h, which has the rules); the flat list and routing's list
  * follow it. A surface left out of it (a child or popup whose parent is gone) is neither drawn nor
  * routed to, and neither is one that is not shown: a hidden surface hides its descendants.
  *
@@ -72,16 +72,16 @@
 #ifndef FSAPP_SURFACE_H
 #define FSAPP_SURFACE_H
 
-#include <Python.h>
 #include <SDL3/SDL.h>
 
-#include "fsapp-config.h"
+#include "fs/app/config.h"
 #include "fs/log.h"
-#include "fsapp-pixels.h"
-#include "fsapp-refable.h"
-#include "fsapp-routing.h"
-#include "fsapp-snapshot.h"
-#include "fsapp-stacking.h"
+#include "fs/app/pixels.h"
+#include "fs/app/pyobject.h"
+#include "fs/app/refable.h"
+#include "fs/app/routing.h"
+#include "fs/app/snapshot.h"
+#include "fs/app/stacking.h"
 
 struct fsapp_surface;
 typedef struct fsapp_surface fsapp_surface_t;
@@ -121,7 +121,7 @@ typedef enum fsapp_surface_pointer_shape {
     FSAPP_SURFACE_POINTER_COUNT,
 } fsapp_surface_pointer_shape_t;
 
-// A surface's shadow, fsapp_surface_shadow_t, is in fsapp-snapshot.h: the snapshot carries it too.
+// A surface's shadow, fsapp_surface_shadow_t, is in fs/app/snapshot.h: the snapshot carries it too.
 
 #ifdef __cplusplus
 extern "C" {
@@ -239,7 +239,7 @@ struct fsapp_surface {
         // Whether a surface with a buffer has content (committed with a size that is not empty).
         bool has_content;
         fsapp_surface_state_t state;
-        // The raise order (fsapp-stacking.h): 0 until it is first raised or lowered
+        // The raise order (fs/app/stacking.h): 0 until it is first raised or lowered
         // (fsapp_surface_raise, fsapp_surface_lower).
         int64_t raise;
         // Whether it was left out of the last stacking order (logged when it is first left out).
@@ -313,9 +313,13 @@ void fsapp_surface_upload_streamed_slice(fsapp_surface_t *surface, int y, int he
 // Commit the frame begun: its back texture becomes the front texture, drawn from this frame on
 // (when called in the wait, in this frame's swap), with the source rectangle (the part of the
 // upload region shown) drawn into the picture rectangle (the surface's coordinates). Every row of
-// the region should have been uploaded.
+// the region should have been uploaded. rows_per_line is how many rows of the source make one line
+// of the picture (2 for an emulated picture with each line drawn twice, else 1; below 1 counts as
+// 1): only a pass chain (fs/app/chain.h) uses it, which gets one row of each line. trace_frame is
+// the frame the timing trace (fs/trace.h) gives a chain's run on it, or FS_TRACE_NO_FRAME.
 void fsapp_surface_commit_streamed_frame(fsapp_surface_t *surface, const SDL_Rect *source,
-                                         const SDL_Rect *picture);
+                                         const SDL_Rect *picture, int rows_per_line,
+                                         int64_t trace_frame);
 
 // Set how the content is sampled (linear by default).
 void fsapp_surface_set_streamed_filter(fsapp_surface_t *surface,
@@ -363,8 +367,8 @@ void fsapp_surface_commit(fsapp_surface_t *surface, const SDL_Rect *damage, int 
 void fsapp_surface_resize(fsapp_surface_t *surface, int width, int height);
 
 // Unstable: the surface's role and, for a child or popup, its parent, which decide its place in the
-// stacking order (fsapp-stacking.h). A top-level by default. A child or popup takes a parent, and a
-// top-level or an overlay none: a call that breaks this, or names the surface itself, one of its
+// stacking order (fs/app/stacking.h). A top-level by default. A child or popup takes a parent, and
+// a top-level or an overlay none: a call that breaks this, or names the surface itself, one of its
 // descendants or a destroyed surface as the parent, is logged as an error and ignored. The surface
 // holds a reference to its parent. A child's or popup's position is in the host window's pixels, as
 // any surface's: it does not follow its parent. Like the other setters below, it writes the client
@@ -374,19 +378,19 @@ void fsapp_surface_resize(fsapp_surface_t *surface, int width, int height);
 void fsapp_surface_set_role(fsapp_surface_t *surface, fsapp_stacking_role_t role,
                             fsapp_surface_t *parent);
 
-// Unstable: the band of a top-level (fsapp-stacking.h; it counts for top-levels only). Normal by
+// Unstable: the band of a top-level (fs/app/stacking.h; it counts for top-levels only). Normal by
 // default. Called as fsapp_surface_set_role (_fsapp_surface's set_band does the same).
 void fsapp_surface_set_band(fsapp_surface_t *surface, fsapp_stacking_band_t band);
 
 // Unstable, for the top: names the surface in a top-level's tree that gets the keys while the tree
-// has keyboard focus (its key target, fsapp-input.h), or with NULL the top-level itself, as by
+// has keyboard focus (its key target, fs/app/input.h), or with NULL the top-level itself, as by
 // default. The key target stays named while it is hidden or out of the tree, and the top-level gets
 // the keys meanwhile. A call for a surface that is not a top-level, or naming a surface outside its
 // tree or destroyed, is logged as an error and ignored. Called as fsapp_surface_set_role
 // (_fsapp_surface's set_key_target does the same).
 void fsapp_surface_set_key_target(fsapp_surface_t *top_level, fsapp_surface_t *surface);
 
-// Unstable: raises the surface in front of the others of its kind (fsapp-stacking.h): a top-level
+// Unstable: raises the surface in front of the others of its kind (fs/app/stacking.h): a top-level
 // in front of the top-levels in its band, an overlay in front of the overlays, and a child or popup
 // in front of its siblings. The request goes with the UI frame's record and is applied after the
 // record's other changes, in order with the UI frame's other raise requests; it is ignored for a
@@ -400,7 +404,7 @@ void fsapp_surface_raise(fsapp_surface_t *surface);
 // top-level behind the top-levels in its band, an overlay behind the overlays, and a child or popup
 // behind its siblings. It goes with the UI frame's record, in order with its raise requests. When
 // the lowered top-level's tree has keyboard focus, focus moves to the topmost focusable top-level
-// in its band (fsapp-routing.h), which is the lowered one when it is alone there. Called as
+// in its band (fs/app/routing.h), which is the lowered one when it is alone there. Called as
 // fsapp_surface_set_role (_fsapp_surface's lower_surface does the same).
 void fsapp_surface_lower(fsapp_surface_t *surface);
 
@@ -479,33 +483,33 @@ void fsapp_surface_set_position(fsapp_surface_t *surface, int x, int y);
 // (_fsapp_surface's set_visible does the same).
 void fsapp_surface_set_visible(fsapp_surface_t *surface, bool visible);
 
-// Unstable: whether a top-level's tree may take keyboard focus (fsapp-input.h; for other surfaces
+// Unstable: whether a top-level's tree may take keyboard focus (fs/app/input.h; for other surfaces
 // it does not count). Not focusable by default. Called as fsapp_surface_set_role (_fsapp_surface's
 // set_focusable does the same).
 void fsapp_surface_set_focusable(fsapp_surface_t *surface, bool focusable);
 
-// Unstable: whether a press raises a top-level's tree (fsapp-input.h; for other surfaces it does
+// Unstable: whether a press raises a top-level's tree (fs/app/input.h; for other surfaces it does
 // not count). On by default. Called as fsapp_surface_set_role (_fsapp_surface's
 // set_raise_on_press does the same).
 void fsapp_surface_set_raise_on_press(fsapp_surface_t *surface, bool raise_on_press);
 
-// Unstable: whether the surface asks for text input (fsapp-input.h): while it is the key target and
-// the emulation does not have the input, SDL's text input is on and the surface gets the text. Off
-// by default. Called as fsapp_surface_set_role (_fsapp_surface's set_text_input does the same).
+// Unstable: whether the surface asks for text input (fs/app/input.h): while it is the key target
+// and the emulation does not have the input, SDL's text input is on and the surface gets the text.
+// Off by default. Called as fsapp_surface_set_role (_fsapp_surface's set_text_input does the same).
 void fsapp_surface_set_text_input(fsapp_surface_t *surface, bool text_input);
 
 // Unstable: where the text being edited is in the surface (area, in its buffer pixels relative to
-// it), and the caret's offset from the area's left edge (fsapp-input.h): while the surface is the
+// it), and the caret's offset from the area's left edge (fs/app/input.h): while the surface is the
 // key target with text input on, the host's input method places its candidate window by it. NULL
 // for none, as by default. Called as fsapp_surface_set_role.
 void fsapp_surface_set_text_input_area(fsapp_surface_t *surface, const SDL_Rect *area, int cursor);
 
-// Unstable: the pointer's shape while the surface has pointer focus (fsapp-input.h), default by
+// Unstable: the pointer's shape while the surface has pointer focus (fs/app/input.h), default by
 // default. An unknown shape is logged as an error and ignored. Called as fsapp_surface_set_role.
 void fsapp_surface_set_pointer_shape(fsapp_surface_t *surface,
                                      fsapp_surface_pointer_shape_t pointer_shape);
 
-// Unstable: the surface's scale support (fsapp-pixels.h): "1 only" (FSAPP_PIXELS_SCALE_ONE) by
+// Unstable: the surface's scale support (fs/app/pixels.h): "1 only" (FSAPP_PIXELS_SCALE_ONE) by
 // default, or "any" (FSAPP_PIXELS_SCALE_ANY). Its handler's configure follows it: the host
 // window's size in its buffer pixels and its surface scale (fsapp_pixels_get_surface_configure).
 // An unknown value is logged as an error and ignored. Like the other setters, call it on the UI
@@ -519,7 +523,7 @@ void fsapp_surface_set_scale_support(fsapp_surface_t *surface,
 // call it on the UI thread (or before the UI thread is started).
 fsapp_pixels_scale_support_t fsapp_surface_get_scale_support(const fsapp_surface_t *surface);
 
-// Unstable: asks for keyboard focus for the surface's tree (fsapp-input.h). The request goes with
+// Unstable: asks for keyboard focus for the surface's tree (fs/app/input.h). The request goes with
 // the UI frame's record and is applied, in order with the UI frame's other requests, after the
 // record's other changes; it is ignored if the tree's top-level is not focusable or not visible
 // then. Called as fsapp_surface_set_role (_fsapp_surface's request_focus does the same).
@@ -582,7 +586,7 @@ void fsapp_surface_stop_ui_frames(void);
 // first), and the number of the UI frame that handed over the latest record (0 before the first).
 // Each record carries its UI frame's number to the snapshot that takes it in
 // (fsapp_snapshot_layout_t.ui_frame), so that the drawing side can tell which UI frame's record a
-// swap shows (the automation channel's ui.sync, fsapp-automation-ui.h).
+// swap shows (the automation channel's ui.sync, fs/app/automation-ui.h).
 uint64_t fsapp_surface_get_ui_frame(void);
 uint64_t fsapp_surface_get_record_ui_frame(void);
 
@@ -597,14 +601,14 @@ bool fsapp_surface_has_taken_first_record(void);
 // The layout's storage is the host window side's, until the next call.
 //
 // untaken is the layout of the next snapshot when the drawing side has not taken it yet (render
-// thread mode, fsapp-mainthread.h), whose record (its content and destroyed surfaces) is then
+// thread mode, fs/app/mainthread.h), whose record (its content and destroyed surfaces) is then
 // carried over into this one, and no new pending record is taken until it has been taken (at most
 // one record is in flight anyway: the UI thread hands over the next only after this one was taken
 // in). NULL when there is none (always in one-thread mode).
 void fsapp_surface_write_snapshot(fsapp_snapshot_layout_t *layout,
                                   const fsapp_snapshot_layout_t *untaken);
 
-// The host window side: the applied surfaces for routing (fsapp-routing.h), in the stacking order
+// The host window side: the applied surfaces for routing (fs/app/routing.h), in the stacking order
 // (back to front), with their device rectangles (fsapp_pixels_get_device_rectangle), visibility,
 // focusable flag, whether a press raises them, whether they take pointer input, whether they ask
 // for text input, their tree's top-level and a top-level's key target, as of the last record
@@ -639,7 +643,7 @@ void fsapp_surface_set_display_scale(float display_scale);
 
 // The host window side: raises an applied surface (identified by its pointer, as in routing's list;
 // nothing happens for one that is not applied) as fsapp_surface_raise does, at once rather than
-// with a record: for a press (fsapp-input.h). Routing's list follows at once, the flat list with
+// with a record: for a press (fs/app/input.h). Routing's list follows at once, the flat list with
 // the next frame, which this asks for.
 void fsapp_surface_raise_applied(const void *surface);
 

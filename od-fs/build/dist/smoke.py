@@ -65,7 +65,7 @@ PORTABLE_INI = "Extras/Portable.ini"
 # The Python home in a macOS dist (on Linux, Libs/<triplet>).
 MACOS_PYTHON_HOME = "FS-UAE.app/Contents/Resources/Python"
 
-# The GL grabs to request (buffer swap numbers, see FSUAE_GL_GRAB_FRAMES in fsapp-mainthread.cpp).
+# The GL grabs to request (buffer swap numbers, see FSUAE_GL_GRAB_FRAMES in fs/app/mainthread.cpp).
 GL_GRAB_FRAMES = [300, 600, 1000]
 
 # The part of a GL grab (the whole window) where the Amiga screen is, as fractions of the width and
@@ -75,12 +75,12 @@ GL_GRAB_FRAMES = [300, 600, 1000]
 EMULATION_AREA = ((0.05, 0.95), (0.10, 0.95))
 BLANK_MAX_FRACTION = 0.001
 
-# FS-UAE's log file in a portable dist (open_log_file in fsuae-init.cpp), which has the log's
+# FS-UAE's log file in a portable dist (open_log_file in fs/uae/init.cpp), which has the log's
 # lines with their prefix (LOG_PREFIX) as on stdout, and starts with the build header
-# (fsuae-buildinfo.cpp): the version line, then indented "<name>: <value>" lines.
+# (fs/uae/buildinfo.cpp): the version line, then indented "<name>: <value>" lines.
 LOG_FILE = "Logs/FS-UAE-5.log.txt"
 
-# The resolved directories' first log line (log_directories in fsuae-init.cpp): the lookup step,
+# The resolved directories' first log line (log_directories in fs/uae/init.cpp): the lookup step,
 # what was done with Paths.ini, and its path when there is one. Then the base directory's line.
 DIRECTORIES_LINE = re.compile(r"^Directories: lookup (\w+), Paths\.ini \w+(?:: .*)?$")
 BASE_DIR_PREFIX = "Directories: base_dir = "
@@ -297,7 +297,7 @@ def check_log(smoke: SmokeRun) -> None:
         for line in lines
     ):
         smoke.fail("FS-UAE did not start in portable mode (the dist is not its base directory)")
-    # The Python home (fsuae-path.cpp and init_python), and the standard library on sys.path (which
+    # The Python home (fs/uae/path.cpp and init_python), and the standard library on sys.path (which
     # FS-UAE prints when Python is running).
     python_home = real_path(smoke.dist_dir / smoke.python_home)
     prefix = "Setting Python Home to "

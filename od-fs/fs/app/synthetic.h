@@ -2,8 +2,8 @@
  * Synthetic input (GLOSSARY.md): SDL events built as SDL sends them for real devices and pushed
  * into SDL's queue (SDL_PushEvent), so that they go the real way through the main thread's event
  * handling (the shortcuts, routing, focus, navigation and the emulation's input). Shared by the
- * test input (FSAPP_TEST_INPUT, fsapp-testaids.h) and the automation channel's sdl commands
- * (fsapp-automation-input.h).
+ * test input (FSAPP_TEST_INPUT, fs/app/testaids.h) and the automation channel's sdl commands
+ * (fs/app/automation-input.h).
  *
  * Pushed events do not change SDL's own state (SDL_GetModState, SDL_GetMouseState), so nothing that
  * synthetic input must reach may poll it. The functions keep no state of their own but the host
@@ -58,7 +58,7 @@ bool fsapp_synthetic_push_mouse_motion(float x, float y, float xrel, float yrel,
 
 // Pushes a mouse button's press or release (SDL_EVENT_MOUSE_BUTTON_DOWN or _UP) for the host
 // window, at a position in window coordinates, with its click count (1, or 2 for a double click;
-// fsapp-clicks.h counts them as SDL does). Returns false when SDL could not push it.
+// fs/app/clicks.h counts them as SDL does). Returns false when SDL could not push it.
 bool fsapp_synthetic_push_mouse_button(Uint8 button, bool down, Uint8 clicks, float x, float y);
 
 #ifdef __cplusplus

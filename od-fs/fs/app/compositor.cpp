@@ -1,12 +1,12 @@
 /*
  * The compositor: draws the surfaces, the emulation surface and the adornments into the host window
  * with OpenGL, from the frame plan (the steps and the GL state are described in
- * fsapp-compositor.h).
+ * fs/app/compositor.h).
  *
  * Copyright (c) 2025-2026 Frode Solheim
  */
 
-#include "fsapp-compositor.h"
+#include "fs/app/compositor.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_opengl.h>
@@ -14,11 +14,12 @@
 #include <unordered_map>
 #include <vector>
 
-#include "fsapp-frame-plan.h"
-#include "fsapp-gl.h"
-#include "fsapp-gldraw.h"
-#include "fsapp-mainthread.h"
-#include "fsapp-streamed.h"
+#include "fs/app/chain-runner.h"
+#include "fs/app/frame-plan.h"
+#include "fs/app/gl.h"
+#include "fs/app/gldraw.h"
+#include "fs/app/mainthread.h"
+#include "fs/app/streamed.h"
 
 // The drawing side's textures, one for each surface with a buffer that has been uploaded, by the
 // surface's id in the layout.
@@ -97,7 +98,7 @@ void fsapp_compositor_clear_window(const fsapp_snapshot_t *snapshot)
 
 // The unpack state for uploading content with row_length pixels per row (0: the content's width),
 // from its first pixel. Set in full before each upload: the streamed content's uploads set it too
-// (fsapp-streamed.cpp).
+// (fs/app/streamed.cpp).
 static void set_unpack_state(int row_length)
 {
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -141,7 +142,7 @@ static void upload_record_content(const fsapp_snapshot_layout_t *layout)
             glGenTextures(1, &texture);
         }
         glBindTexture(GL_TEXTURE_2D, texture);
-        // The buffer is premultiplied BGRA (fsapp-surface.h), uploaded as it is.
+        // The buffer is premultiplied BGRA (fs/app/surface.h), uploaded as it is.
         if (content->size_changed) {
             set_unpack_state(0);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, content->width, content->height, 0, GL_BGRA,
@@ -674,6 +675,8 @@ static void draw_background_dots(const fsapp_snapshot_t *snapshot)
 void fsapp_compositor_draw_below(const fsapp_snapshot_t *snapshot)
 {
     FSAPP_MAINTHREAD_ASSERT_DRAWING_SIDE();
+    // The chains set since the last frame, compiled before anything is drawn.
+    fsapp_chain_runner_take_new_chains();
     plan_frame(snapshot);
 
     // Step 1, opaque, front to back. When the UI has no finished frame, this draws the same layout
@@ -694,12 +697,14 @@ void fsapp_compositor_draw_below(const fsapp_snapshot_t *snapshot)
 // rectangle as they are after the wait (with a commit made in it, the new content), both cut to
 // what was uploaded and placed where the surface is drawn with the frame plan's arithmetic (its
 // rectangle, mapped onto its drawn rectangle and clipped), at the surface's depth with the
-// streamed-content program and the content's filter. Only the picture: what step 1 and 2 drew
-// behind it shows in the bars. With no content after the wait while it is filled while empty and
-// step 1 did not fill it (its content was dropped in the wait), the pixels it covers are filled
-// with its fill colour. The depth test is on with GL_LEQUAL (step 1 wrote the surface's depth where
-// it filled, and only what is behind it elsewhere), depth writes, blending and alpha writes are off
-// (the programs write alpha 1 anyway; the window stays opaque).
+// streamed-content program and the content's filter; with a pass chain (fs/app/chain-runner.h), its
+// output in place of the front texture, as a source rectangle of its size, with nearest filtering,
+// after running the chain when it must. Only the picture: what step 1 and 2 drew behind it shows in
+// the bars. With no content after the wait while it is filled while empty and step 1 did not fill
+// it (its content was dropped in the wait), the pixels it covers are filled with its fill colour.
+// The depth test is on with GL_LEQUAL (step 1 wrote the surface's depth where it filled, and only
+// what is behind it elsewhere), depth writes, blending and alpha writes are off (the programs write
+// alpha 1 anyway; the window stays opaque).
 static void draw_streamed_content(const fsapp_snapshot_t *snapshot,
                                   const fsapp_snapshot_surface_t *surface,
                                   const fsapp_frame_plan_entry_t *entry)
@@ -711,10 +716,43 @@ static void draw_streamed_content(const fsapp_snapshot_t *snapshot,
     fsapp_frame_plan_source_t source = {};
     fsapp_frame_plan_rectangle_t clipped_picture = {};
     fsapp_frame_plan_source_t clipped_source = {};
-    bool draws_picture = content.has_content &&
-                         get_streamed_picture(surface, &content, &picture, &source) &&
-                         fsapp_frame_plan_place_part(&placement, &picture, &source,
-                                                     &clipped_picture, &clipped_source);
+    bool has_picture =
+        content.has_content && get_streamed_picture(surface, &content, &picture, &source);
+    // The texture drawn: the front texture, or the output of the surface's pass chain.
+    GLuint texture = content.texture;
+    int texture_width = content.texture_width;
+    int texture_height = content.texture_height;
+    GLint filter = content.filter == FSAPP_SURFACE_STREAM_FILTER_NEAREST ? GL_NEAREST : GL_LINEAR;
+    if (has_picture) {
+        // REVIEW: The chain's output has the picture rectangle's size in the surface's buffer
+        // pixels, and is stretched (nearest filtering) where step 4 draws the picture at another
+        // size: while the surface's drawn rectangle has another size than its rectangle (the start
+        // zoom), and for a surface with the scale support "1 only" at a display scale other than 1
+        // (not the emulation surface, whose scale support is "any", so its pixels are the
+        // window's).
+        fsapp_chain_runner_input_t input = {};
+        input.texture = content.texture;
+        input.texture_width = content.texture_width;
+        input.texture_height = content.texture_height;
+        input.source = {(int)SDL_lround(source.x), (int)SDL_lround(source.y),
+                        (int)SDL_lround(source.width), (int)SDL_lround(source.height)};
+        input.rows_per_line = content.rows_per_line;
+        input.commit = content.commit;
+        input.trace_frame = content.trace_frame;
+        input.picture_width = picture.width;
+        input.picture_height = picture.height;
+        GLuint output = fsapp_chain_runner_run(surface->id, &input);
+        if (output != 0) {
+            texture = output;
+            texture_width = picture.width;
+            texture_height = picture.height;
+            source = {0.0, 0.0, (double)picture.width, (double)picture.height};
+            filter = GL_NEAREST;
+        }
+    }
+    bool draws_picture =
+        has_picture && fsapp_frame_plan_place_part(&placement, &picture, &source, &clipped_picture,
+                                                   &clipped_source);
     bool fills = !content.has_content && surface->filled_while_empty && !g_frame.filled;
     if (!draws_picture && !fills) {
         return;
@@ -737,25 +775,23 @@ static void draw_streamed_content(const fsapp_snapshot_t *snapshot,
     if (draws_picture) {
         fsapp_gldraw_begin_program(FSAPP_GLDRAW_PROGRAM_STREAMED, snapshot->window.pixel_width,
                                    snapshot->window.pixel_height);
-        glBindTexture(GL_TEXTURE_2D, content.texture);
-        GLint filter =
-            content.filter == FSAPP_SURFACE_STREAM_FILTER_NEAREST ? GL_NEAREST : GL_LINEAR;
+        glBindTexture(GL_TEXTURE_2D, texture);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
         SDL_FRect rect = {(float)clipped_picture.x, (float)clipped_picture.y,
                           (float)clipped_picture.width, (float)clipped_picture.height};
         // The source rectangle in texture coordinates (texel row 0, the region's top row, at t 0).
-        SDL_FRect part = {(float)(clipped_source.x / content.texture_width),
-                          (float)(clipped_source.y / content.texture_height),
-                          (float)(clipped_source.width / content.texture_width),
-                          (float)(clipped_source.height / content.texture_height)};
+        SDL_FRect part = {(float)(clipped_source.x / texture_width),
+                          (float)(clipped_source.y / texture_height),
+                          (float)(clipped_source.width / texture_width),
+                          (float)(clipped_source.height / texture_height)};
         // The whole source rectangle (cut to what was uploaded) inset by half a texel (see the
         // streamed-content program).
-        SDL_FRect clamp = {(float)((source.x + 0.5) / content.texture_width),
-                           (float)((source.y + 0.5) / content.texture_height),
-                           (float)((source.width - 1.0) / content.texture_width),
-                           (float)((source.height - 1.0) / content.texture_height)};
-        fsapp_gldraw_draw_texture_part(content.texture, &rect, depth, &part, &clamp);
+        SDL_FRect clamp = {(float)((source.x + 0.5) / texture_width),
+                           (float)((source.y + 0.5) / texture_height),
+                           (float)((source.width - 1.0) / texture_width),
+                           (float)((source.height - 1.0) / texture_height)};
+        fsapp_gldraw_draw_texture_part(texture, &rect, depth, &part, &clamp);
         fsapp_gldraw_end_program();
     }
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);

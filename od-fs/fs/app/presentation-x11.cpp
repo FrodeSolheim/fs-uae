@@ -1,6 +1,6 @@
 /*
- * Presentation feedback on X11, also under XWayland (see fsapp-presentation.h and
- * fsapp-presentation-backend.h): the Present extension's completion events.
+ * Presentation feedback on X11, also under XWayland (see fs/app/presentation.h and
+ * fs/app/presentation-backend.h): the Present extension's completion events.
  *
  * The GL driver (Mesa, with DRI3) shows each swap with a PresentPixmap request on the window, and
  * the X server sends a PresentCompleteNotify to every client that selected the window's completion
@@ -23,7 +23,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsapp-presentation-backend.h"
+#include "fs/app/presentation-backend.h"
 
 #ifdef __linux__
 #define FSAPP_PRESENTATION_X11

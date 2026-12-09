@@ -1,10 +1,10 @@
 /*
- * The test scene (see fsapp-testscene.h).
+ * The test scene (see fs/app/testscene.h).
  *
  * Copyright (c) 2026 Frode Solheim
  */
 
-#include "fsapp-testscene.h"
+#include "fs/app/testscene.h"
 
 #include <SDL3/SDL.h>
 #include <stdint.h>
@@ -13,14 +13,17 @@
 #include <string>
 #include <vector>
 
-#include "fsapp-adornment.h"
-#include "fsapp-frame.h"
-#include "fsapp-main.h"
-#include "fsapp-mainthread.h"
+#include "fs/app/adornment.h"
+#include "fs/app/chain.h"
+#include "fs/app/frame.h"
+#include "fs/app/image.h"
+#include "fs/app/main.h"
+#include "fs/app/mainthread.h"
 #include "fs/path.h"
-#include "fsapp-pythonthread.h"
-#include "fsapp-surface.h"
-#include "fsapp-time.h"
+#include "fs/trace.h"
+#include "fs/app/pythonthread.h"
+#include "fs/app/surface.h"
+#include "fs/app/time.h"
 
 // The GL grab takes at most this many swaps (fsapp_mainthread_set_gl_grab).
 #define MAX_GRABS 32
@@ -114,9 +117,12 @@ struct scene_change {
         ADORNMENT_COLOUR,
         ADORNMENT_TRANSLUCENT,
         ADORNMENT_DELETE,
-        SLEEP
+        SLEEP,
+        CHAIN_SET
     } kind;
     int surface;
+    // CHAIN_SET: the chain's index, or -1 for none.
+    int chain;
     // ADORNMENT_*: the adornment's index.
     int adornment;
     // SLEEP: how long, in milliseconds.
@@ -172,6 +178,49 @@ const struct {
     {"adornment-delete", scene_change::ADORNMENT_DELETE},
 };
 
+// A binding of a chain-bind line: its name, and the rest (binding.name is set when the chain is
+// built).
+struct scene_binding {
+    std::string name;
+    fsapp_chain_binding_t binding;
+};
+
+// A pass of a chain description (chain-pass), with its sources read from its files, and the
+// bindings of the chain-bind lines after it.
+struct scene_chain_pass {
+    std::string vertex_source;
+    std::string fragment_source;
+    int version;
+    fsapp_chain_filter_t filter;
+    fsapp_chain_scale_t scale_x;
+    fsapp_chain_scale_t scale_y;
+    fsapp_chain_wrap_t wrap;
+    int frame_count_mod;
+    fsapp_chain_format_t format;
+    bool mipmap;
+    std::vector<scene_binding> bindings;
+};
+
+// A lookup texture of a chain description (chain-texture), with its pixels decoded from its file
+// (straight RGBA8, rows from the top).
+struct scene_lookup_texture {
+    int width;
+    int height;
+    std::vector<Uint8> pixels;
+    fsapp_chain_filter_t filter;
+    fsapp_chain_wrap_t wrap;
+    bool mipmap;
+};
+
+// A chain description (chain-begin), set by chain-set lines.
+struct scene_chain {
+    std::vector<scene_chain_pass> passes;
+    // The parameters' values (chain-parameter), by index.
+    std::vector<float> parameters;
+    // The lookup textures (chain-texture), by index.
+    std::vector<scene_lookup_texture> lookup_textures;
+};
+
 // The changes of an at line: made in the stand-in UI thread's first UI frame after the swap.
 struct scene_group {
     int swap;
@@ -186,8 +235,9 @@ struct scene_stream {
     enum kind { FRAME, PICTURE, DROP, PAUSE, RESUME } kind;
     int swap;
     // FRAME: the upload region's size, the crop in it (the source rectangle) and the picture
-    // rectangle (the emulation surface's coordinates), the colours, the number of slices, and how
-    // many of them are uploaded before it is left uncommitted (-1: all, and committed). PICTURE:
+    // rectangle (the emulation surface's coordinates), the colours (alternating rows in the crop,
+    // or its halves), the number of slices, how many of them are uploaded before it is left
+    // uncommitted (-1: all, and committed), and the rows per line it is committed with. PICTURE:
     // the picture rectangle.
     int width;
     int height;
@@ -196,8 +246,10 @@ struct scene_stream {
     SDL_Color outside;
     SDL_Color top;
     SDL_Color bottom;
+    bool alternate;
     int slices;
     int stop;
+    int rows_per_line;
 };
 
 } // namespace
@@ -215,6 +267,10 @@ struct fsapp_testscene {
     // How long the scene keeps running after its last grab (idle), or 0 to quit at once.
     int idle_ms = 0;
     std::vector<scene_group> groups;
+    // The chain descriptions, in the order of the file (the last is the one chain lines add to),
+    // and the chain-set lines before the first at line, made in the first UI frame.
+    std::vector<scene_chain> chains;
+    std::vector<scene_change> first_changes;
     // The stream instructions, in the order of the file.
     std::vector<scene_stream> stream;
     // Whether the first UI frame has made the scene, and the surfaces it made, NULL once deleted
@@ -270,10 +326,24 @@ class line_parser
     bool parse_sleep(std::string &error);
     bool add_change(const scene_change &change, std::string &error);
     bool parse_stream(enum scene_stream::kind kind, std::string &error);
+    bool parse_chain_begin(std::string &error);
+    bool parse_chain_pass(std::string &error);
+    bool parse_chain_bind(std::string &error);
+    bool parse_chain_parameter(std::string &error);
+    bool parse_chain_texture(std::string &error);
+    bool parse_chain_set(std::string &error);
+    std::string get_file_path(size_t index);
+    bool read_shader(size_t index, std::string *source, std::string &error);
+    bool read_image(size_t index, scene_lookup_texture *texture, std::string &error);
+    bool chain_scale(size_t index, fsapp_chain_scale_t *scale, std::string &error);
+    bool chain_filter(size_t index, fsapp_chain_filter_t *filter, std::string &error);
+    bool chain_wrap(size_t index, fsapp_chain_wrap_t *wrap, std::string &error);
 
     bool surface_index(size_t index, int *value, std::string &error);
     bool integer(size_t index, int *value, std::string &error);
+    bool real(size_t index, float *value, std::string &error);
     bool size(size_t index, int *value, std::string &error);
+    bool chain_index(size_t index, int *value, std::string &error);
     bool color(size_t index, int count, SDL_Color *color, std::string &error);
     bool rect(size_t index, SDL_Rect *rect, std::string &error);
     bool area(size_t index, SDL_FRect *area, std::string &error);
@@ -297,6 +367,19 @@ bool line_parser::integer(size_t index, int *value, std::string &error)
     return true;
 }
 
+bool line_parser::real(size_t index, float *value, std::string &error)
+{
+    const char *text = words[index].c_str();
+    char *end = NULL;
+    double result = SDL_strtod(text, &end);
+    if (end == text || *end != '\0') {
+        error = "not a number: " + words[index];
+        return false;
+    }
+    *value = (float)result;
+    return true;
+}
+
 bool line_parser::size(size_t index, int *value, std::string &error)
 {
     if (!integer(index, value, error)) {
@@ -304,6 +387,19 @@ bool line_parser::size(size_t index, int *value, std::string &error)
     }
     if (*value <= 0) {
         error = "not a size (above 0): " + words[index];
+        return false;
+    }
+    return true;
+}
+
+// An index of a chain-bind line: 0 or more.
+bool line_parser::chain_index(size_t index, int *value, std::string &error)
+{
+    if (!integer(index, value, error)) {
+        return false;
+    }
+    if (*value < 0) {
+        error = "not an index (0 or more): " + words[index];
         return false;
     }
     return true;
@@ -814,9 +910,11 @@ bool line_parser::parse_stream(enum scene_stream::kind kind, std::string &error)
     stream.kind = kind;
     stream.slices = DEFAULT_SLICES;
     stream.stop = -1;
+    stream.rows_per_line = 1;
     if (kind == scene_stream::FRAME) {
         // frame <w> <h> crop <x> <y> <w> <h> picture <x> <y> <w> <h> <outside r g b>
-        // <top r g b> <bottom r g b> [slices <n>] [stop <k>]
+        // <top r g b> <bottom r g b> [slices <n>] [stop <k>] [pattern halves|alternate]
+        // [rows <r>]
         if (words.size() < 22 || words[3] != "crop" || words[8] != "picture") {
             error = "wrong number of arguments";
             return false;
@@ -853,6 +951,16 @@ bool line_parser::parse_stream(enum scene_stream::kind kind, std::string &error)
                     error = "not a number of slices (0 or above): " + words[index + 1];
                     return false;
                 }
+            } else if (words[index] == "pattern") {
+                if (words[index + 1] != "halves" && words[index + 1] != "alternate") {
+                    error = "not a pattern (halves or alternate): " + words[index + 1];
+                    return false;
+                }
+                stream.alternate = words[index + 1] == "alternate";
+            } else if (words[index] == "rows") {
+                if (!size(index + 1, &stream.rows_per_line, error)) {
+                    return false;
+                }
             } else {
                 error = "unknown option: " + words[index];
                 return false;
@@ -881,6 +989,416 @@ bool line_parser::parse_stream(enum scene_stream::kind kind, std::string &error)
     stream.swap = scene->groups.back().swap;
     scene->stream.push_back(stream);
     return true;
+}
+
+bool line_parser::parse_chain_begin(std::string &error)
+{
+    if (!count(1, 1, error)) {
+        return false;
+    }
+    scene->chains.emplace_back();
+    return true;
+}
+
+// The path of the file the word names, relative to the scene file.
+std::string line_parser::get_file_path(size_t index)
+{
+    char *dir = FS_GetParentPath(scene->path.c_str());
+    char *path = FS_JoinPath(dir ? dir : "", words[index].c_str());
+    SDL_free(dir);
+    std::string result = path ? path : words[index];
+    SDL_free(path);
+    return result;
+}
+
+// Reads the shader file the word names, relative to the scene file.
+bool line_parser::read_shader(size_t index, std::string *source, std::string &error)
+{
+    size_t length = 0;
+    char *data = (char *)SDL_LoadFile(get_file_path(index).c_str(), &length);
+    if (data == NULL) {
+        error = "cannot read " + words[index] + ": " + SDL_GetError();
+        return false;
+    }
+    source->assign(data, length);
+    SDL_free(data);
+    return true;
+}
+
+// Decodes the image file the word names, relative to the scene file, into the texture's straight
+// RGBA8 pixels.
+bool line_parser::read_image(size_t index, scene_lookup_texture *texture, std::string &error)
+{
+    fsapp_image_t *image = fsapp_image_load(get_file_path(index).c_str());
+    bool decoded = image != NULL;
+    if (decoded) {
+        texture->width = image->surface->w;
+        texture->height = image->surface->h;
+        texture->pixels.resize((size_t)texture->width * texture->height * 4);
+        decoded = fsapp_image_copy_rgba_pixels(image, texture->pixels.data());
+        fsapp_image_unref(image);
+    }
+    if (!decoded) {
+        error = "cannot decode " + words[index] + ": " + SDL_GetError();
+    }
+    return decoded;
+}
+
+// A scale rule of a chain-pass line: the type and the factor (the size for absolute).
+bool line_parser::chain_scale(size_t index, fsapp_chain_scale_t *scale, std::string &error)
+{
+    static const struct {
+        const char *word;
+        fsapp_chain_scale_type_t type;
+    } types[] = {
+        {"source", FSAPP_CHAIN_SCALE_SOURCE},
+        {"viewport", FSAPP_CHAIN_SCALE_VIEWPORT},
+        {"original", FSAPP_CHAIN_SCALE_ORIGINAL},
+        {"absolute", FSAPP_CHAIN_SCALE_ABSOLUTE},
+    };
+    *scale = {};
+    bool found = false;
+    for (const auto &type : types) {
+        if (words[index] == type.word) {
+            scale->type = type.type;
+            found = true;
+        }
+    }
+    if (!found) {
+        error = "unknown scale type: " + words[index];
+        return false;
+    }
+    if (scale->type == FSAPP_CHAIN_SCALE_ABSOLUTE) {
+        return size(index + 1, &scale->size, error);
+    }
+    return real(index + 1, &scale->factor, error);
+}
+
+bool line_parser::parse_chain_pass(std::string &error)
+{
+    // chain-pass <vertex file> <fragment file> [<option> <value>...]
+    if (scene->chains.empty()) {
+        error = "no chain-begin earlier in the file";
+        return false;
+    }
+    if (words.size() < 3) {
+        error = "wrong number of arguments";
+        return false;
+    }
+    static const struct {
+        const char *word;
+        fsapp_chain_format_t format;
+    } formats[] = {
+        {"rgba8", FSAPP_CHAIN_FORMAT_RGBA8},
+        {"float", FSAPP_CHAIN_FORMAT_FLOAT},
+        {"srgb", FSAPP_CHAIN_FORMAT_SRGB},
+    };
+    scene_chain_pass pass = {};
+    pass.filter = FSAPP_CHAIN_FILTER_LINEAR;
+    pass.wrap = FSAPP_CHAIN_WRAP_BORDER;
+    pass.format = FSAPP_CHAIN_FORMAT_RGBA8;
+    pass.scale_x = {FSAPP_CHAIN_SCALE_VIEWPORT, 1.0f, 0};
+    pass.scale_y = {FSAPP_CHAIN_SCALE_VIEWPORT, 1.0f, 0};
+    if (!read_shader(1, &pass.vertex_source, error) ||
+        !read_shader(2, &pass.fragment_source, error)) {
+        return false;
+    }
+    size_t index = 3;
+    while (index < words.size()) {
+        const std::string &option = words[index];
+        // The number of values the option takes.
+        size_t values = option == "scale-x" || option == "scale-y" ? 2 : option == "mipmap" ? 0 : 1;
+        if (index + values >= words.size()) {
+            error = "no value for " + option;
+            return false;
+        }
+        if (option == "version") {
+            if (!size(index + 1, &pass.version, error)) {
+                return false;
+            }
+        } else if (option == "filter") {
+            if (!chain_filter(index + 1, &pass.filter, error)) {
+                return false;
+            }
+        } else if (option == "scale-x") {
+            if (!chain_scale(index + 1, &pass.scale_x, error)) {
+                return false;
+            }
+        } else if (option == "scale-y") {
+            if (!chain_scale(index + 1, &pass.scale_y, error)) {
+                return false;
+            }
+        } else if (option == "modulus") {
+            if (!size(index + 1, &pass.frame_count_mod, error)) {
+                return false;
+            }
+        } else if (option == "format") {
+            bool found = false;
+            for (const auto &format : formats) {
+                if (words[index + 1] == format.word) {
+                    pass.format = format.format;
+                    found = true;
+                }
+            }
+            if (!found) {
+                error = "unknown format: " + words[index + 1];
+                return false;
+            }
+        } else if (option == "mipmap") {
+            pass.mipmap = true;
+        } else if (option == "wrap") {
+            if (!chain_wrap(index + 1, &pass.wrap, error)) {
+                return false;
+            }
+        } else {
+            error = "unknown option: " + option;
+            return false;
+        }
+        index += 1 + values;
+    }
+    scene->chains.back().passes.push_back(std::move(pass));
+    return true;
+}
+
+bool line_parser::parse_chain_bind(std::string &error)
+{
+    // chain-bind <name> <kind> <meaning> [<texture> [<index>]]
+    static const struct {
+        const char *word;
+        fsapp_chain_kind_t kind;
+    } kinds[] = {
+        {"sampler", FSAPP_CHAIN_KIND_SAMPLER},     {"vec2", FSAPP_CHAIN_KIND_VEC2},
+        {"attribute", FSAPP_CHAIN_KIND_ATTRIBUTE}, {"mat4", FSAPP_CHAIN_KIND_MAT4},
+        {"float", FSAPP_CHAIN_KIND_FLOAT},         {"int", FSAPP_CHAIN_KIND_INT},
+    };
+    // The meanings, and whether each is about a texture.
+    static const struct {
+        const char *word;
+        fsapp_chain_meaning_t meaning;
+        bool texture;
+    } meanings[] = {
+        {"texture", FSAPP_CHAIN_MEANING_TEXTURE, true},
+        {"texture-size", FSAPP_CHAIN_MEANING_TEXTURE_SIZE, true},
+        {"input-size", FSAPP_CHAIN_MEANING_INPUT_SIZE, true},
+        {"tex-coord", FSAPP_CHAIN_MEANING_TEX_COORD, true},
+        {"output-size", FSAPP_CHAIN_MEANING_OUTPUT_SIZE, false},
+        {"mvp", FSAPP_CHAIN_MEANING_MVP, false},
+        {"vertex-coord", FSAPP_CHAIN_MEANING_VERTEX_COORD, false},
+        {"colour", FSAPP_CHAIN_MEANING_COLOUR, false},
+        {"frame-count", FSAPP_CHAIN_MEANING_FRAME_COUNT, false},
+        {"frame-direction", FSAPP_CHAIN_MEANING_FRAME_DIRECTION, false},
+        {"parameter", FSAPP_CHAIN_MEANING_PARAMETER, false},
+    };
+    // The textures, and whether each takes an index.
+    static const struct {
+        const char *word;
+        fsapp_chain_texture_t texture;
+        bool indexed;
+    } textures[] = {
+        {"source", FSAPP_CHAIN_TEXTURE_SOURCE, false},
+        {"original", FSAPP_CHAIN_TEXTURE_ORIGINAL, false},
+        {"pass", FSAPP_CHAIN_TEXTURE_PASS, true},
+        {"prev", FSAPP_CHAIN_TEXTURE_EARLIER_FRAME, true},
+        {"lookup", FSAPP_CHAIN_TEXTURE_LOOKUP, true},
+    };
+    if (scene->chains.empty() || scene->chains.back().passes.empty()) {
+        error = "no chain-pass earlier in the file";
+        return false;
+    }
+    if (!count(4, 6, error)) {
+        return false;
+    }
+    scene_binding binding = {};
+    binding.name = words[1];
+    bool found = false;
+    for (const auto &kind : kinds) {
+        if (words[2] == kind.word) {
+            binding.binding.kind = kind.kind;
+            found = true;
+        }
+    }
+    if (!found) {
+        error = "unknown kind: " + words[2];
+        return false;
+    }
+    found = false;
+    bool about_texture = false;
+    for (const auto &meaning : meanings) {
+        if (words[3] == meaning.word) {
+            binding.binding.meaning = meaning.meaning;
+            about_texture = meaning.texture;
+            found = true;
+        }
+    }
+    if (!found) {
+        error = "unknown meaning: " + words[3];
+        return false;
+    }
+    size_t next = 4;
+    if (about_texture) {
+        found = false;
+        bool indexed = false;
+        for (const auto &texture : textures) {
+            if (words.size() > 4 && words[4] == texture.word) {
+                binding.binding.texture = texture.texture;
+                indexed = texture.indexed;
+                found = true;
+            }
+        }
+        if (!found) {
+            error = words.size() > 4 ? "unknown texture: " + words[4] : "no texture";
+            return false;
+        }
+        next = 5;
+        if (indexed) {
+            if (words.size() < 6 || !chain_index(5, &binding.binding.index, error)) {
+                error = error.empty() ? "no index" : error;
+                return false;
+            }
+            next = 6;
+        }
+    } else if (binding.binding.meaning == FSAPP_CHAIN_MEANING_PARAMETER) {
+        if (words.size() < 5 || !chain_index(4, &binding.binding.index, error)) {
+            error = error.empty() ? "no index" : error;
+            return false;
+        }
+        next = 5;
+    }
+    if (words.size() != next) {
+        error = "wrong number of arguments";
+        return false;
+    }
+    scene->chains.back().passes.back().bindings.push_back(binding);
+    return true;
+}
+
+bool line_parser::parse_chain_parameter(std::string &error)
+{
+    // chain-parameter <value>
+    if (scene->chains.empty()) {
+        error = "no chain-begin earlier in the file";
+        return false;
+    }
+    float value;
+    if (!count(2, 2, error) || !real(1, &value, error)) {
+        return false;
+    }
+    scene->chains.back().parameters.push_back(value);
+    return true;
+}
+
+// A filter of a chain-pass or chain-texture line.
+bool line_parser::chain_filter(size_t index, fsapp_chain_filter_t *filter, std::string &error)
+{
+    if (words[index] == "linear") {
+        *filter = FSAPP_CHAIN_FILTER_LINEAR;
+    } else if (words[index] == "nearest") {
+        *filter = FSAPP_CHAIN_FILTER_NEAREST;
+    } else {
+        error = "not linear or nearest: " + words[index];
+        return false;
+    }
+    return true;
+}
+
+// A wrap mode of a chain-pass or chain-texture line.
+bool line_parser::chain_wrap(size_t index, fsapp_chain_wrap_t *wrap, std::string &error)
+{
+    static const struct {
+        const char *word;
+        fsapp_chain_wrap_t wrap;
+    } wraps[] = {
+        {"border", FSAPP_CHAIN_WRAP_BORDER},
+        {"edge", FSAPP_CHAIN_WRAP_EDGE},
+        {"repeat", FSAPP_CHAIN_WRAP_REPEAT},
+        {"mirrored-repeat", FSAPP_CHAIN_WRAP_MIRRORED_REPEAT},
+    };
+    for (const auto &item : wraps) {
+        if (words[index] == item.word) {
+            *wrap = item.wrap;
+            return true;
+        }
+    }
+    error = "unknown wrap mode: " + words[index];
+    return false;
+}
+
+bool line_parser::parse_chain_texture(std::string &error)
+{
+    // chain-texture <image file> [filter linear|nearest] [wrap <mode>] [mipmap]
+    if (scene->chains.empty()) {
+        error = "no chain-begin earlier in the file";
+        return false;
+    }
+    if (words.size() < 2) {
+        error = "wrong number of arguments";
+        return false;
+    }
+    scene_lookup_texture texture = {};
+    texture.filter = FSAPP_CHAIN_FILTER_LINEAR;
+    texture.wrap = FSAPP_CHAIN_WRAP_BORDER;
+    if (!read_image(1, &texture, error)) {
+        return false;
+    }
+    size_t index = 2;
+    while (index < words.size()) {
+        const std::string &option = words[index];
+        if (option == "mipmap") {
+            texture.mipmap = true;
+            index += 1;
+            continue;
+        }
+        if (index + 1 >= words.size()) {
+            error = "no value for " + option;
+            return false;
+        }
+        if (option == "filter") {
+            if (!chain_filter(index + 1, &texture.filter, error)) {
+                return false;
+            }
+        } else if (option == "wrap") {
+            if (!chain_wrap(index + 1, &texture.wrap, error)) {
+                return false;
+            }
+        } else {
+            error = "unknown option: " + option;
+            return false;
+        }
+        index += 2;
+    }
+    scene->chains.back().lookup_textures.push_back(std::move(texture));
+    return true;
+}
+
+bool line_parser::parse_chain_set(std::string &error)
+{
+    // chain-set [none]
+    if (!count(1, 2, error)) {
+        return false;
+    }
+    scene_change change = {};
+    change.kind = scene_change::CHAIN_SET;
+    change.chain = -1;
+    if (words.size() == 2) {
+        if (words[1] != "none") {
+            error = "not none: " + words[1];
+            return false;
+        }
+    } else if (scene->chains.empty()) {
+        error = "no chain-begin earlier in the file";
+        return false;
+    } else {
+        change.chain = (int)scene->chains.size() - 1;
+    }
+    if (!scene->has_emulation) {
+        error = "no emulation surface earlier in the file";
+        return false;
+    }
+    if (scene->groups.empty()) {
+        scene->first_changes.push_back(change);
+        return true;
+    }
+    return add_change(change, error);
 }
 
 bool line_parser::parse(std::string &error)
@@ -916,6 +1434,18 @@ bool line_parser::parse(std::string &error)
         return parse_stream(scene_stream::PAUSE, error);
     } else if (instruction == "resume") {
         return parse_stream(scene_stream::RESUME, error);
+    } else if (instruction == "chain-begin") {
+        return parse_chain_begin(error);
+    } else if (instruction == "chain-pass") {
+        return parse_chain_pass(error);
+    } else if (instruction == "chain-bind") {
+        return parse_chain_bind(error);
+    } else if (instruction == "chain-parameter") {
+        return parse_chain_parameter(error);
+    } else if (instruction == "chain-texture") {
+        return parse_chain_texture(error);
+    } else if (instruction == "chain-set") {
+        return parse_chain_set(error);
     }
     for (const auto &change : g_change_instructions) {
         if (instruction == change.instruction) {
@@ -1150,6 +1680,52 @@ void fsapp_testscene_start(fsapp_testscene_t *scene)
     fsapp_main_set_window_background_color(window, scene->background);
 }
 
+// Builds the chain description with that index (or none for -1) with fsapp's builder, and sets it
+// on the emulation surface.
+static void set_chain(fsapp_testscene_t *scene, int index)
+{
+    fsapp_surface_t *surface = (fsapp_surface_t *)SDL_GetAtomicPointer(&scene->emulation_surface);
+    fsapp_chain_t *chain = NULL;
+    if (index >= 0) {
+        chain = fsapp_chain_create();
+        for (float value : scene->chains[index].parameters) {
+            fsapp_chain_add_parameter(chain, value);
+        }
+        for (const scene_lookup_texture &item : scene->chains[index].lookup_textures) {
+            fsapp_chain_lookup_texture_t texture = {};
+            texture.width = item.width;
+            texture.height = item.height;
+            texture.pixels = item.pixels.data();
+            texture.filter = item.filter;
+            texture.wrap = item.wrap;
+            texture.mipmap = item.mipmap;
+            fsapp_chain_add_lookup_texture(chain, &texture);
+        }
+        for (const scene_chain_pass &item : scene->chains[index].passes) {
+            fsapp_chain_pass_t pass = {};
+            pass.vertex_source = item.vertex_source.c_str();
+            pass.vertex_version = item.version;
+            pass.fragment_source = item.fragment_source.c_str();
+            pass.fragment_version = item.version;
+            pass.scale_x = item.scale_x;
+            pass.scale_y = item.scale_y;
+            pass.filter = item.filter;
+            pass.wrap = item.wrap;
+            pass.frame_count_mod = item.frame_count_mod;
+            pass.format = item.format;
+            pass.mipmap = item.mipmap;
+            int pass_index = fsapp_chain_add_pass(chain, &pass);
+            for (const scene_binding &binding : item.bindings) {
+                fsapp_chain_binding_t copy = binding.binding;
+                copy.name = binding.name.c_str();
+                fsapp_chain_bind(chain, pass_index, &copy);
+            }
+        }
+    }
+    SDL_Log("Test scene: chain %d set", index);
+    fsapp_chain_set_streamed(surface, chain);
+}
+
 // Makes a change with the same calls as fsgui.
 static void make_change(fsapp_testscene_t *scene, const scene_change &change)
 {
@@ -1164,6 +1740,9 @@ static void make_change(fsapp_testscene_t *scene, const scene_change &change)
     case scene_change::SLEEP:
         SDL_Log("Test scene: the UI frame sleeps for %d ms", change.sleep_ms);
         SDL_Delay((Uint32)change.sleep_ms);
+        return;
+    case scene_change::CHAIN_SET:
+        set_chain(scene, change.chain);
         return;
     default:
         break;
@@ -1262,6 +1841,9 @@ void fsapp_testscene_run_ui_frame(fsapp_testscene_t *scene)
                 create_adornment(&item, scene->live_surfaces);
             }
         }
+        for (const scene_change &change : scene->first_changes) {
+            make_change(scene, change);
+        }
     }
     // Later UI frames commit only what the scene's commit lines say.
     make_due_changes(scene);
@@ -1321,8 +1903,10 @@ static bool stream_frame(fsapp_surface_t *surface, const scene_stream &frame)
             if (x >= frame.width) {
                 color = ROW_PADDING_COLOR;
             } else if (y >= crop.y && y < crop.y + crop.h && x >= crop.x && x < crop.x + crop.w) {
-                // The crop's top half (its first h / 2 rows) and bottom half.
-                color = y < crop.y + crop.h / 2 ? frame.top : frame.bottom;
+                // Alternating rows from the top colour, or the crop's top half (its first h / 2
+                // rows) and bottom half.
+                bool top = frame.alternate ? (y - crop.y) % 2 == 0 : y < crop.y + crop.h / 2;
+                color = top ? frame.top : frame.bottom;
             }
             write_pixel(row + (size_t)x * pixel_size, format, color);
         }
@@ -1338,7 +1922,8 @@ static bool stream_frame(fsapp_surface_t *surface, const scene_stream &frame)
         fsapp_surface_upload_streamed_slice(surface, first, end - first,
                                             pixels.data() + (size_t)first * stride, stride);
     }
-    fsapp_surface_commit_streamed_frame(surface, &frame.crop, &frame.picture);
+    fsapp_surface_commit_streamed_frame(surface, &frame.crop, &frame.picture, frame.rows_per_line,
+                                        FS_TRACE_NO_FRAME);
     return true;
 }
 

@@ -1,7 +1,7 @@
 /*
  * Navigation: the mapping from gamepads and keys to navigation events for the surface with keyboard
  * focus, and the menu input recogniser, which sees every gamepad button before routing
- * (fsapp-routing.h).
+ * (fs/app/routing.h).
  *
  * A pure unit with no SDL, clock, thread or other module, so that its tests (od-fs/tests/fsapp)
  * compile its source file alone. The caller passes SDL3's values (the constants below) and times

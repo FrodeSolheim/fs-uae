@@ -1,14 +1,15 @@
 /*
- * The automation channel's ui.* commands (see fsapp-automation-ui.h): the queue to the UI thread,
+ * The automation channel's ui.* commands (see fs/app/automation-ui.h): the queue to the UI thread,
  * the Python module _fsapp_automation that takes and replies to them, and ui.sync's waits.
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsapp-automation-ui.h"
-
 #include <Python.h>
+
+#include "fs/app/automation-ui.h"
+
 #include <SDL3/SDL.h>
 #include <cjson/cJSON.h>
 
@@ -16,12 +17,12 @@
 #include <string>
 #include <vector>
 
-#include "fsapp-input.h"
-#include "fsapp-pythonthread.h"
-#include "fsapp-routing.h"
-#include "fsapp-stacking.h"
-#include "fsapp-surface.h"
-#include "fsapp-uisync.h"
+#include "fs/app/input.h"
+#include "fs/app/pythonthread.h"
+#include "fs/app/routing.h"
+#include "fs/app/stacking.h"
+#include "fs/app/surface.h"
+#include "fs/app/uisync.h"
 
 #define CAPSULE_NAME "fsapp_automation_ui_command"
 
@@ -281,7 +282,7 @@ char *fsapp_automation_ui_capture_surfaces(void)
     }
     char *text = cJSON_PrintUnformatted(object);
     cJSON_Delete(object);
-    // cJSON's allocator is SDL's (fsapp-automation.cpp sets its hooks), so the caller's SDL_free
+    // cJSON's allocator is SDL's (fs/app/automation.cpp sets its hooks), so the caller's SDL_free
     // frees it.
     return text;
 }
@@ -322,7 +323,7 @@ static const fsapp_automation_field_t g_tree_fields[] = {
 // pixels (as its pointer events have it) when there is one. The UI thread asks the surface's
 // describer for its widget there.
 // REVIEW: The plain hit test: during a drag (pointer focus stays on the drag's surface) or for the
-// outside click while a popup is open, a real press goes elsewhere (fsapp-routing.h).
+// outside click while a popup is open, a real press goes elsewhere (fs/app/routing.h).
 static bool capture_hittest(fsapp_automation_request_t *request, void *data, char **json)
 {
     (void)data;

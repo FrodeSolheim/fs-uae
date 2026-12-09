@@ -1,5 +1,5 @@
 /*
- * The crash reporter (see fsuae-crashreporter.h): every call to sentry-native.
+ * The crash reporter (see fs/uae/crashreporter.h): every call to sentry-native.
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -9,7 +9,7 @@
 #include "config.h"
 #endif
 
-#include "fsuae-crashreporter.h"
+#include "fs/uae/crashreporter.h"
 
 #include <SDL3/SDL.h>
 
@@ -20,9 +20,9 @@
 
 #include "fs/log.h"
 #include "fs/path.h"
-#include "fsuae-buildinfo.h"
-#include "fsuae-path.h"
-#include "fsuae-settings.h"
+#include "fs/uae/buildinfo.h"
+#include "fs/uae/path.h"
+#include "fs/uae/settings.h"
 #endif
 
 #if defined(FSUAE_WITH_SENTRY) && defined(FSUAE_SENTRY_DSN)

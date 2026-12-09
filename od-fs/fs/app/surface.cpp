@@ -4,21 +4,22 @@
  * Copyright (c) 2025-2026 Frode Solheim
  */
 
-#include "fsapp-surface.h"
-
 #include <Python.h>
+
+#include "fs/app/surface.h"
+
 #include <SDL3/SDL.h>
 #include <stdlib.h>
 
 #include <algorithm>
 #include <vector>
 
-#include "fsapp-adornment.h"
-#include "fsapp-frame.h"
-#include "fsapp-input.h"
-#include "fsapp-navigation.h"
-#include "fsapp-path.h"
-#include "fsapp-refable.h"
+#include "fs/app/adornment.h"
+#include "fs/app/frame.h"
+#include "fs/app/input.h"
+#include "fs/app/navigation.h"
+#include "fs/app/path.h"
+#include "fs/app/refable.h"
 
 // FIXME: Maybe rename to fsapp-surface / _fsapp_surface
 
@@ -1046,7 +1047,7 @@ static void buffer_python_destructor(PyObject *capsule)
 // transparent, for drawing in with the drawing functions as in a surface's buffer: a surface
 // struct with a buffer that is never in a UI frame's record (so never commit, show or destroy it
 // as a surface). Its capsule frees it.
-// REVIEW: A surface struct, so that the drawing functions (here, fsapp-font.cpp, fsapp-image.cpp)
+// REVIEW: A surface struct, so that the drawing functions (here, fs/app/font.cpp, fs/app/image.cpp)
 // take it unchanged; a buffer type of its own would need them all to take either.
 static PyObject *fsapp_surface_python_create_buffer(PyObject *self, PyObject *args)
 {
@@ -1740,7 +1741,7 @@ static PyObject *fsapp_surface_python_draw_filled_circle(PyObject *self, PyObjec
 }
 
 // -------------------------------------------------------------------------------------------------
-// Antialiased paths (fsapp-path.h).
+// Antialiased paths (fs/app/path.h).
 
 // The path's commands from a sequence of tuples, each an operation (fsapp_path_op_t) and its
 // values. Sets a Python exception and returns false for a malformed command.
@@ -2105,7 +2106,7 @@ static PyObject *fsapp_surface_python_initfunc(void)
 }
 
 // -------------------------------------------------------------------------------------------------
-// The record (see fsapp-surface.h).
+// The record (see fs/app/surface.h).
 
 namespace
 {
@@ -2161,7 +2162,7 @@ static struct {
     // reference.
     std::vector<raise_request> raise_requests;
     std::vector<fsapp_surface_t *> focus_requests;
-    // The changes to attached adornments made in the current UI frame (fsapp-adornment.h),
+    // The changes to attached adornments made in the current UI frame (fs/app/adornment.h),
     // collected when it ends.
     fsapp_adornment_changes_t *adornment_changes;
     // Whether the first record has been handed over.
@@ -2230,7 +2231,7 @@ static struct {
     bool taken_first;
     // The number of the UI frame that handed over the record taken last.
     uint64_t record_ui_frame;
-    // The stacking unit's input and output (fsapp-stacking.h), and the flat list.
+    // The stacking unit's input and output (fs/app/stacking.h), and the flat list.
     std::vector<fsapp_stacking_surface_t> stacking;
     std::vector<fsapp_stacking_entry_t> order;
     std::vector<bool> stacked;

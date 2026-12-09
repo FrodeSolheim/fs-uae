@@ -1,13 +1,13 @@
 /*
- * fsemu's automation commands (fsapp-automation.h; od-fs/Docs/Development/Automation channel.md):
+ * fsemu's automation commands (fs/app/automation.h; od-fs/Docs/Development/Automation channel.md):
  * pause, resume, run (with warp), wait.frame and events, status's paused, frame and fps, the
  * session's events (session-started, session-stopped) and frame events, sessions that start paused
  * (FSUAE_AUTOMATION_START_PAUSED), the frame number in every done while a
  * session runs (fsemu_frame_get_emulated_frame_number), and for screenshot, the screenshots
- * directory and the frame number of the emulated picture shown (fsapp-automation-screenshot.h).
+ * directory and the frame number of the emulated picture shown (fs/app/automation-screenshot.h).
  *
  * The commands are handled on the main thread; the emulation thread tells this module about the
- * session, each frame run and the pause through the hooks below (fsemu-frame.cpp), and completes
+ * session, each frame run and the pause through the hooks below (fs/emu/frame.cpp), and completes
  * the commands that wait for frames.
  *
  * Copyright (c) 2026 Frode Solheim
@@ -31,7 +31,7 @@ void fsemu_automation_init(void);
 
 #ifdef FSEMU_INTERNAL
 
-// The emulation thread's hooks (fsemu-frame.cpp). Each costs a few atomic reads per frame while no
+// The emulation thread's hooks (fs/emu/frame.cpp). Each costs a few atomic reads per frame while no
 // command waits for frames.
 
 // The session's first emulated frame is starting, at fps frames per second.

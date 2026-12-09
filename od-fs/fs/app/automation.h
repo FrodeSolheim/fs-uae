@@ -69,7 +69,7 @@ void fsapp_automation_quit(void);
 
 // The main thread's event handling: takes the channel's own events (requests and markers, which go
 // nowhere else) and returns true for them; false for every other event. Called first for every
-// event (fsapp-mainthread.cpp's handle_event).
+// event (fs/app/mainthread.cpp's handle_event).
 bool fsapp_automation_handle_event(const SDL_Event *event);
 
 // ------------------------------------------------------------------------------------------------
@@ -223,7 +223,7 @@ void fsapp_automation_set_frame_function(fsapp_automation_frame_function_t funct
 bool fsapp_automation_get_frame(int64_t *frame);
 
 // The emulation's progress, for commands that count emulated frames (the holds of synthetic input,
-// fsapp-automation-input.h): fsemu tells the channel, from the emulation thread, that the frame
+// fs/app/automation-input.h): fsemu tells the channel, from the emulation thread, that the frame
 // with the frame number has run (the frame number is now frame + 1), and that the session has
 // ended. Any thread; cheap while nothing counts frames.
 void fsapp_automation_on_frame_run(int64_t frame);

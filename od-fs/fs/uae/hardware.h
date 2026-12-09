@@ -1,7 +1,7 @@
 #ifndef FSUAE_HARDWARE_H
 #define FSUAE_HARDWARE_H
 
-#include <Python.h>
+#include "fs/app/pyobject.h"
 
 #ifdef __cplusplus
 extern "C" {

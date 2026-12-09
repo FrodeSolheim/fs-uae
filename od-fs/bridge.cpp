@@ -4,12 +4,13 @@
 #include "uae/fs.h"
 #include "uae.h"
 
-#include "fsapp-time.h"
+#include "fs/app/time.h"
 #include "fs/trace.h"
-#include "fsemu-audio.h"
-#include "fsemu-frame.h"
-#include "fsemu-quit.h"
-#include "fsemu-stripe.h"
+#include "fs/emu/audio.h"
+#include "fs/emu/control.h"
+#include "fs/emu/frame.h"
+#include "fs/emu/quit.h"
+#include "fs/emu/stripe.h"
 //#include <fs/emu/hacks.h>
 
 #include "inputdevice.h"
@@ -87,7 +88,7 @@ static void uae_fs_trace_end_emulation(int64_t now_ns)
     }
 }
 
-// The performance graph's background stripe (fsemu-stripe.h): posting a slice and WinUAE's framewait
+// The performance graph's background stripe (fs/emu/stripe.h): posting a slice and WinUAE's framewait
 // are other work, after which the emulation thread returns to what it was doing before.
 static struct {
     fsemu_stripe_category_t before_slice;
@@ -293,7 +294,6 @@ static void uae_fs_trace_add_pacer_instants(int64_t now_ns, int frame)
 // Whether a savestate was loaded or saved in this frame: the audio rate adjustment's controller is
 // held for it (a save runs in the frame, a load in the core's reset loop after it).
 static bool uae_fs_savestate_frame;
-
 void uae_fs_begin_frame(float vblank_hz)
 {
     if (FS_IsTraceEnabled() && uae_fs_trace.boundary_began_ns != 0) {
@@ -363,11 +363,17 @@ void uae_fs_begin_frame(float vblank_hz)
     uae_fs_trace.cpu_stopped_lines = 0;
 }
 
-#include "fsuae-main.h"
-#include "fsuae-messages.h"
-#include "fsuae-midi.h"
-#include "fsuae-report.h"
+#include "fs/uae/main.h"
+#include "fs/uae/messages.h"
+#include "fs/uae/midi.h"
+#include "fs/uae/pythonplugins.h"
+#include "fs/uae/report.h"
 #include "savestate.h"
+
+void uae_fs_on_state_restored(void)
+{
+    fsuae_pythonplugins_on_state_restored();
+}
 
 // Writes a test report to <path><suffix>, then renames that file to <path> when replace is set.
 static void uae_fs_save_test_report(const char *path, const char *suffix, bool replace,
@@ -468,9 +474,19 @@ void uae_fs_end_frame()
     fsemu_audio_set_pending_bytes(amiga_get_pending_audio_bytes());
     // The level measured at the end of a frame with a savestate loaded or saved says nothing about
     // the clocks.
-    fsemu_audio_set_rate_adjustment_held(uae_fs_savestate_frame || savestate_state != 0);
+    bool savestate_frame = uae_fs_savestate_frame || savestate_state != 0;
+    fsemu_audio_set_rate_adjustment_held(savestate_frame);
     uae_fs_savestate_frame = false;
+    // The frame's number, before fsemu_frame_end counts the frame.
+    int64_t emulated_frame_number = fsemu_frame_get_emulated_frame_number();
     fsemu_frame_end();
+    // The Python plugins' frame handlers: after the frame has been handed to fsemu (they do not
+    // delay it on screen), before the commands to the session change anything. Only for a frame
+    // fsemu counted: the core ends frames before the session's first, with no frame rate yet.
+    if (fsemu_frame_get_emulated_frame_number() > emulated_frame_number) {
+        fsuae_pythonplugins_on_frame_end(emulated_frame_number, 1000.0 / fsemu_frame_rate_hz(),
+                                         fsemu_frame_warping());
+    }
     if (FS_IsTraceEnabled()) {
         uae_fs_trace.boundary_began_ns = (int64_t)SDL_GetTicksNS();
     }

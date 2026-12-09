@@ -1,5 +1,5 @@
 # _fsapp_surface.pyi
-"""Typing stubs for the `_fsapp_surface` C extension (fsapp/fsapp-surface.h).
+"""Typing stubs for the `_fsapp_surface` C extension (fs/app/surface.h).
 
 A surface's setters (and resize) change its client state, which goes to the compositor with the
 record of the UI frame they are called in, together with everything else the UI frame changed. What
@@ -331,8 +331,8 @@ def draw_path(
 ) -> None:
     """Fills (line_width 0) or strokes the path, antialiased, in the surface's buffer, with origin
     added to its positions. path is a sequence of commands, each one of the PATH_ constants and its
-    values (as fsapp-path.h's operations), and cap one of the CAP_ constants. A stroke is centred on
-    the path. It shows once committed."""
+    values (as fs/app/path.h's operations), and cap one of the CAP_ constants. A stroke is centred
+    on the path. It shows once committed."""
 
 def get_buffer(surface: object, /) -> memoryview:
     """The surface's buffer as a writable memoryview: premultiplied, bytes B, G, R, A, rows of

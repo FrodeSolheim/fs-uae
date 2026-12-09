@@ -1,12 +1,12 @@
 #define FSEMU_INTERNAL
-#include "fsemu-module.h"
+#include "fs/emu/module.h"
 
 #include <stddef.h>
 #include <stdlib.h>
 
 #include "fs/log.h"
-#include "fsemu-glib.h"
-#include "fsemu-module.h"
+#include "fs/emu/glib.h"
+#include "fs/emu/module.h"
 
 static struct fsemu_module {
     GList *quit_callbacks;

@@ -37,9 +37,11 @@ from fsuae.servicecontainer import ServiceContainer
 from fsuae.services.pathservice import PathService
 from fsuae.services.reportservice import ReportService
 from fsuae.services.settingsservice import SettingsService
+from fsuae.shader import SessionShader
 from fsuae.startconfig import is_emulation_started
 from fsuae.uaeconfigservice import UAEConfigService
 from fsuae.workspace import init_fsuae_workspace
+from fsuae_plugin import _uihost
 
 from app import testedits, testlaunches
 from app.alphapill import setup_alpha_pill
@@ -72,6 +74,13 @@ def on_exit() -> None:
 
 def app_init() -> None:
     atexit.register(on_exit)
+
+    # The Python plugins are chosen once a run, for both their halves, before a session can start
+    # (their UI halves are loaded last). A failure here must not stop start-up.
+    try:
+        _uihost.choose()
+    except Exception:
+        logger.exception("Could not choose the Python plugins")
 
     fullscreen = False
     for arg in sys.argv:
@@ -117,6 +126,9 @@ def app_init() -> None:
         _fsuae_main.get_directories(), _fsuae_main.get_rom_dirs()
     ).set_instance()
     services.settings = SettingsService(services.path.settings_file).set_instance()
+    # Each session's shader key sets (or removes) the emulation surface's pass chain, with an
+    # alert when it cannot be used.
+    SessionShader(services.event, services.alerts, services.path.shaders_dir).set_instance()
     follow_screenshots_output_dir(services.settings, fsemu.set_screenshots_output_dir)
     # The appearance setting chooses the theme from now on, before the first UI frame.
     follow_settings(services.settings)
@@ -279,3 +291,9 @@ def app_init() -> None:
     # Otherwise the workspace starts empty, with the drop panel, and New and Open on the dock.
     if multiview_path is not None:
         open_in_multiview(multiview_path)
+
+    # Last, so that their surfaces are created in front of the UI's own.
+    try:
+        _uihost.start()
+    except Exception:
+        logger.exception("Could not load the Python plugins' UI halves")

@@ -4,7 +4,7 @@
  * Copyright (c) 2025-2026 Frode Solheim
  */
 
-#include "fsapp-util.h"
+#include "fs/app/util.h"
 
 const char *fsapp_util_get_env(const char *name)
 {

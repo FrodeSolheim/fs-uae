@@ -5,8 +5,11 @@
  */
 
 #ifdef HAVE_CONFIG_H
-#include "config.h"
+#include <config.h>
 #endif
+
+#define PY_SSIZE_T_CLEAN
+#include <Python.h>
 
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>
@@ -15,33 +18,32 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define PY_SSIZE_T_CLEAN
-#include <Python.h>
 #include <signal.h>
 
 #include <vector>
 
-#include "fsapp-automation-input.h"
-#include "fsapp-automation-screenshot.h"
-#include "fsapp-automation-ui.h"
-#include "fsapp-channel.h"
-#include "fsapp-events.h"
-#include "fsapp-font.h"
-#include "fsapp-frame.h"
-#include "fsapp-gl.h"
-#include "fsapp-image.h"
-#include "fsapp-input.h"
-#include "fsapp-main.h"
-#include "fsapp-mainthread.h"
-#include "fsapp-os.h"
-#include "fsapp-pixels.h"
-#include "fsapp-pythonthread.h"
-#include "fsapp-shortcuts.h"
-#include "fsapp-surface.h"
-#include "fsapp-synthetic.h"
-#include "fsapp-testaids.h"
-#include "fsapp-time.h"
-#include "fsapp-window.h"
+#include "fs/app/automation-input.h"
+#include "fs/app/automation-screenshot.h"
+#include "fs/app/automation-ui.h"
+#include "fs/app/chain-python.h"
+#include "fs/app/channel.h"
+#include "fs/app/events.h"
+#include "fs/app/font.h"
+#include "fs/app/frame.h"
+#include "fs/app/gl.h"
+#include "fs/app/image.h"
+#include "fs/app/input.h"
+#include "fs/app/main.h"
+#include "fs/app/mainthread.h"
+#include "fs/app/os.h"
+#include "fs/app/pixels.h"
+#include "fs/app/pythonthread.h"
+#include "fs/app/shortcuts.h"
+#include "fs/app/surface.h"
+#include "fs/app/synthetic.h"
+#include "fs/app/testaids.h"
+#include "fs/app/time.h"
+#include "fs/app/window.h"
 
 // To protect access to the copy of event queue "shared" with python
 SDL_Mutex *g_fsapp_event_mutex;
@@ -711,7 +713,7 @@ static PyObject *fsapp_main_python_get_display_scale(PyObject *self, PyObject *a
     return PyFloat_FromDouble(get_display_scale());
 }
 
-// The system's theme (an SDL_SystemTheme), read on the main thread (fsapp-main.h), and the test
+// The system's theme (an SDL_SystemTheme), read on the main thread (fs/app/main.h), and the test
 // aid's theme that stands for it (-1: none).
 static SDL_AtomicInt g_system_theme;
 static SDL_AtomicInt g_test_system_theme = {-1};
@@ -977,7 +979,7 @@ bool fsapp_main_init(int argc, char *argv[], int *error)
 
     // We want all clicks, also the "first ones"
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
-    // Text fields draw the input method's composition themselves (TextEditing, fsapp-input.h); the
+    // Text fields draw the input method's composition themselves (TextEditing, fs/app/input.h); the
     // system draws the candidates.
     SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition");
 
@@ -989,6 +991,7 @@ bool fsapp_main_init(int argc, char *argv[], int *error)
     fsapp_automation_input_init();
     fsapp_automation_ui_init();
     fsapp_automation_screenshot_init();
+    fsapp_chain_python_init();
     fsapp_channel_init();
     fsapp_events_init();
 
@@ -1094,7 +1097,7 @@ void fsapp_main_set_relative_mouse(bool relative_mouse)
 }
 
 // ----------------------------------------------------------------------------
-// Shortcuts (fsapp-main.h).
+// Shortcuts (fs/app/main.h).
 
 namespace
 {
@@ -1339,7 +1342,7 @@ static void add_python_event(SDL_Event *event)
     SDL_UnlockMutex(g_fsapp_event_mutex);
     // The UI thread runs a UI frame for the copied events: one for all those copied while it runs
     // a UI frame or waits for its last record to be taken in. Pointer events are not copied
-    // (fsapp-input.h), so mouse motion does not wake it here.
+    // (fs/app/input.h), so mouse motion does not wake it here.
     fsapp_pythonthread_wake();
 }
 
@@ -1449,7 +1452,8 @@ static void create_window(fsapp_window_t *window)
         window_flags |= SDL_WINDOW_FULLSCREEN;
     }
 
-    fsapp_gl_set_context_attributes();
+    fsapp_gl_profile_t profile = fsapp_gl_get_wanted_profile();
+    fsapp_gl_set_context_attributes(profile);
     // The mode is decided before the window is created. On macOS, after the host window changed (a
     // resize, a fullscreen switch), the render thread's next swap has the GL context's update run
     // on the main thread (AppKit's). It must wait for it there: with the update dispatched without
@@ -1487,7 +1491,15 @@ static void create_window(fsapp_window_t *window)
         stop_without_opengl("the window could not be created");
         return;
     }
-    if (SDL_GL_CreateContext(window->window) == NULL) {
+    SDL_GLContext context = SDL_GL_CreateContext(window->window);
+    if (context == NULL && profile == FSAPP_GL_PROFILE_CORE) {
+        // The profile and version are read when the context is made, not with the window.
+        SDL_Log("The core OpenGL context could not be created (%s); trying a compatibility context",
+                SDL_GetError());
+        fsapp_gl_set_context_attributes(FSAPP_GL_PROFILE_COMPATIBILITY);
+        context = SDL_GL_CreateContext(window->window);
+    }
+    if (context == NULL) {
         stop_without_opengl("the OpenGL context could not be created");
         SDL_DestroyWindow(window->window);
         window->window = NULL;

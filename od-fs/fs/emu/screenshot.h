@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 
-#include "fsemu-video.h"
+#include "fs/emu/video.h"
 
 #ifdef __cplusplus
 extern "C" {

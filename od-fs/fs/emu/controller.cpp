@@ -1,11 +1,11 @@
 #define FSEMU_INTERNAL
-#include "fsemu-controller.h"
+#include "fs/emu/controller.h"
 
 #include <stdio.h>
 
-#include "fsemu-action.h"
-#include "fsemu-input.h"
-#include "fsemu-sdl.h"
+#include "fs/emu/action.h"
+#include "fs/emu/input.h"
+#include "fs/emu/sdl.h"
 
 // back
 // dpdown

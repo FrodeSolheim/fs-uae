@@ -1,6 +1,6 @@
 #define FSEMU_INTERNAL
 
-#include "fsemu-recording.h"
+#include "fs/emu/recording.h"
 
 void fsemu_recording_begin_frame(void)
 {

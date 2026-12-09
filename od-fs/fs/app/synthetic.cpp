@@ -1,11 +1,11 @@
 /*
- * Synthetic input: SDL events built as SDL sends them (see fsapp-synthetic.h).
+ * Synthetic input: SDL events built as SDL sends them (see fs/app/synthetic.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsapp-synthetic.h"
+#include "fs/app/synthetic.h"
 
 #include <SDL3/SDL.h>
 

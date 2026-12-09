@@ -8,10 +8,10 @@ from fsapp.surfaceapi.v1 import ScaleSupport, Surface, SurfaceEventHandler
 logger = logging.getLogger(__name__)
 
 # The app event (fsapp.eventservice) fsemu sends when the emulation session has ended
-# (fsemu-frame.h).
+# (fs/emu/frame.h).
 SESSION_ENDED_EVENT = "FSEMU_SESSION_ENDED"
 # The app event fsemu sends when the emulation surface gets a frame while it has none: the session's
-# first (fsemu-video.h).
+# first (fs/emu/video.h).
 FIRST_FRAME_EVENT = "FSEMU_FIRST_FRAME"
 
 

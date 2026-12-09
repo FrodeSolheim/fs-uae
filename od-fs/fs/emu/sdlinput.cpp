@@ -1,14 +1,14 @@
 #define FSEMU_INTERNAL
-#include "fsemu-sdlinput.h"
+#include "fs/emu/sdlinput.h"
 
-#include "fsapp-util.h"
-#include "fsemu-action.h"
-#include "fsemu-application.h"
-#include "fsemu-controller.h"
-#include "fsemu-glib.h"
-#include "fsemu-input.h"
-#include "fsemu-key.h"
-#include "fsemu-sdlgamecontrollerdb.h"
+#include "fs/app/util.h"
+#include "fs/emu/action.h"
+#include "fs/emu/application.h"
+#include "fs/emu/controller.h"
+#include "fs/emu/glib.h"
+#include "fs/emu/input.h"
+#include "fs/emu/key.h"
+#include "fs/emu/sdlgamecontrollerdb.h"
 
 #ifdef FSEMU_SDL
 

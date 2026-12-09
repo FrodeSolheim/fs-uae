@@ -1,5 +1,5 @@
 #define FSUAE_INTERNAL
-#include "fsuae-plugins.h"
+#include "fs/uae/plugins.h"
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
@@ -16,10 +16,10 @@
 #include <vector>
 
 #include "fs/path.h"
-#include "fsemu-module.h"
-#include "fsuae-init.h"
-#include "fsuae-path.h"
-#include "fsuae-report.h"
+#include "fs/emu/module.h"
+#include "fs/uae/init.h"
+#include "fs/uae/path.h"
+#include "fs/uae/report.h"
 #include "uae/fs.h"
 
 #define NEW_PLUGINS 1
@@ -101,10 +101,11 @@ static const char *lookup_plugin(const char *name)
     }
 
     // The plugins that come with FS-UAE: <root>/Plugins in the dist layout,
-    // Contents/Resources/Plugins in a macOS app bundle (see fsuae-path.cpp and
+    // Contents/Resources/Plugins in a macOS app bundle (see fs/uae/path.cpp and
     // build/dist/assemble.sh).
-    const char *plugins_dir = fsuae_init_get_known_dir(FSUAE_DIRECTORIES_PLUGINS_DIR);
-    if (plugins_dir != NULL) {
+    const char *plugins_dir = fsuae_path_get_plugins_dir();
+    if (plugins_dir != NULL &&
+        (user_plugins_dir == NULL || SDL_strcmp(plugins_dir, user_plugins_dir) != 0)) {
         result = lookup_plugin_in_dir(name, module_name, plugins_dir);
         if (result) {
             return result;
@@ -434,6 +435,24 @@ void fsuae_plugins_init()
             load_plugins_from_dir(path);
         }
         SDL_free(path);
+    }
+}
+
+void fsuae_plugins_for_each_folder(void (*callback)(const char *folder, void *data), void *data)
+{
+    std::vector<std::string> directories;
+    // The user's plugins folder, the bundled one and the application's folder.
+    for (const char *directory : {fsuae_init_get_known_dir(FSUAE_DIRECTORIES_PLUGINS_DIR),
+                                  fsuae_path_get_plugins_dir(), fsuae_path_get_application_dir()}) {
+        if (directory != NULL &&
+            std::find(directories.begin(), directories.end(), directory) == directories.end()) {
+            directories.push_back(directory);
+        }
+    }
+    for (const std::string &directory : directories) {
+        for (const std::string &folder : find_plugin_folders(directory)) {
+            callback(folder.c_str(), data);
+        }
     }
 }
 

@@ -117,7 +117,7 @@ def frame2():
 
 
 def frame() -> int | None:
-    """The UI frame's work, which the UI thread runs in each UI frame (fsapp-pythonthread.h).
+    """The UI frame's work, which the UI thread runs in each UI frame (fs/app/pythonthread.h).
 
     Runs the due timers, then the app events, the callbacks of the shortcuts pressed, the surface
     events (fsapp.surfaceevent), the copied SDL events (hotplug and user events), the surface API

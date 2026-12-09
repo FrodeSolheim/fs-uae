@@ -5,7 +5,7 @@
 extern "C" {
 #endif
 
-// FIXME: Not needed? See fsemu-keyboard.h
+// FIXME: Not needed? See fs/emu/keyboard.h
 
 // These correspond 1:1 to SDL scan codes, so for the SDL2 input driver, we
 // can simply assign the scancode directly without lookup table.

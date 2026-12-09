@@ -6,8 +6,8 @@
  * start, timeline reset), it works out each frame's fate (presented, dropped, repeated) and writes
  * the frame's row once the fate is known. It has no dependency on the GPU, SDL or other modules,
  * so that it can be tested alone (od-fs/tests/fsemu). The performance graph adornment
- * (fsemu-perfgui.h) feeds it and uploads the rows it changed. The terms are those of GLOSSARY.md;
- * the background stripe's categories and spans are the stripe recorder's (fsemu-stripe.h).
+ * (fs/emu/perfgui.h) feeds it and uploads the rows it changed. The terms are those of GLOSSARY.md;
+ * the background stripe's categories and spans are the stripe recorder's (fs/emu/stripe.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -19,7 +19,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "fsemu-stripe.h"
+#include "fs/emu/stripe.h"
 
 #ifdef __cplusplus
 extern "C" {

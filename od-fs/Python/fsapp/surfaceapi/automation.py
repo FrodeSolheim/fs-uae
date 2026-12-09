@@ -10,16 +10,20 @@ from its own state (the stacking order, the rectangles, focus) and asks each sur
 if it has one, for the rest (the client's class and widget tree), in host window pixels. Surfaces
 without one (the emulation surface) are described from fsapp's data alone, and have no widgets for
 the hit test.
+
+Like version 1, it imports in plain Python, and takes any v1.Surface: only FS-UAE's own surfaces
+are described, and a describer for another (a test's fake, or a client's wrapper of FS-UAE's
+surface) is ignored, so that a client such as fsgui works with any implementation of the API it
+is given.
 """
 
+import sys
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-import _fsapp_surface
-
-from .v1 import Surface, _surface_capsule
+from .v1 import Surface
 
 __all__ = ["DescribeContext", "SurfaceDescriber", "get_describer", "set_describer"]
 
@@ -59,15 +63,28 @@ class SurfaceDescriber(Protocol):
 _describers: dict[int, tuple[weakref.ref[Surface], weakref.ref[SurfaceDescriber]]] = {}
 
 
+def _live_id(surface: Surface | None) -> int | None:
+    """The id of a live surface of FS-UAE's own (_fsapp_surface.get_id), else None."""
+    # Not imported: the implementation needs FS-UAE's native modules, and none of its surfaces
+    # exists before it is imported.
+    implementation = sys.modules.get(f"{__package__}._impl_v1")
+    if implementation is None or not isinstance(surface, implementation.Surface):
+        return None
+    if surface._capsule is None:
+        return None
+    native: Any = sys.modules["_fsapp_surface"]
+    return int(native.get_id(surface._capsule))
+
+
 def set_describer(surface: Surface, describer: SurfaceDescriber | None) -> None:
     """Sets the surface's describer (held weakly), or removes it (None; also for a destroyed
-    surface)."""
+    surface). Ignored for a surface that is not FS-UAE's own."""
     for surface_id, (surface_ref, _) in list(_describers.items()):
         if surface_ref() is surface or surface_ref() is None:
             del _describers[surface_id]
-    if describer is not None:
-        surface_id = _fsapp_surface.get_id(_surface_capsule(surface))
-        _describers[surface_id] = (weakref.ref(surface), weakref.ref(describer))
+    live_id = _live_id(surface)
+    if describer is not None and live_id is not None:
+        _describers[live_id] = (weakref.ref(surface), weakref.ref(describer))
 
 
 def get_describer(surface_id: int) -> SurfaceDescriber | None:
@@ -77,7 +94,7 @@ def get_describer(surface_id: int) -> SurfaceDescriber | None:
         return None
     surface, describer = entry[0](), entry[1]()
     # A destroyed surface's id can be another surface's later.
-    if surface is None or surface._capsule is None or describer is None:
+    if _live_id(surface) != surface_id or describer is None:
         del _describers[surface_id]
         return None
     return describer

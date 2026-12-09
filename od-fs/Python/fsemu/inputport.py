@@ -50,7 +50,7 @@ class InputPort:
             return
         self.device = device
         self.device_changed.emit(device)
-        # The port alone: no device (fsemu-input.h).
+        # The port alone: no device (fs/emu/input.h).
         data = f"{self.instance_id}"
         if device is not None:
             data += f":{device.type}:{device.instance_id}"

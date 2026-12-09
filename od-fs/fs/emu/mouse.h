@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 
-#include "fsemu-common.h"
+#include "fs/emu/common.h"
 
 #ifdef __cplusplus
 extern "C" {

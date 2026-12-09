@@ -1,4 +1,4 @@
-#include "fsuae-messages.h"
+#include "fs/uae/messages.h"
 
 #include <SDL3/SDL.h>
 #include <glib.h>
@@ -21,10 +21,11 @@
 #include "uae/fs.h"
 #include "uae/uae.h" // libamiga
 
-#include "fsemu-frame.h"
-#include "fsemu-quit.h"
-#include "fsuae-floppy.h"
-#include "fsuae-report.h"
+#include "fs/emu/frame.h"
+#include "fs/emu/quit.h"
+#include "fs/uae/floppy.h"
+#include "fs/uae/pythonplugins.h"
+#include "fs/uae/report.h"
 
 // Write-protects drive n's disk, or makes it writable, and reinserts it ("similar" to
 // floppysetwriteprotect in win32gui.cpp); an empty drive keeps the protection for the disk inserted
@@ -409,6 +410,7 @@ void fsuae_messages_on_session_ended(void)
     if (!g_session_ended) {
         g_session_ended = true;
         fsemu_frame_on_session_ended();
+        fsuae_pythonplugins_on_session_ended();
     }
 }
 

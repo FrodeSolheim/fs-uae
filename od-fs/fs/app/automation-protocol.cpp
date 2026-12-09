@@ -1,11 +1,12 @@
 /*
- * The automation channel's protocol: lines, requests and replies (see fsapp-automation-protocol.h).
+ * The automation channel's protocol: lines, requests and replies (see
+ * fs/app/automation-protocol.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsapp-automation-protocol.h"
+#include "fs/app/automation-protocol.h"
 
 #include <cstring>
 

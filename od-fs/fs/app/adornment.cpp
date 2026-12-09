@@ -4,16 +4,16 @@
  * Copyright (c) 2026 Frode Solheim
  */
 
-#include "fsapp-adornment.h"
+#include "fs/app/adornment.h"
 
 #include <vector>
 
-#include "fsapp-frame.h"
-#include "fsapp-mainthread.h"
-#include "fsapp-pixels.h"
-#include "fsapp-snapshot.h"
-#include "fsapp-surface.h"
-#include "fsapp-time.h"
+#include "fs/app/frame.h"
+#include "fs/app/mainthread.h"
+#include "fs/app/pixels.h"
+#include "fs/app/snapshot.h"
+#include "fs/app/surface.h"
+#include "fs/app/time.h"
 #include "fs/trace.h"
 
 namespace

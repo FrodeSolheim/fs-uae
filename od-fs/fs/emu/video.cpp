@@ -1,27 +1,27 @@
 #define FSEMU_INTERNAL
-#include "fsemu-video.h"
+#include "fs/emu/video.h"
 
-#include "fsapp-bitmap.h"
-#include "fsapp-events.h"
-#include "fsapp-frame.h"
-#include "fsapp-surface.h"
-#include "fsapp-time.h"
+#include "fs/app/bitmap.h"
+#include "fs/app/events.h"
+#include "fs/app/frame.h"
+#include "fs/app/surface.h"
+#include "fs/app/time.h"
 #include "fs/asyncqueue.h"
 #include "fs/log.h"
 #include "fs/trace.h"
-#include "fsapp-util.h"
-#include "fsemu-emuthread.h"
-#include "fsemu-frame.h"
-#include "fsemu-frameinfo.h"
-#include "fsemu-layout.h"
-#include "fsemu-mainloop.h"
-#include "fsemu-module.h"
-#include "fsemu-option.h"
-#include "fsemu-perfgui.h"
-#include "fsemu-screenshot.h"
-#include "fsemu-sdl.h"
-#include "fsemu-types.h"
-#include "fsemu.h"
+#include "fs/app/util.h"
+#include "fs/emu/emuthread.h"
+#include "fs/emu/frame.h"
+#include "fs/emu/frameinfo.h"
+#include "fs/emu/layout.h"
+#include "fs/emu/mainloop.h"
+#include "fs/emu/module.h"
+#include "fs/emu/option.h"
+#include "fs/emu/perfgui.h"
+#include "fs/emu/screenshot.h"
+#include "fs/emu/sdl.h"
+#include "fs/emu/types.h"
+#include "fs/emu/emu.h"
 
 #include <algorithm>
 #include <atomic>
@@ -351,7 +351,8 @@ static void fsemu_video_take_in_slice(fsemu_video_frame_t *frame)
     fsemu_video_stream.emulated_frame_number = FSEMU_FRAMEINFO(frame->number).emulated_frame_number;
     fsemu_video_stream.picture = fsemu_video_fit_picture();
     fsemu_video_update_shown();
-    fsapp_surface_commit_streamed_frame(surface, &source, &fsemu_video_stream.picture);
+    fsapp_surface_commit_streamed_frame(surface, &source, &fsemu_video_stream.picture,
+                                        frame->rows_per_line, frame->number);
 
     fsemu_frame_number_posted = frame->number;
     fsemu_video_set_ready(true);
@@ -913,5 +914,5 @@ void fsemu_video_init(void)
     }
 
     // The swap interval that the vsync setting asks for is set by fsapp's main loop, which asks
-    // fsemu's swap interval hook (fsemu-mainloop.cpp).
+    // fsemu's swap interval hook (fs/emu/mainloop.cpp).
 }

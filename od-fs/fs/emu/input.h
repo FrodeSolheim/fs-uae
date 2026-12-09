@@ -1,11 +1,11 @@
 #ifndef FSEMU_INPUT_H
 #define FSEMU_INPUT_H
 
-#include "fsemu-action.h"
-#include "fsemu-common.h"
-#include "fsemu-inputdevice.h"
-#include "fsemu-inputport.h"
-#include "fsemu-key.h"
+#include "fs/emu/action.h"
+#include "fs/emu/common.h"
+#include "fs/emu/inputdevice.h"
+#include "fs/emu/inputport.h"
+#include "fs/emu/key.h"
 // #include "fsemu-scancodes.h"
 
 #include <stdint.h>
@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 // Message types that fsemu's Python side (fsemu/constants.py) posts on fsapp's main channel
-// (g_fsapp_main_channel), next to fsapp's own (fsapp.h).
+// (g_fsapp_main_channel), next to fsapp's own (fs/app/app.h).
 enum {
     FSEMU_MESSAGE_BEFORE_FIRST = 0x20000,
     // Data "<port instance id>:<device type>:<device instance id>": connect the device to the port;
@@ -61,6 +61,11 @@ int fsemu_input_port_count(void);
 fsemu_inputport_t *fsemu_input_port_by_index(int index);
 fsemu_inputport_t *fsemu_input_find_port_by_instance_id(int instance_id);
 
+// Rumbles the game controller connected to the input port, if any and if it can, with the low and
+// high frequency motors' strengths (0.0 to 1.0) for duration_ms, from any thread. The main thread,
+// which owns the devices, does it later; the caller does not wait.
+void fsemu_input_rumble_port(int port_index, float low, float high, uint32_t duration_ms);
+
 // FIXME: Possibly temporary function
 // void fsemu_input_autofill_devices(void);
 
@@ -75,7 +80,7 @@ void fsemu_input_init_module(void);
 
 // Whether input actions are queued for the emulation thread, without locking: checked before
 // fsemu_input_next_action, which the emulation thread calls at every scanline. May be stale for a
-// moment (see fsemu-input.cpp).
+// moment (see fs/emu/input.cpp).
 bool fsemu_input_has_actions(void);
 bool fsemu_input_next_action(uint16_t *action, int16_t *state);
 bool fsemu_input_next_command(uint16_t *action, int16_t *state);

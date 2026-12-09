@@ -1,5 +1,5 @@
 # _fsapp_automation.pyi
-"""Typing stubs for the `_fsapp_automation` C extension (od-fs/fsapp/fsapp-automation-ui.cpp)."""
+"""Typing stubs for the `_fsapp_automation` C extension (od-fs/fs/app/automation-ui.cpp)."""
 
 def take_ui_commands() -> list[tuple[object, str, str, str | None]]: ...
 def reply_done(command: object, fields: str) -> None: ...

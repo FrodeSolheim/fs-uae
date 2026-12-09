@@ -1,13 +1,20 @@
+"""fsapp, FS-UAE's application layer in Python.
+
+Importing the package needs neither FS-UAE's native modules nor its environment, so that its public
+part, fsapp.surfaceapi.v1, imports in plain Python: fsapp_init imports the modules that need them,
+and FSApp reads the environment when it is asked.
+"""
+
 import logging
 import os
-
-from fsapp.log import print_test_traceback_maybe, raise_test_exceptions_maybe
-from fsapp.main import init_fsapp_main
 
 logger = logging.getLogger(__name__)
 
 
 def fsapp_init():
+    from fsapp.log import print_test_traceback_maybe, raise_test_exceptions_maybe
+    from fsapp.main import init_fsapp_main
+
     print("fsapp.fsapp_init")
     print_test_traceback_maybe()
     raise_test_exceptions_maybe()
@@ -16,15 +23,13 @@ def fsapp_init():
 
 
 class FSApp:
-    def __init__(self) -> None:
-        self._data_dir = os.environ["FSAPP_DATA_DIR"]
-        self._resources_dir = os.environ["FSAPP_RESOURCES_DIR"]
+    # FIXME: Replace with PathsService
+    # For the paths commented out below: exe_dir = os.path.dirname(sys.executable)
 
-        # FIXME: Replace with PathsService
-        # For the paths commented out below: exe_dir = os.path.dirname(sys.executable)
-
-        self.fonts_dirs = list(
-            [os.path.join(self._resources_dir, "Fonts")]
+    @property
+    def fonts_dirs(self) -> list[str]:
+        return list(
+            [os.path.join(self.resources_dir, "Fonts")]
             # filter(
             #     os.path.isdir,
             #     [
@@ -36,8 +41,10 @@ class FSApp:
             # )
         )
 
-        self.images_dirs = list(
-            [os.path.join(self._resources_dir, "Images")]
+    @property
+    def images_dirs(self) -> list[str]:
+        return list(
+            [os.path.join(self.resources_dir, "Images")]
             # filter(
             #     os.path.isdir,
             #     [
@@ -56,11 +63,11 @@ class FSApp:
 
     @property
     def data_dir(self) -> str:
-        return self._data_dir
+        return os.environ["FSAPP_DATA_DIR"]
 
     @property
     def resources_dir(self) -> str:
-        return self._resources_dir
+        return os.environ["FSAPP_RESOURCES_DIR"]
 
 
 fsapp = FSApp()

@@ -1,9 +1,9 @@
 #define FSEMU_INTERNAL
-#include "fsemu-application.h"
+#include "fs/emu/application.h"
 
 #include "fs/log.h"
-#include "fsapp-util.h"
-#include "fsemu-module.h"
+#include "fs/app/util.h"
+#include "fs/emu/module.h"
 
 // ----------------------------------------------------------------------------
 

@@ -1,11 +1,11 @@
 /*
- * The audio rate adjustment's controller (see fsemu-audiorate.h).
+ * The audio rate adjustment's controller (see fs/emu/audiorate.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsemu-audiorate.h"
+#include "fs/emu/audiorate.h"
 
 #include <math.h>
 

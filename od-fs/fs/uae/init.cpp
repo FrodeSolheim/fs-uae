@@ -2,13 +2,14 @@
 #include "config.h"
 #endif
 
-#include "fsuae-init.h"
+#include <Python.h>
+
+#include "fs/uae/init.h"
 
 #ifdef _WIN32
 #include <windows.h>
 #endif
 
-#include <Python.h>
 #include <SDL3/SDL.h>
 #include <glib.h>
 
@@ -16,27 +17,28 @@
 
 #include "fs/file.h"
 #include "fs/log.h"
-#include "fsapp-main.h"
-#include "fsapp-time.h"
+#include "fs/app/main.h"
+#include "fs/app/time.h"
 
 #define FSEMU_INTERNAL
 #include "fs/path.h"
-#include "fsemu-application.h"
-#include "fsemu-audio.h"
-#include "fsemu-automation.h"
-#include "fsemu-frame.h"
-#include "fsemu-input.h"
-#include "fsemu-inputdevice.h"
-#include "fsemu-inputport.h"
-#include "fsemu-mainloop.h"
-#include "fsemu-option.h"
-#include "fsemu-python.h"
-#include "fsemu-screenshot.h"
-#include "fsuae-crashreporter.h"
-#include "fsuae-directories.h"
-#include "fsuae-main.h"
-#include "fsuae-path.h"
-#include "fsuae-plugins.h"
+#include "fs/emu/application.h"
+#include "fs/emu/audio.h"
+#include "fs/emu/automation.h"
+#include "fs/emu/frame.h"
+#include "fs/emu/input.h"
+#include "fs/emu/inputdevice.h"
+#include "fs/emu/inputport.h"
+#include "fs/emu/mainloop.h"
+#include "fs/emu/option.h"
+#include "fs/emu/python.h"
+#include "fs/emu/screenshot.h"
+#include "fs/uae/crashreporter.h"
+#include "fs/uae/directories.h"
+#include "fs/uae/main.h"
+#include "fs/uae/path.h"
+#include "fs/uae/plugins.h"
+#include "fs/uae/pythonplugins.h"
 
 // Defined in od-fs/3rdparty/lhafile/lzhlib.c (used by the lhafile Python package)
 PyMODINIT_FUNC PyInit_lzhlib(void);
@@ -47,7 +49,7 @@ static const char *g_cache_dir = NULL;
 static const char *g_data_dir = NULL;
 static const char *g_base_dir_source = "";
 
-// Large (fsuae-directories.h), so not on the stack.
+// Large (fs/uae/directories.h), so not on the stack.
 static fsuae_directories_result_t g_directories;
 static bool g_directories_resolved = false;
 
@@ -238,7 +240,7 @@ static bool create_dirs(bool startup)
 // from fixes that. In a dist and in a development build's Libs/<triplet>/, that is the
 // executable's folder already.
 // REVIEW: With the dist layout, the build directory's own fs-uae.exe no longer starts (its root
-// would be two levels above it, see fsuae-path.cpp): Windows development builds run from
+// would be two levels above it, see fs/uae/path.cpp): Windows development builds run from
 // Libs/<triplet>/ (build/windows/dev_layout.py). Kept for a Python DLL that is not next to the
 // executable; remove it if nothing needs that any more.
 static void add_python_dll_directory(void)
@@ -291,6 +293,7 @@ static bool init_python(int argc, char *argv[])
     add_python_dll_directory();
 #endif
     PyImport_AppendInittab("lzhlib", &PyInit_lzhlib);
+    fsuae_pythonplugins_init();
 
     PyStatus status;
 
@@ -526,7 +529,7 @@ bool fsuae_init(int argc, char *argv[], int *error)
     // FIXME: This is only partially used...
     // fslib_data_init_prefix("../../Data");
     // fslib_data_init_dev_prefix("System/FS-UAE/Data");
-    // fslib_data_init_dev_test("od-fs/fsuae/fsuae-main.c");
+    // fslib_data_init_dev_test("od-fs/fs/uae/fsuae-main.c");
     // fslib_data_init();
 
     // exit(1);

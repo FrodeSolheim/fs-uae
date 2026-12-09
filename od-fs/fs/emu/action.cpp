@@ -1,16 +1,16 @@
 #define FSEMU_INTERNAL
-#include "fsemu-action.h"
+#include "fs/emu/action.h"
 
 #include <stdio.h>
 
 #include "fs/asyncqueue.h"
 #include "fs/log.h"
-#include "fsemu-control.h"
-#include "fsemu-emuthread.h"
-#include "fsemu-glib.h"
-#include "fsemu-input.h"
-#include "fsemu-module.h"
-#include "fsemu-savestate.h"
+#include "fs/emu/control.h"
+#include "fs/emu/emuthread.h"
+#include "fs/emu/glib.h"
+#include "fs/emu/input.h"
+#include "fs/emu/module.h"
+#include "fs/emu/savestate.h"
 
 int fsemu_action_log_level = SDL_LOG_PRIORITY_INFO;
 

@@ -1,16 +1,17 @@
-#include "fsemu-python.h"
-
 #include <Python.h>
+
+#include "fs/emu/python.h"
+
 #include <SDL3/SDL.h>
 
-#include "fsapp-surface.h"
-#include "fsemu-control.h"
-#include "fsemu-input.h"
-#include "fsemu-layout.h"
-#include "fsemu-mainloop.h"
-#include "fsemu-perfgui.h"
-#include "fsemu-screenshot.h"
-#include "fsemu-video.h"
+#include "fs/app/surface.h"
+#include "fs/emu/control.h"
+#include "fs/emu/input.h"
+#include "fs/emu/layout.h"
+#include "fs/emu/mainloop.h"
+#include "fs/emu/perfgui.h"
+#include "fs/emu/screenshot.h"
+#include "fs/emu/video.h"
 
 // ----------------------
 
@@ -70,7 +71,7 @@ static void set_paused_on_main_thread(void *userdata)
 }
 
 // Pauses or resumes the emulation: posted to the main thread, where fsemu's pause actions run. The
-// change comes back as the app event FSEMU_PAUSED (fsemu-control.h).
+// change comes back as the app event FSEMU_PAUSED (fs/emu/control.h).
 static PyObject *fsemu_python_set_paused(PyObject *self, PyObject *args)
 {
     int paused;
@@ -94,7 +95,7 @@ static PyObject *fsemu_python_is_paused(PyObject *self, PyObject *args)
 
 // ----------------------
 
-#include "fsemu-inputport.h"
+#include "fs/emu/inputport.h"
 #if 0
 static void fsemu_inputport_destructor(PyObject *)
 {

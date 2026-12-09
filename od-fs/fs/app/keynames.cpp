@@ -1,11 +1,11 @@
 /*
- * The automation channel's key names (see fsapp-keynames.h).
+ * The automation channel's key names (see fs/app/keynames.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsapp-keynames.h"
+#include "fs/app/keynames.h"
 
 #include <stddef.h>
 

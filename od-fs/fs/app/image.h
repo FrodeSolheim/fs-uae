@@ -7,10 +7,10 @@
 #ifndef FSAPP_IMAGE_H
 #define FSAPP_IMAGE_H
 
-#include "fsapp-config.h"
+#include "fs/app/config.h"
 
 #include "fs/log.h"
-#include "fsapp-refable.h"
+#include "fs/app/refable.h"
 
 struct fsapp_image;
 typedef struct fsapp_image fsapp_image_t;
@@ -50,6 +50,11 @@ fsapp_image_t *fsapp_image_create_faded(fsapp_image_t *image, float opacity);
 // width * 4 bytes from the top, as fsapp_image's get_pixels gives them), with one reference for
 // the caller, or NULL on failure (SDL's error is set).
 fsapp_image_t *fsapp_image_create_from_pixels(int width, int height, const uint8_t *pixels);
+
+// Copies the image's pixels into pixels (width * height * 4 bytes) as bytes R, G, B, A with
+// straight alpha, as a file has them, rows of width * 4 bytes from the top. Returns false on
+// failure (SDL's error is set).
+bool fsapp_image_copy_rgba_pixels(fsapp_image_t *image, void *pixels);
 
 #include <SDL3_image/SDL_image.h>
 

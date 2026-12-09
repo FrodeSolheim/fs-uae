@@ -1,22 +1,22 @@
-#define FSEMU_INTERNAL
-#include "fsemu-input.h"
-
 #include <Python.h>
+
+#define FSEMU_INTERNAL
+#include "fs/emu/input.h"
 
 #include <atomic>
 
-#include "fsapp-events.h"
-#include "fsemu-action.h"
-#include "fsemu-control.h"
-#include "fsemu-controller.h"
-#include "fsemu-frame.h"
-#include "fsemu-glib.h"
-#include "fsemu-inputdevice.h"
-#include "fsemu-key.h"
-#include "fsemu-keyboard.h"
-#include "fsemu-mouse.h"
-#include "fsemu-option.h"
-#include "fsemu-sdlinput.h"
+#include "fs/app/events.h"
+#include "fs/emu/action.h"
+#include "fs/emu/control.h"
+#include "fs/emu/controller.h"
+#include "fs/emu/frame.h"
+#include "fs/emu/glib.h"
+#include "fs/emu/inputdevice.h"
+#include "fs/emu/key.h"
+#include "fs/emu/keyboard.h"
+#include "fs/emu/mouse.h"
+#include "fs/emu/option.h"
+#include "fs/emu/sdlinput.h"
 
 #ifdef FSFUSE
 int fsemu_input_log_level = SDL_LOG_PRIORITY_DEBUG;
@@ -64,6 +64,54 @@ void fsemu_input_add_port(fsemu_inputport_t *port)
     fsemu_input.ports[fsemu_input.num_ports] = port;
     fsemu_input.num_ports++;
     fsemu_input_log("Added input port[%d] %s\n", port->index, fsemu_inputport_name(port));
+}
+
+// ----------------------------------------------------------------------------
+
+typedef struct {
+    int port_index;
+    Uint16 low;
+    Uint16 high;
+    Uint32 duration_ms;
+} fsemu_input_rumble_t;
+
+static void SDLCALL fsemu_input_rumble_on_main_thread(void *data)
+{
+    fsemu_input_rumble_t *rumble = (fsemu_input_rumble_t *)data;
+    int index = rumble->port_index;
+    fsemu_inputport_t *port =
+        index >= 0 && index < fsemu_input.num_ports ? fsemu_input.ports[index] : NULL;
+    fsemu_inputdevice_t *device = port ? fsemu_inputport_device(port) : NULL;
+    bool done = false;
+    if (device && device->gamepad) {
+        done = SDL_RumbleGamepad(device->gamepad, rumble->low, rumble->high, rumble->duration_ms);
+    } else if (device && device->joystick) {
+        done = SDL_RumbleJoystick(device->joystick, rumble->low, rumble->high, rumble->duration_ms);
+    }
+    SDL_Log("Rumble port[%d] (%s): %d %d for %d ms: %s", rumble->port_index,
+            device && device->name ? device->name : "no device", rumble->low, rumble->high,
+            (int)rumble->duration_ms,
+            done ? "done" : (device ? SDL_GetError() : "no controller in the port"));
+    SDL_free(rumble);
+}
+
+static Uint16 fsemu_input_rumble_strength(float strength)
+{
+    return (Uint16)(SDL_clamp(strength, 0.0f, 1.0f) * 0xffff);
+}
+
+void fsemu_input_rumble_port(int port_index, float low, float high, uint32_t duration_ms)
+{
+    fsemu_input_rumble_t *rumble = (fsemu_input_rumble_t *)SDL_malloc(sizeof(*rumble));
+    rumble->port_index = port_index;
+    rumble->low = fsemu_input_rumble_strength(low);
+    rumble->high = fsemu_input_rumble_strength(high);
+    rumble->duration_ms = duration_ms;
+    if (!SDL_RunOnMainThread(fsemu_input_rumble_on_main_thread, rumble, false)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not rumble port[%d]: %s", port_index,
+                    SDL_GetError());
+        SDL_free(rumble);
+    }
 }
 
 // ----------------------------------------------------------------------------

@@ -1,8 +1,8 @@
 #ifndef FSEMU_BUTTON_H
 #define FSEMU_BUTTON_H
 
-#include "fsemu-common.h"
-#include "fsemu-key.h"
+#include "fs/emu/common.h"
+#include "fs/emu/key.h"
 
 #ifdef __cplusplus
 extern "C" {

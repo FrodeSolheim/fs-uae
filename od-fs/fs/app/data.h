@@ -9,9 +9,9 @@
 
 #include <stddef.h>
 
-#include "fsapp-config.h"
+#include "fs/app/config.h"
 #include "fs/log.h"
-#include "fsapp-stream.h"
+#include "fs/app/stream.h"
 
 #ifdef __cplusplus
 extern "C" {

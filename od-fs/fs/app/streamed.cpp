@@ -1,20 +1,21 @@
 /*
- * Streamed content on the drawing side (see fsapp-streamed.h, and the client's calls in
- * fsapp-surface.h).
+ * Streamed content on the drawing side (see fs/app/streamed.h, and the client's calls in
+ * fs/app/surface.h).
  *
  * Copyright (c) 2026 Frode Solheim
  */
 
-#include "fsapp-streamed.h"
+#include "fs/app/streamed.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_opengl.h>
 
 #include <unordered_map>
 
-#include "fsapp-frame-plan.h"
-#include "fsapp-gl.h"
-#include "fsapp-mainthread.h"
+#include "fs/app/chain-runner.h"
+#include "fs/app/frame-plan.h"
+#include "fs/app/gl.h"
+#include "fs/app/mainthread.h"
 
 namespace
 {
@@ -34,6 +35,11 @@ struct streamed {
     SDL_Rect picture;
     fsapp_frame_plan_size_t region;
     fsapp_surface_stream_filter_t filter;
+    // The last commit's rows per line (1 or more).
+    int rows_per_line;
+    // The number of commits so far, and the last one's frame in the timing trace.
+    Uint64 commit;
+    int64_t trace_frame;
     // The frame begun and not committed yet, if any, and its upload region's size.
     bool begun;
     int region_width;
@@ -157,7 +163,7 @@ void fsapp_surface_upload_streamed_slice(fsapp_surface_t *surface, int y, int he
         return;
     }
     const uint8_t *rows = (const uint8_t *)pixels + (size_t)(first - y) * stride;
-    // No state is kept from an earlier call (see fsapp-streamed.h): the back texture on fsapp's
+    // No state is kept from an earlier call (see fs/app/streamed.h): the back texture on fsapp's
     // texture unit, and the whole unpack state.
     fsapp_gl.ActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, content.textures[back_index(content)]);
@@ -171,7 +177,8 @@ void fsapp_surface_upload_streamed_slice(fsapp_surface_t *surface, int y, int he
 }
 
 void fsapp_surface_commit_streamed_frame(fsapp_surface_t *surface, const SDL_Rect *source,
-                                         const SDL_Rect *picture)
+                                         const SDL_Rect *picture, int rows_per_line,
+                                         int64_t trace_frame)
 {
     streamed &content = get_streamed(surface);
     SDL_assert(content.begun);
@@ -181,8 +188,11 @@ void fsapp_surface_commit_streamed_frame(fsapp_surface_t *surface, const SDL_Rec
     content.begun = false;
     content.front = 1 - content.front;
     content.has_content = true;
+    content.commit += 1;
     content.source = *source;
     content.picture = *picture;
+    content.rows_per_line = SDL_max(rows_per_line, 1);
+    content.trace_frame = trace_frame;
     content.region = {content.region_width, content.region_height};
 }
 
@@ -235,11 +245,15 @@ void fsapp_streamed_get_content(const void *id, fsapp_streamed_content_t *conten
     content->region_width = streamed.region.width;
     content->region_height = streamed.region.height;
     content->filter = streamed.filter;
+    content->rows_per_line = streamed.rows_per_line;
+    content->commit = streamed.commit;
+    content->trace_frame = streamed.trace_frame;
 }
 
 void fsapp_streamed_destroy(const void *id)
 {
     FSAPP_MAINTHREAD_ASSERT_DRAWING_SIDE();
+    fsapp_chain_runner_on_surface_destroyed(id);
     auto found = g_streamed.find(id);
     if (found == g_streamed.end()) {
         return;

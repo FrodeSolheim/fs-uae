@@ -1,5 +1,5 @@
 /*
- * fsemu's automation commands (see fsemu-automation.h).
+ * fsemu's automation commands (see fs/emu/automation.h).
  *
  * The commands that wait for frames (pause, run, wait.frame) keep their pending replies here; the
  * emulation thread completes them from its hooks, at the frame boundary. Their state is guarded by
@@ -11,20 +11,20 @@
  */
 
 #define FSEMU_INTERNAL
-#include "fsemu-automation.h"
+#include "fs/emu/automation.h"
 
 #include <SDL3/SDL.h>
 
 #include <atomic>
 #include <vector>
 
-#include "fsapp-automation-screenshot.h"
-#include "fsapp-automation.h"
-#include "fsemu-control.h"
-#include "fsemu-frame.h"
-#include "fsemu-mainloop.h"
-#include "fsemu-screenshot.h"
-#include "fsemu-video.h"
+#include "fs/app/automation-screenshot.h"
+#include "fs/app/automation.h"
+#include "fs/emu/control.h"
+#include "fs/emu/frame.h"
+#include "fs/emu/mainloop.h"
+#include "fs/emu/screenshot.h"
+#include "fs/emu/video.h"
 
 namespace
 {

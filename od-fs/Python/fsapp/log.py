@@ -142,7 +142,7 @@ def install() -> None:
     the logging module's records through the root logger's handler (at level info), and the
     exceptions that nothing caught (sys.excepthook, threading.excepthook, sys.unraisablehook) at
     priority error. An exception that ends the UI thread does not reach these hooks: fsapp's C side
-    logs it and shows the error (fsapp-pythonthread.cpp)."""
+    logs it and shows the error (fs/app/pythonthread.cpp)."""
     sys.stdout = LogStream(_fsapp.LOG_PRIORITY_INFO, "<stdout>")
     sys.stderr = LogStream(_fsapp.LOG_PRIORITY_WARN, "<stderr>")
     root = logging.getLogger()

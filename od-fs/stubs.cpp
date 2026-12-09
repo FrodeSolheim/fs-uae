@@ -22,7 +22,7 @@
 #include "xwin.h"
 #include "custom.h"
 
-#include "fsuae-crashreporter.h"
+#include "fs/uae/crashreporter.h"
 
 void gui_lock (void)
 {
@@ -123,7 +123,7 @@ void filesys_addexternals(void) {
     LOG_STUB("");
 }
 
-// The crash reporter's tags for the session that starts (fsuae-crashreporter.h): the model (the
+// The crash reporter's tags for the session that starts (fs/uae/crashreporter.h): the model (the
 // chipset_compatible setting, named as cfgfile.cpp's cscompa does), CPU, chipset and the JIT.
 static void set_crash_reporter_tags(void)
 {

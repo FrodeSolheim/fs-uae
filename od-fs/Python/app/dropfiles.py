@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 
 def _target(event: Event) -> tuple[Window | None, PointerPosition]:
-    """The fsgui window under a drag or a drop (fsapp-drop.h names its surface), or None, and the
+    """The fsgui window under a drag or a drop (fs/app/drop.h names its surface), or None, and the
     position in it in design units."""
     surface_id = int(event.get("strdata2") or 0)
     position = position_from_pixels(

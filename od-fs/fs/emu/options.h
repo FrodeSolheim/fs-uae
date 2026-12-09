@@ -1,7 +1,7 @@
 #ifndef FSEMU_OPTIONS_H
 #define FSEMU_OPTIONS_H
 
-#include "fsemu-common.h"
+#include "fs/emu/common.h"
 
 #define FSEMU_OPTION_AUDIO_DEVICE "audio_device"
 #define FSEMU_OPTION_AUDIO_DRIVER "audio_driver"

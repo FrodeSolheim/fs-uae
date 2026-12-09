@@ -3,8 +3,8 @@
 
 #include <SDL3/SDL.h>
 
-#include "fsemu-common.h"
-#include "fsemu-sdl.h"
+#include "fs/emu/common.h"
+#include "fs/emu/sdl.h"
 
 #ifdef __cplusplus
 extern "C" {

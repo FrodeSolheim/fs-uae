@@ -1,5 +1,5 @@
 /*
- * The configuration report's slot (see fsuae-report.h).
+ * The configuration report's slot (see fs/uae/report.h).
  *
  * The emulation thread keeps the last report it sent and compares each new one with it, so that an
  * equal report costs a comparison only. A changed report, or one of another launch, is copied once,
@@ -15,7 +15,9 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsuae-report.h"
+#include <Python.h>
+
+#include "fs/uae/report.h"
 
 #include <SDL3/SDL.h>
 
@@ -25,8 +27,8 @@
 #include <vector>
 
 #include "fs/trace.h"
-#include "fsapp-events.h"
-#include "fsemu-frame.h"
+#include "fs/app/events.h"
+#include "fs/emu/frame.h"
 
 namespace
 {

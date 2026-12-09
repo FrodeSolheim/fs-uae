@@ -1,9 +1,9 @@
 /*
- * Input on the host window side: routing (fsapp-routing.h, which has the rules) wired to SDL's
+ * Input on the host window side: routing (fs/app/routing.h, which has the rules) wired to SDL's
  * events, keyboard focus, the input grab, and the surface events for the UI thread.
  *
- * Each input event that the shortcut registry did not consume (fsapp-main.h) is routed: to the
- * emulation (the event hooks, fsapp-mainthread.h), to the surface with keyboard focus or with
+ * Each input event that the shortcut registry did not consume (fs/app/main.h) is routed: to the
+ * emulation (the event hooks, fs/app/mainthread.h), to the surface with keyboard focus or with
  * pointer focus (as a surface event, delivered to the surface's handler in the next UI frame), to
  * the raw copy of the event for the UI thread, or nowhere:
  *
@@ -11,7 +11,7 @@
  *   applied (the emulation has the input), else to the key target as KeyDown and KeyUp, else
  *   nowhere; never in the raw copy. The shortcut modifier (Mod), and a key pressed while it is
  *   held (the event's modifiers), never go to the emulation. The navigation keys
- * (fsapp-navigation.h) give the key target a Navigation event after their KeyDown, with the
+ * (fs/app/navigation.h) give the key target a Navigation event after their KeyDown, with the
  * keyboard as the device and the host's key repeat.
  * - Text input: SDL's text input is on while the key target asks for it
  *   (fsapp_surface_set_text_input) and the emulation does not have the input, and the text typed
@@ -28,11 +28,11 @@
  *   the UI thread) is SDL's, used on the main thread: the text asked for goes to the surface that
  *   asked as ClipboardText.
  * - Gamepad buttons and axes go to the emulation in the same cases, else through the navigation
- *   mapper (fsapp-navigation.h) to the key target as Navigation events, each with its gamepad
+ *   mapper (fs/app/navigation.h) to the key target as Navigation events, each with its gamepad
  *   and whether it is a repeat, else nowhere; never in the raw copy. A held direction or page
  *   repeats: fsapp_input_get_repeat_deadline_ns tells the main loop's waits when the next repeat is
  *   due, and fsapp_input_handle_repeats gives it, so repeats need no pacer and no other input.
- * - The menu input (the recogniser in fsapp-navigation.h, which sees every gamepad button first):
+ * - The menu input (the recogniser in fs/app/navigation.h, which sees every gamepad button first):
  *   Guide, or Start and Select together, never reaches the emulation. While the emulation has the
  *   input it goes to the callback registered with _fsapp.register_menu_input
  *   (fsapp_main_handle_menu_input), else to the key target as Navigation MENU, else nowhere.
@@ -54,11 +54,12 @@
  *   focuses, so that it is for the focused tree (the top's menus, as the Amiga's), on the
  *   emulation surface too.
  * - The click on the Amiga: a left press without the grab applied, on the emulation surface, while
- *   a session runs (fsapp_input_set_session), focuses its tree, and when the emulation surface is
- *   then the key target, turns the grab on; the press and its release are consumed (they reach
- *   neither the emulation, whose pointer is not where the user aimed, nor the surface), as is any
- *   press whose focus applies the grab. Otherwise the press goes to the emulation surface. A right
- *   press there never grabs: it only goes to the emulation surface, with or without a session.
+ *   click-to-grab is enabled (fsapp_input_set_click_grabs), focuses its tree, and when the
+ *   emulation surface is then the key target, turns the grab on; the press and its release are
+ *   consumed (they reach neither the emulation, whose pointer is not where the user aimed, nor the
+ *   surface), as is any press whose focus applies the grab. Otherwise the press goes to the
+ *   emulation surface. A right press there never grabs: it only goes to the emulation surface,
+ *   whether click-to-grab is enabled or not.
  * - The host window's handler (_fsapp_surface.set_window_handler) gets PointerMotion, in host
  *   window pixels, wherever the pointer is and whichever surface has pointer focus, but not while
  *   the grab is applied, coalesced as a surface's (and queued before any other event), and
@@ -93,7 +94,7 @@
  * (relative mouse mode, which the program sets): applied only while wanted and the emulation
  * surface is the key target. Turning it on focuses the emulation surface's tree.
  *
- * The host window's configure (fsapp-pixels.h) is sent by the host window side
+ * The host window's configure (fs/app/pixels.h) is sent by the host window side
  * (fsapp_input_send_configure) and delivered in the UI frame, before the other surface events, to
  * the host window's handler (_fsapp_surface.set_window_handler) as it is, and to every surface with
  * a handler as its own configure (fsapp_pixels_get_surface_configure: the host window's size in its
@@ -114,12 +115,12 @@
 #ifndef FSAPP_INPUT_H
 #define FSAPP_INPUT_H
 
-#include <Python.h>
 #include <SDL3/SDL.h>
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "fsapp-pixels.h"
+#include "fs/app/pixels.h"
+#include "fs/app/pyobject.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -138,8 +139,10 @@ const void *fsapp_input_get_emulation_surface(void);
 // routing's list), as of the last event, or NULL.
 const void *fsapp_input_get_key_target(void);
 
-// Sets whether an emulation session runs, for the click on the Amiga (described at the top).
-void fsapp_input_set_session(bool session);
+// Sets click-to-grab for the emulation surface: whether a left press on it may turn the grab on
+// (the click on the Amiga, described at the top). Off until set. It changes only what a later
+// press does: a grab wanted or applied stays. The host window side.
+void fsapp_input_set_click_grabs(bool click_grabs);
 
 // Where an event goes (fsapp_input_handle_event), as bits.
 typedef enum fsapp_input_destination {
@@ -171,7 +174,7 @@ void fsapp_input_toggle_grab(void);
 
 // Whether the user wants the input grab (it may be suspended). Any thread. When it changes, fsapp
 // pushes the app event FSAPP_MOUSE_GRAB, with intdata 1 when wanted and 0 when not
-// (fsapp-events.h).
+// (fs/app/events.h).
 bool fsapp_input_is_grab_wanted(void);
 
 // Whether the input grab is applied: the program sets relative mouse mode to it.

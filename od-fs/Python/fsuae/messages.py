@@ -6,7 +6,7 @@ from uae.config.session import Command, FloppyCommand, OptionCommand, WriteProte
 
 logger = logging.getLogger(__name__)
 
-# The FS-UAE messages are the ordered command channel to the session (od-fs/fsuae/fsuae-messages.h):
+# The FS-UAE messages are the ordered command channel to the session (od-fs/fs/uae/messages.h):
 # the session handles them in order at the frame boundary, before the report.
 
 # A hard reset. This message would make sense for net play clients

@@ -1,6 +1,6 @@
 /*
  * The shortcut registry: FS-UAE's shortcuts, looked up for each key event before routing
- * (fsapp-routing.h), so that a shortcut is consumed and reaches neither a surface nor the Amiga.
+ * (fs/app/routing.h), so that a shortcut is consumed and reaches neither a surface nor the Amiga.
  *
  * A pure unit with no SDL, clock, thread or other module, so that its tests (od-fs/tests/fsapp)
  * compile its source file alone. Keys are SDL3's keycodes (SDL_Keycode) and modifiers SDL3's

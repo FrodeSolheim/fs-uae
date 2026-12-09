@@ -1,11 +1,11 @@
 /*
- * The automation channel's screenshot command (see fsapp-automation-screenshot.h).
+ * The automation channel's screenshot command (see fs/app/automation-screenshot.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsapp-automation-screenshot.h"
+#include "fs/app/automation-screenshot.h"
 
 #include <SDL3/SDL.h>
 
@@ -14,9 +14,9 @@
 #include <vector>
 
 #include "fs/path.h"
-#include "fsapp-automation.h"
-#include "fsapp-bitmap.h"
-#include "fsapp-frame.h"
+#include "fs/app/automation.h"
+#include "fs/app/bitmap.h"
+#include "fs/app/frame.h"
 
 namespace
 {

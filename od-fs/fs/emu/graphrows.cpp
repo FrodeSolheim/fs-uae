@@ -1,5 +1,5 @@
 /*
- * The performance graph's rows (see fsemu-graphrows.h).
+ * The performance graph's rows (see fs/emu/graphrows.h).
  *
  * The inputs only update the rows' records; fsemu_graphrows_draw draws the changed rows from them.
  * Drawing a row is a series of steps over the row's pixels, each drawn over the one before: the
@@ -10,7 +10,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "fsemu-graphrows.h"
+#include "fs/emu/graphrows.h"
 
 #include <math.h>
 #include <string.h>

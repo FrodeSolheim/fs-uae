@@ -1,14 +1,14 @@
 #define FSEMU_INTERNAL
-#include "fsemu-layout.h"
+#include "fs/emu/layout.h"
 
 #include <SDL3/SDL.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "fsemu-common.h"
-#include "fsemu-fit.h"
-#include "fsemu-option.h"
+#include "fs/emu/common.h"
+#include "fs/emu/fit.h"
+#include "fs/emu/option.h"
 
 static int fsemu_layout_log_level = SDL_LOG_PRIORITY_INFO;
 

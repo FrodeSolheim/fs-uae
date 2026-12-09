@@ -1,5 +1,5 @@
 /*
- * The automation channel's ui.* commands (fsapp-automation.h): the way from the channel to the UI
+ * The automation channel's ui.* commands (fs/app/automation.h): the way from the channel to the UI
  * thread and back, and ui.sync. See od-fs/Docs/Development/Automation channel.md.
  *
  * A ui.* command is registered here, with its fields and an optional capture callback. When the
@@ -20,7 +20,7 @@
  * has been shown in a swap. UI frames are numbered (fsapp_surface_get_ui_frame), each record
  * carries its UI frame's number to the drawing side, and the drawing side reports the swap that
  * showed it (fsapp_automation_ui_on_record_shown); a UI frame that hands over no record shows the
- * latest record before it (fsapp-uisync.h).
+ * latest record before it (fs/app/uisync.h).
  *
  * Copyright (c) 2026 Frode Solheim
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -32,7 +32,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "fsapp-automation.h"
+#include "fs/app/automation.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -4,18 +4,18 @@
  * Before each swap, the drawing side asks for feedback on it, and the windowing system later
  * reports when it was presented (or that it was discarded: replaced before it was shown). On Linux,
  * by SDL's video driver: on wayland, the presentation-time protocol (wp_presentation;
- * fsapp-presentation-wayland.cpp); on x11 (also XWayland), the Present extension's completion
- * events for the GL driver's presents (fsapp-presentation-x11.cpp). The client libraries are not
+ * fs/app/presentation-wayland.cpp); on x11 (also XWayland), the Present extension's completion
+ * events for the GL driver's presents (fs/app/presentation-x11.cpp). The client libraries are not
  * linked, and their headers are not needed: they are used as SDL or the GL driver loaded them
- * (fsapp-presentation-backend.h).
+ * (fs/app/presentation-backend.h).
  *
  * macOS has no presentation feedback for OpenGL (only Metal's drawables report when they were
  * shown). There, on SDL's cocoa driver, the display's refreshes are reported instead: the real
  * vertical blanks, from the hardware's timestamps (CVDisplayLink, on the display SDL's own vsync
- * follows; fsapp-presentation-macos.cpp), but not which swap was shown at which. Elsewhere it does
+ * follows; fs/app/presentation-macos.cpp), but not which swap was shown at which. Elsewhere it does
  * nothing.
  *
- * The presentations and display refreshes go into the frame records (fsapp-frame.h) and the timing
+ * The presentations and display refreshes go into the frame records (fs/app/frame.h) and the timing
  * trace, and the performance graph marks them. The pacer uses the presentations for timing: fsemu
  * fits its predicted host vertical blank to them. The display refreshes are not used for timing
  * yet. The host vertical blank in the frame record is found as before (the swap's return).
@@ -34,7 +34,7 @@
 
 #include <SDL3/SDL.h>
 
-#include "fsapp-frame.h"
+#include "fs/app/frame.h"
 
 #ifdef __cplusplus
 extern "C" {

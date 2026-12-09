@@ -3,8 +3,8 @@
 
 #include "uae/fs.h"
 // #include <fs/emu/hacks.h>
-#include "fsemu-audio.h"
-#include "fsemu-audiobuffer.h"
+#include "fs/emu/audio.h"
+#include "fs/emu/audiobuffer.h"
 
 static int g_frequency = 44100;
 // The audio rate adjustment (fsemu_audio_get_rate_adjustment), applied to Paula's sample clock by

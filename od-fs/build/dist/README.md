@@ -69,6 +69,6 @@ A platform that gets symbols adds its files to `SYMBOLS_DIR` in its part of `ass
 | `FSUAE_MACOS_SIGNING` | `auto` | Whether macOS dists are signed and notarized: `auto` (when the credentials are there), `required` or `off`. |
 | `NOTARYTOOL_APPLE_ID`, `NOTARYTOOL_PASSWORD`, `NOTARYTOOL_TEAM_ID` | - | The notarization credentials (with the Developer ID certificate in a keychain). |
 | `FSUAE_MACOS_KEYCHAIN` | the keychain search list | The keychain with the signing certificate (set by `macos/signing-keychain`). |
-| `ACTOOL` | `xcrun actool` | The `actool` the build compiles the macOS app icon with, which must be Xcode 26's or newer (see `od-fs/build/macos/app-icon.sh`). The dist workflow sets it to the runner image's newest Xcode 26 when the default Xcode is older. |
+| `ACTOOL` | `xcrun actool` | The `actool` the build compiles the macOS app icon with, which must be Xcode 26's or newer (see `od-fs/build/macos/app-icon.sh`). The dist workflow sets it to an Xcode 26 on the runner image when the default Xcode is older: the newest whose `actool` makes the icon, since Xcode 26's `actool` can crash on a macOS 15 host. |
 
 The Docker wrappers (`od-fs/build/linux/docker-run`, `od-fs/build/windows/crossbuild/docker-run`) pass `FSUAE_DIST_BUILD`, `FSUAE_DIST_ORIGIN`, `FSUAE_DIST_ENVIRONMENT`, `FSUAE_DIST_SENTRY` and `FSUAE_DIST_SENTRY_DSN` on to the container, and the Linux one `FSUAE_ENV_DIR` too.

@@ -2,7 +2,7 @@
 
 The changes in each version of FS-UAE, newest first. From 5.0.8 on, the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 5.0.8 (unreleased)
+## 5.0.8 - 2026-12-09
 
 ### Added
 

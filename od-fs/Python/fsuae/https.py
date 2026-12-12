@@ -16,16 +16,20 @@ A session (requests') sets in one place:
   and macOS from the system's settings.
 
 Errors are requests' (requests.RequestException and its subclasses: ConnectionError, Timeout,
-SSLError ...). An answer with an error status is returned, not raised.
+SSLError ...). An answer with an error status is returned, not raised, except by download().
+
+download() is FS-UAE's way to download a file: it streams a URL into an open file, with progress
+and cancelling, and has the shape of fsgameutil's Fetch, so it can be passed to fsgameutil as it
+is.
 """
 
 import os
 import re
 import ssl
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, BinaryIO, Self
 
 import certifi
 import requests
@@ -83,6 +87,47 @@ def new_session(timeout: Timeout = DEFAULT_TIMEOUT) -> requests.Session:
     session.mount("https://", adapter)
     session.mount("http://", adapter)
     return session
+
+
+# The size of the pieces download() reads and writes, and between its progress calls.
+DOWNLOAD_CHUNK_SIZE = 64 * 1024
+
+
+def download(
+    url: str,
+    file: BinaryIO,
+    progress: Callable[[int, int | None], None] | None = None,
+    *,
+    session: requests.Session | None = None,
+) -> None:
+    """Downloads `url` into `file`, as it is sent (no content encoding), with a session from
+    new_session() unless one is given. Calls `progress(done, total)` before the first piece and
+    after each (`total` from Content-Length, None without it). An exception raised by `progress`
+    (a cancel) ends the download and is passed on. Raises requests.HTTPError for an error status
+    (404: its response's status_code), requests' other errors, and ValueError when fewer bytes come
+    than Content-Length says. The file is left as far as it got: the caller decides what to keep
+    (write to a temporary file, and rename it when done and checked)."""
+    own_session = session is None
+    if session is None:
+        session = new_session()
+    try:
+        with session.get(url, stream=True, headers={"Accept-Encoding": "identity"}) as response:
+            response.raise_for_status()
+            length = response.headers.get("Content-Length")
+            total = int(length) if length is not None and length.isdigit() else None
+            done = 0
+            if progress is not None:
+                progress(done, total)
+            for chunk in response.iter_content(DOWNLOAD_CHUNK_SIZE):
+                file.write(chunk)
+                done += len(chunk)
+                if progress is not None:
+                    progress(done, total)
+            if total is not None and done != total:
+                raise ValueError(f"got {done} bytes of {total} from {url}")
+    finally:
+        if own_session:
+            session.close()
 
 
 def ssl_context() -> ssl.SSLContext:

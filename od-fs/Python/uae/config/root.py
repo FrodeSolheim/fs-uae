@@ -19,7 +19,7 @@ class ConfigurationRoot(NamedTuple):
 
 def configuration_root(path: str, known_locations: Mapping[str, str]) -> ConfigurationRoot | None:
     """The configuration root of the .uae file at path, or None when it is in no such tree.
-    known_locations are the folders that are roots whatever is in them (FS-UAE's own base
+    known_locations are the folders that are roots whatever is in them (FS-UAE's own data
     directory and other_programs_locations), each with the reason logged for it.
 
     The walk goes up from the file's folder to the filesystem root, on the path as given (made

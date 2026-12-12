@@ -2,7 +2,7 @@
 of categories as the configuration window's (configsidebar.py), each showing its page. A choice
 shows its setting's value, follows it when it changes, and sets it when the user chooses (saved at
 once, by the settings service). The Appearance page chooses light or dark, or the system's; the
-Folders page shows the base directory and changes it for the next start (in Paths.ini), and shows
+Folders page shows the data directory and changes it for the next start (in Paths.ini), and shows
 the directories FS-UAE uses and opens them in the platform's file manager; the Crash reports page,
 only in a build that reports crashes, chooses whether they are sent and what they include; the
 Advanced page shows the settings no other page shows (nor another window: the ROM manager's scanned
@@ -290,10 +290,10 @@ class MidiPage(Page):
         self.general_midi.set_items(general_midi_items(devices))
 
 
-# The directories the Folders page lists under the base directory, by their get_directories() keys
+# The directories the Folders page lists under the data directory, by their get_directories() keys
 # (kickstarts_dir is Kickstarts from the ROM search list), with their labels (the UI says folder,
 # the keys say dir). The Screenshots row shows where screenshots go, which screenshots_output_dir
-# can move out of the base directory.
+# can move out of the data directory.
 DIRECTORIES = (
     ("roms_dir", "ROMs"),
     ("kickstarts_dir", "Kickstarts"),
@@ -304,19 +304,20 @@ DIRECTORIES = (
     ("logs_dir", "Logs"),
     ("screenshots_dir", "Screenshots"),
     ("shaders_dir", "Shaders"),
+    ("user_resources_dir", "Resources"),
     ("settings_file", "Settings file"),
 )
 DIRECTORY_LABEL_WIDTH = 120
-# What the Folders page says chose the base directory, by get_directories()'s base_dir_source,
+# What the Folders page says chose the data directory, by get_directories()'s base_dir_source,
 # when it was chosen for the run and cannot be changed on the page.
 CHOSEN_FOR_THE_RUN = {
-    "option": "--base-dir chooses the base folder for this run, so it cannot be changed here.",
+    "option": "--base-dir chooses the data folder for this run, so it cannot be changed here.",
     "environment": (
-        "FS_UAE_BASE_DIR in the environment chooses the base folder for this run, so it "
+        "FS_UAE_BASE_DIR in the environment chooses the data folder for this run, so it "
         "cannot be changed here."
     ),
     "portable": (
-        "FS-UAE runs in portable mode: its portable folder is the base folder, so it "
+        "FS-UAE runs in portable mode: its portable folder is the data folder, so it "
         "cannot be changed here."
     ),
 }
@@ -353,10 +354,10 @@ def same_path(a: str, b: str) -> bool:
 
 
 class DirectoriesPage(Page):
-    """The base directory, which Change… and Use default change in the data directory's Paths.ini
-    for the next start (not when it was chosen for the run), and below it every directory FS-UAE
-    uses, as resolved at startup, each with a button that opens it. Screenshots shows where
-    screenshots go: screenshots_output_dir when it is set, else Screenshots in the base directory
+    """The data directory, which Change… and Use default change in the default data directory's
+    Paths.ini for the next start (not when it was chosen for the run), and below it every directory
+    FS-UAE uses, as resolved at startup, each with a button that opens it. Screenshots shows where
+    screenshots go: screenshots_output_dir when it is set, else Screenshots in the data directory
     (followed as the setting changes)."""
 
     id = "directories"
@@ -365,19 +366,19 @@ class DirectoriesPage(Page):
     def create_rows(self) -> None:
         directories = self.window.directories
         self.base_dir = directories.get("base_dir", "")
-        self.data_dir = directories.get("data_dir", "")
-        self.paths_ini = paths_ini_file(self.data_dir) if self.data_dir else ""
+        self.default_data_dir = directories.get("default_data_dir", "")
+        self.paths_ini = paths_ini_file(self.default_data_dir) if self.default_data_dir else ""
         self.chosen_for_the_run = CHOSEN_FOR_THE_RUN.get(directories.get("base_dir_source", ""))
 
         self.text = Label(
-            "FS-UAE keeps your files in the base folder. Change… uses another folder from the "
+            "FS-UAE keeps your files in its data folder. Change… uses another folder from the "
             "next start; nothing is moved, so move your files and Settings.ini yourself if you "
             "want to keep them.",
             wrap=True,
         ).fill()
         Spacer(height=8)
         # On lines of their own: a horizontal layout does not give wrapped text its height.
-        Heading("Base folder")
+        Heading("Data folder")
         self.base_dir_label = Label(self.base_dir, wrap=True).fill()
         self.next_start_label = Label("", wrap=True).fill()
         self.source_label = Label(
@@ -385,9 +386,12 @@ class DirectoriesPage(Page):
         ).fill()
         self.source_label.set_hidden(not self.chosen_for_the_run)
         self.default_label = Label(
-            f"Default: {self.data_dir}", wrap=True, text_color=secondary_text
+            f"Default: {self.default_data_dir}", wrap=True, text_color=secondary_text
         ).fill()
-        self.default_label.set_hidden(not self.data_dir)
+        # Only when it is not the data folder in use, whatever chose that one.
+        self.default_label.set_hidden(
+            not self.default_data_dir or same_path(self.default_data_dir, self.base_dir)
+        )
         self.error_label = Label("", wrap=True).fill()
         with HorizontalLayout(gap=8):
             self.base_dir_open_button = Button("Open").on_activate(
@@ -409,14 +413,14 @@ class DirectoriesPage(Page):
         self.mark_stale()
 
     def _update_base_dir(self, error: str = "") -> None:
-        """Shows what Paths.ini now says: the base directory of the next start when it is another
+        """Shows what Paths.ini now says: the data directory of the next start when it is another
         one, whether Use default has a base_dir to remove, and the error (or the given one)."""
         upcoming = ""
         has_base_dir = False
         if self.paths_ini and not self.chosen_for_the_run:
             try:
                 has_base_dir = bool(read_base_dir(self.paths_ini))
-                upcoming = next_base_dir(self.data_dir)
+                upcoming = next_base_dir(self.default_data_dir)
             except PathsIniError as e:
                 error = error or f"Paths.ini is not valid: {e}"
         waiting = bool(upcoming) and not same_path(upcoming, self.base_dir)
@@ -450,14 +454,14 @@ class DirectoriesPage(Page):
         folder = os.path.abspath(folders[0])
         if not self._change_paths_ini(lambda: set_base_dir(self.paths_ini, folder)):
             return
-        logger.info("Base directory from the next start: %s (%s)", folder, self.paths_ini)
+        logger.info("Data directory from the next start: %s (%s)", folder, self.paths_ini)
         self._update_base_dir()
         ErrorRequester.open(
             Alert(
                 "base-dir-changed",
                 Severity.INFO,
-                "Base folder changed",
-                "FS-UAE uses the folder as its base folder from the next start. Restart "
+                "Data folder changed",
+                "FS-UAE uses the folder as its data folder from the next start. Restart "
                 "FS-UAE for the change to take effect. Your files and settings are not moved.",
                 Scope.GENERAL,
             )
@@ -466,7 +470,9 @@ class DirectoriesPage(Page):
     def _use_default(self) -> None:
         if not self._change_paths_ini(lambda: remove_base_dir(self.paths_ini)):
             return
-        logger.info("Base directory from the next start: the data directory (%s)", self.paths_ini)
+        logger.info(
+            "Data directory from the next start: the default data directory (%s)", self.paths_ini
+        )
         self._update_base_dir()
 
     def _changed(self, key: str) -> None:

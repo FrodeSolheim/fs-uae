@@ -36,7 +36,7 @@ def set_performance_gui(value: str) -> bool:
 
 def set_screenshots_output_dir(path: str) -> None:
     """Sets where screenshots go, from the screenshots_output_dir setting ("" for the default
-    screenshots directory the application gives, FS-UAE's Screenshots in the base directory).
+    screenshots directory the application gives, FS-UAE's Screenshots in the data directory).
     FSEMU_SCREENSHOTS_DIR comes first. The directory is created when the next screenshot is
     taken."""
     fsemu_c.set_screenshots_output_dir(path)

@@ -33,22 +33,19 @@ logger = logging.getLogger(__name__)
 _started = False
 
 
-def is_emulation_started() -> bool:
-    return _started
-
-
 def restart_with_config_text(text: str, launch: int, base_dir: str | None) -> None:
     """Starts the emulation with this configuration (UAE options, one key=value per line) as the
     launch, or the next session after a stop (see the module's docstring); base_dir is the
     configuration's base directory (absolute), or None."""
     global _started
-    logger.info("Starting launch %d, base directory %s", launch, base_dir)
+    logger.info("Starting launch %d, configuration's base directory %s", launch, base_dir)
     if base_dir is not None and "\n" in base_dir:
         # REVIEW: A directory with a line break in its name cannot be sent; the configuration's
         # relative paths are then from the working directory.
-        logger.warning("The base directory %r has a line break, not sent", base_dir)
+        logger.warning("The configuration's base directory %r has a line break, not sent", base_dir)
         base_dir = None
-    # The launch number and the base directory on the first two lines (fs/uae/messages.h).
+    # The launch number and the configuration's base directory on the first two lines
+    # (fs/uae/messages.h).
     post_fsuae_message(FSUAE_MESSAGES_RESTART_WITH_CONFIG, f"{launch}\n{base_dir or ''}\n{text}")
     if not _started:
         # Ends the messages the emulation thread handles before starting the core.

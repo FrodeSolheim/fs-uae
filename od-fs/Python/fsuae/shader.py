@@ -94,7 +94,7 @@ class SessionShader:
         path = find_preset(value, base_dir, self._shaders_dir)
         if path is None:
             logger.warning(
-                "Shader preset %r not found (base directory %s, Shaders folder %s)",
+                "Shader preset %r not found (configuration's base directory %s, Shaders folder %s)",
                 value,
                 base_dir,
                 self._shaders_dir,

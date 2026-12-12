@@ -386,9 +386,9 @@ done
 mkdir -p $IMAGES_DIR
 cp -a "$PROJECT_DIR/od-fs/Resources/Images"/* $IMAGES_DIR
 
-# FS-UAE's own icon, the files a WHDLoad archive needs (WHDLoad, uae-configuration, SKick) and the
-# SVG icons.
-for name in Icons WHDLoad UAE SKick src svg-custom; do
+# FS-UAE's own icon, the files a WHDLoad archive needs (the WHDLoad support archives,
+# uae-configuration) and the SVG icons.
+for name in Icons WHDLoad UAE src svg-custom; do
     cp -a "$PROJECT_DIR/od-fs/Resources/$name" "$RESOURCES_DIR/$name"
 done
 

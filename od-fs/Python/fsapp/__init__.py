@@ -62,8 +62,8 @@ class FSApp:
         return "."
 
     @property
-    def data_dir(self) -> str:
-        return os.environ["FSAPP_DATA_DIR"]
+    def default_data_dir(self) -> str:
+        return os.environ["FSAPP_DEFAULT_DATA_DIR"]
 
     @property
     def resources_dir(self) -> str:

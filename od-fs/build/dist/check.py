@@ -66,10 +66,10 @@ SYMBOLS_SUFFIX = "_symbols.tar.xz"
 
 # The directories in od-fs/Resources that FS-UAE uses at run time, which every dist has in its
 # resources directory: fonts and images for the GUI, FS-UAE's own icon (Icons, made by od-fs/icon),
-# the files a WHDLoad archive needs (WHDLoad, uae-configuration, SKick) and the SVG icons. The
-# source tarball and "make install" (Makefile.am) have them too, which
+# the files a WHDLoad archive needs (the WHDLoad support archives, uae-configuration) and the SVG
+# icons. The source tarball and "make install" (Makefile.am) have them too, which
 # od-fs/tests/build/test_install.py checks against this list.
-RESOURCE_DIRS = ["Fonts", "Icons", "Images", "WHDLoad", "UAE", "SKick", "src/svg", "svg-custom"]
+RESOURCE_DIRS = ["Fonts", "Icons", "Images", "WHDLoad", "UAE", "src/svg", "svg-custom"]
 
 # The Python minor version every dist bundles (3.14), so that the dists can share
 # Python/FS-UAE.zip. The env recipe (Linux, macOS) and the MSYS2 snapshot (Windows) pin the version.

@@ -38,7 +38,7 @@ You need one matching pair for each model you want to emulate. Both pairs can sh
 
 FS-UAE uses the first folder that exists, even if it is empty. It looks first for `MT-32` in your ROMs folder, then for `mt32-roms` alongside it, and finally, on Windows, for `C:\mt32-rom-data`.
 
-The usual location is `ROMs/MT-32` in your base folder, even when a game configuration sets its own `fs.rom_path`. FS-UAE does not look in a `Kickstarts/MT-32` folder of FS-UAE Launcher's: move the ROMs to `ROMs/MT-32`, or import them with the ROM manager. See [Folders used by FS-UAE](Folders.md).
+The usual location is `ROMs/MT-32` in your data folder, even when a game configuration sets its own `fs.rom_path`. FS-UAE does not look in a `Kickstarts/MT-32` folder of FS-UAE Launcher's: move the ROMs to `ROMs/MT-32`, or import them with the ROM manager. See [Folders used by FS-UAE](Folders.md).
 
 ## If the music is missing
 

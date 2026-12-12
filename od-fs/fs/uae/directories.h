@@ -1,17 +1,18 @@
 /*
  * The data directory, Paths.ini and the known directories.
  *
- * Finds the base directory by the lookup order (a chosen base directory, the portable directory,
- * the data directory and its Paths.ini), and resolves the known directories, the ROM search list
- * and the settings file in it, as "Data directory and Paths.ini.md" in od-fs/Docs/Development
- * specifies. Plain C with only the C library and the platform's APIs: no SDL, GLib or FS-UAE
- * modules, no logging, and errors are returned as values for FS-UAE to show and log.
+ * Finds the data directory by the lookup order (a chosen data directory, the portable directory,
+ * the default data directory and its Paths.ini), and resolves the known directories, the ROM
+ * search list and the settings file in it, as "Data directory and Paths.ini.md" in
+ * od-fs/Docs/Development specifies. Plain C with only the C library and the platform's APIs: no
+ * SDL, GLib or FS-UAE modules, no logging, and errors are returned as values for FS-UAE to show
+ * and log.
  *
- * Directory detection (finding an FS-UAE 3 or FS-UAE Launcher base directory, and publishing what
- * it found in Paths.ini) runs only with the input's detect flag, which FS-UAE never sets: it is
- * kept, and tested, so that it can be turned on later. With the flag, Paths.ini is read as
- * detection writes it (every known directory's key and settings_file, and base_dir required), also
- * in a chosen or portable directory.
+ * Directory detection (finding an FS-UAE 3 or FS-UAE Launcher legacy base directory, and
+ * publishing what it found in Paths.ini) runs only with the input's detect flag, which FS-UAE
+ * never sets: it is kept, and tested, so that it can be turned on later. With the flag, Paths.ini
+ * is read as detection writes it (every known directory's key and settings_file, and base_dir
+ * required), also in a chosen or portable directory.
  *
  * Two layers: the per-user locations (the home directory, the default data directory, Documents and
  * the base-dir files), read from the real environment, creating nothing; and resolve, which takes
@@ -51,7 +52,7 @@ extern "C" {
  * The known directories.
  *
  * Each one's key (as Paths.ini and the logs name it) is fsuae_directories_get_key() and its folder
- * name, under the base directory, fsuae_directories_get_folder_name().
+ * name, under the data directory, fsuae_directories_get_folder_name().
  */
 typedef enum fsuae_directories_known_dir_t {
     FSUAE_DIRECTORIES_ROMS_DIR,
@@ -62,17 +63,21 @@ typedef enum fsuae_directories_known_dir_t {
     FSUAE_DIRECTORIES_LOGS_DIR,
     FSUAE_DIRECTORIES_SCREENSHOTS_DIR,
     FSUAE_DIRECTORIES_SHADERS_DIR,
+    FSUAE_DIRECTORIES_USER_RESOURCES_DIR,
     FSUAE_DIRECTORIES_KNOWN_DIR_COUNT
 } fsuae_directories_known_dir_t;
 
-/** Which step of the lookup order found the folder: the data directory, or the base directory. */
+/**
+ * Which step of the lookup order found the folder: the default data directory, or the data
+ * directory.
+ */
 typedef enum fsuae_directories_lookup_t {
-    /** A chosen base directory (--base-dir, or FS_UAE_BASE_DIR). */
+    /** A chosen data directory (--base-dir, or FS_UAE_BASE_DIR). */
     FSUAE_DIRECTORIES_LOOKUP_CHOSEN,
     /** The portable directory (a Portable.ini from the executable's directory upwards). */
     FSUAE_DIRECTORIES_LOOKUP_PORTABLE,
-    /** The data directory. */
-    FSUAE_DIRECTORIES_LOOKUP_DATA_DIR
+    /** The default data directory. */
+    FSUAE_DIRECTORIES_LOOKUP_DEFAULT_DATA_DIR
 } fsuae_directories_lookup_t;
 
 /** What resolve did with Paths.ini. */
@@ -94,7 +99,7 @@ typedef enum fsuae_directories_error_code_t {
     FSUAE_DIRECTORIES_ERROR_NO_HOME_DIR,
     /** The per-user locations were needed and their callback gave none. */
     FSUAE_DIRECTORIES_ERROR_NO_USER_LOCATIONS,
-    /** A relative chosen base directory was given and the working directory was not found. */
+    /** A relative chosen data directory was given and the working directory was not found. */
     FSUAE_DIRECTORIES_ERROR_NO_WORKING_DIR,
     /** A path does not fit in FSUAE_DIRECTORIES_PATH_MAX bytes. */
     FSUAE_DIRECTORIES_ERROR_PATH_TOO_LONG,
@@ -126,7 +131,7 @@ typedef struct fsuae_directories_error_t {
 /** The per-user locations: what resolve needs from the user's profile in per-user mode. */
 typedef struct fsuae_directories_user_locations_t {
     /** The default data directory, the same folder as SDL3's SDL_GetPrefPath("", "FS-UAE"). */
-    char data_dir[FSUAE_DIRECTORIES_PATH_MAX];
+    char default_data_dir[FSUAE_DIRECTORIES_PATH_MAX];
     /** The Documents directory, or empty when there is none. */
     char documents_dir[FSUAE_DIRECTORIES_PATH_MAX];
     /** The base-dir files to look for, in order (FS-UAE Launcher's first). */
@@ -191,21 +196,22 @@ typedef struct fsuae_directories_result_t {
     fsuae_directories_lookup_t lookup;
     fsuae_directories_paths_ini_status_t paths_ini_status;
     /**
-     * The data directory's Paths.ini, read or not; with detection, the one read or written, or,
-     * when detected in memory, where it would be. Empty for a chosen or portable directory.
+     * The default data directory's Paths.ini, read or not; with detection, the one read or
+     * written, or, when detected in memory, where it would be. Empty for a chosen or portable
+     * directory.
      */
     char paths_ini[FSUAE_DIRECTORIES_PATH_MAX];
     /**
-     * The data directory, when the lookup order came to it; empty for a chosen or portable
+     * The default data directory, when the lookup order came to it; empty for a chosen or portable
      * directory, where the per-user locations are not looked up.
      */
-    char data_dir[FSUAE_DIRECTORIES_PATH_MAX];
+    char default_data_dir[FSUAE_DIRECTORIES_PATH_MAX];
     char base_dir[FSUAE_DIRECTORIES_PATH_MAX];
     /** By fsuae_directories_known_dir_t. */
     char known_dirs[FSUAE_DIRECTORIES_KNOWN_DIR_COUNT][FSUAE_DIRECTORIES_PATH_MAX];
     /**
      * The ROM search list, without Amiga Forever's ROM folder: the ROMs directory, then Kickstarts
-     * in the base directory (found by its name without regard to case) when it exists and is not
+     * in the data directory (found by its name without regard to case) when it exists and is not
      * the ROMs directory. Kickstarts is never created.
      */
     char rom_dirs[FSUAE_DIRECTORIES_MAX_ROM_DIRS][FSUAE_DIRECTORIES_PATH_MAX];
@@ -216,8 +222,8 @@ typedef struct fsuae_directories_result_t {
 } fsuae_directories_result_t;
 
 /**
- * Set up an input structure: no exe_dir, base directories or test hooks, writing allowed, an empty
- * timestamp, and the per-user layer's fsuae_directories_get_home_dir() and
+ * Set up an input structure: no exe_dir, chosen data directories or test hooks, writing allowed, an
+ * empty timestamp, and the per-user layer's fsuae_directories_get_home_dir() and
  * fsuae_directories_get_user_locations() as the callbacks.
  *
  * \param input the input to set up.
@@ -225,8 +231,8 @@ typedef struct fsuae_directories_result_t {
 void fsuae_directories_input_init(fsuae_directories_input_t *input);
 
 /**
- * Find the base directory, reading the data directory's Paths.ini when it exists, and resolve the
- * directories.
+ * Find the data directory, reading the default data directory's Paths.ini when it exists, and
+ * resolve the directories.
  *
  * Writes and creates nothing (with detection, it creates the folder Paths.ini is in when it writes
  * Paths.ini, through a temporary file there, so that the first product to publish it wins); the
@@ -276,7 +282,7 @@ bool fsuae_directories_create_dir(const fsuae_directories_result_t *result,
 const char *fsuae_directories_get_key(fsuae_directories_known_dir_t dir);
 
 /**
- * Get a known directory's folder name under the base directory, such as "ROMs".
+ * Get a known directory's folder name under the data directory, such as "ROMs".
  *
  * \param dir the known directory.
  * \returns a static string, or NULL for an invalid value.
@@ -284,7 +290,7 @@ const char *fsuae_directories_get_key(fsuae_directories_known_dir_t dir);
 const char *fsuae_directories_get_folder_name(fsuae_directories_known_dir_t dir);
 
 /**
- * Get a lookup step's name for logs and tests: "chosen", "portable" or "data_dir".
+ * Get a lookup step's name for logs and tests: "chosen", "portable" or "default_data_dir".
  *
  * \param lookup the lookup step.
  * \returns a static string.
@@ -325,7 +331,8 @@ bool fsuae_directories_get_home_dir(void *user_data, char *buffer, size_t size);
  * Fill in the per-user locations from the real environment, creating nothing.
  *
  * It has the signature of fsuae_directories_user_locations_callback_t, so that it can be the
- * callback itself. FS-UAE 5's own callback takes the data directory from SDL_GetPrefPath() instead.
+ * callback itself. FS-UAE 5's own callback takes the default data directory from
+ * SDL_GetPrefPath() instead.
  *
  * \param user_data ignored.
  * \param locations filled in.

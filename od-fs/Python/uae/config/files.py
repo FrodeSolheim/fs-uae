@@ -189,13 +189,14 @@ def uae_file_options(text: str) -> list[tuple[str, str]]:
     return with_slashes(options)
 
 
-def _read(path: str) -> str:
+def read_configuration_text(path: str) -> str:
+    """A configuration file's text, read as UTF-8 (invalid bytes replaced)."""
     with open(path, encoding="utf-8", errors="replace") as f:
         return f.read()
 
 
 def load_configuration(path: str) -> tuple[LoadedConfiguration, Format]:
-    text = _read(path)
+    text = read_configuration_text(path)
     if is_uae_file(path):
         return parse_uae(text), "uae"
     return parse_fs_uae(text), "fs-uae"
@@ -204,7 +205,7 @@ def load_configuration(path: str) -> tuple[LoadedConfiguration, Format]:
 def load_uae_file(path: str) -> tuple[LoadedConfiguration, list[tuple[str, str]]]:
     """A .uae file loaded as load_configuration loads it, and its options as they are sent when it
     is started (uae_file_options), from one read of the file."""
-    text = _read(path)
+    text = read_configuration_text(path)
     return parse_uae(text), uae_file_options(text)
 
 

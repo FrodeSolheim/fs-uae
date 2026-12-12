@@ -194,6 +194,9 @@ class Theme:
     # How far the band that an edited text field's caret and selection fill is from the field's top
     # and bottom edges.
     text_band_inset: float = 6
+    # A progress bar's track: its height (centred in a taller bar) and its smallest width.
+    progress_bar_height: float = 8
+    progress_bar_min_width: float = 120
     # The shadow of a window with a title bar in the normal band (Window.get_shadow), the same
     # focused or not; None for none.
     window_shadow: BoxShadow | None = BoxShadow()
@@ -265,6 +268,8 @@ class Theme:
     flat_highlight: TColour = Colour.WHITE
     # A scroll area's thumb.
     scroll_thumb: TColour = (0xB0, 0xB0, 0xB0, 0xFF)
+    # A progress bar's track (its filled part is progress_fill, from the accent).
+    progress_track: TColour = (0xCC, 0xCC, 0xCC, 0xFF)
     # A menu in its own style (MenuStyle): the outline, the box, the text, a disabled item's text,
     # the highlighted item, and a separator's line.
     menu_outline: TColour = (0x88, 0x88, 0x88, 0xFF)
@@ -309,6 +314,10 @@ class Theme:
 
     @property
     def selection(self) -> TColour:
+        return self.accent
+
+    @property
+    def progress_fill(self) -> TColour:
         return self.accent
 
     @property
@@ -457,6 +466,27 @@ class Theme:
             dc.draw_filled_rectangle(
                 (position[0] + p, position[1] + p), (size[0] - 2 * p, size[1] - 2 * p)
             )
+
+    def paint_progress_bar(
+        self,
+        dc: DrawingContext,
+        position: Position,
+        size: Size,
+        part: tuple[float, float] | None,
+        *,
+        enabled: bool,
+    ) -> None:
+        """A progress bar's track, and the part of it from part's start to its end (fractions of
+        the track, 0 to 1) filled; disabled, the part in the disabled text's colour."""
+        dc.set_fill_colour(self.progress_track)
+        dc.draw_filled_rectangle(position, size)
+        if part is None or part[1] <= part[0]:
+            return
+        start, end = part
+        x, y = position
+        width, height = size
+        dc.set_fill_colour(self.progress_fill if enabled else self.disabled_text)
+        dc.draw_filled_rectangle((x + start * width, y), ((end - start) * width, height))
 
     def paint_flat_box(
         self,
@@ -730,6 +760,7 @@ class DarkTheme(Theme):
     )
     flat_highlight: TColour = (0x40, 0x43, 0x48, 0xFF)
     scroll_thumb: TColour = (0x50, 0x54, 0x5B, 0xFF)
+    progress_track: TColour = (0x3A, 0x3C, 0x41, 0xFF)
     menu_outline: TColour = (0x56, 0x59, 0x60, 0xFF)
     menu_background: TColour = (0x2D, 0x2F, 0x33, 0xFF)
     menu_text: TColour = (0xE5, 0xE6, 0xE9, 0xFF)

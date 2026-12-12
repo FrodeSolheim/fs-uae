@@ -46,7 +46,7 @@ their `.dist-info` folders. When adding or updating one, pin it in `pyproject.to
 
 | Package | Project | Version | License | Used for |
 | --- | --- | --- | --- | --- |
-| `requests` | [Requests](https://github.com/psf/requests) | 2.34.2 | Apache-2.0 | The HTTPS client (`od-fs/Python/fsapp/https.py`) |
+| `requests` | [Requests](https://github.com/psf/requests) | 2.34.2 | Apache-2.0 | The HTTPS client (`od-fs/Python/fsuae/https.py`) |
 | `urllib3` | [urllib3](https://github.com/urllib3/urllib3) | 2.8.0 | MIT | Requests' HTTP connections; the helper's retries |
 | `idna` | [idna](https://github.com/kjd/idna) | 3.20 | BSD-3-Clause | Requests' internationalized domain names |
 | `charset_normalizer` | [charset_normalizer](https://github.com/jawah/charset_normalizer) | 3.5.3 | MIT | Requests' guess of a text answer's encoding (its pure-Python wheel) |

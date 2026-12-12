@@ -2688,7 +2688,6 @@ EXTRA_DIST += \
 	od-fs/Python/fsapp/event.py \
 	od-fs/Python/fsapp/eventname.py \
 	od-fs/Python/fsapp/eventservice.py \
-	od-fs/Python/fsapp/https.py \
 	od-fs/Python/fsapp/log.py \
 	od-fs/Python/fsapp/main.py \
 	od-fs/Python/fsapp/surfaceapi/__init__.py \
@@ -2717,6 +2716,13 @@ EXTRA_DIST += \
 	od-fs/Python/fsemu/shaders/description.py \
 	od-fs/Python/fsemu/shaders/glslp.py \
 	od-fs/Python/fsemu/shaders/images.py \
+	od-fs/Python/fsgameutil/__init__.py \
+	od-fs/Python/fsgameutil/amigaicon.py \
+	od-fs/Python/fsgameutil/lzx.py \
+	od-fs/Python/fsgameutil/resources.py \
+	od-fs/Python/fsgameutil/variant.py \
+	od-fs/Python/fsgameutil/whdload.py \
+	od-fs/Python/fsgameutil/whdloadsupport.py \
 	od-fs/Python/fsgui/__init__.py \
 	od-fs/Python/fsgui/_frame.py \
 	od-fs/Python/fsgui/_stale.py \
@@ -2817,6 +2823,7 @@ EXTRA_DIST += \
 	od-fs/Python/fsuae/gui/workspacetitlebar.py \
 	od-fs/Python/fsuae/gui/workspacewindow.py \
 	od-fs/Python/fsuae/hardware.py \
+	od-fs/Python/fsuae/https.py \
 	od-fs/Python/fsuae/init.py \
 	od-fs/Python/fsuae/input/__init__.py \
 	od-fs/Python/fsuae/input/autodevices.py \
@@ -2854,6 +2861,7 @@ EXTRA_DIST += \
 	od-fs/Python/fsuae/roms/rommanagerwindow.py \
 	od-fs/Python/fsuae/roms/romscanner.py \
 	od-fs/Python/fsuae/roms/romservice.py \
+	od-fs/Python/fsuae/rosettawarning.py \
 	od-fs/Python/fsuae/rp9/__init__.py \
 	od-fs/Python/fsuae/rp9/configuration.py \
 	od-fs/Python/fsuae/rp9/media.py \
@@ -3006,7 +3014,7 @@ EXTRA_DIST += \
 # FS-UAE (the system install layout, without --enable-dist-layout) looks for them
 # (od-fs/fs/uae/path.cpp). The fonts and images are listed file by file below, the others
 # (and the font families in a directory of their own, with their licences) as directories.
-FSUAE_RESOURCE_DIRS = Fonts Icons Images WHDLoad UAE SKick src/svg svg-custom
+FSUAE_RESOURCE_DIRS = Fonts Icons Images WHDLoad UAE src/svg svg-custom
 
 EXTRA_DIST += \
 	od-fs/Resources/Fonts/Inter \
@@ -3019,7 +3027,6 @@ EXTRA_DIST += \
 	od-fs/Resources/Images/ROMs \
 	od-fs/Resources/Images/Summary \
 	od-fs/Resources/Images/Workspace \
-	od-fs/Resources/SKick \
 	od-fs/Resources/UAE \
 	od-fs/Resources/WHDLoad \
 	od-fs/Resources/src/svg \

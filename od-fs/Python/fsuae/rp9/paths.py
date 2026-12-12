@@ -49,6 +49,12 @@ def split_package_path(value: str, base_dir: str | None = None) -> PackagePath |
     return None
 
 
+def may_be_package_path(value: str) -> bool:
+    """Whether value has the form of a package path (a `.rp9` path with an entry's name after it),
+    without looking on disk: split_package_path also checks that the package is a file."""
+    return any(value[match.end() :] for match in _PACKAGE_END.finditer(value))
+
+
 def media_name(value: str, base_dir: str | None = None) -> str:
     """The name a media value (a floppy drive's) is shown by: for a package path, the entry's
     name without its folders in the package (`disk1.adf`), as a file is shown by its name."""

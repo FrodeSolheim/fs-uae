@@ -3,7 +3,7 @@ name = "FS-UAE"
 version = "0.0.0"
 # Minimum Python version: see docs/adr/0002-python-3-12-baseline.md
 requires-python = ">=3.12"
-# The Python packages FS-UAE uses at run time: the HTTPS helper's (fsapp/https.py). Pinned, and
+# The Python packages FS-UAE uses at run time: the HTTPS helper's (fsuae/https.py). Pinned, and
 # pure Python: the dist build installs these versions from uv.lock into each dist's Python/Packages
 # (od-fs/build/dist/python_packages.py). Their licences are listed in od-fs/3rdparty/README.md.
 dependencies = [
@@ -65,13 +65,13 @@ module = [
     "dev_layout",
     "dev_release",
     "emptypackages",
-    "fsapp.https",
     "fsapp.log",
     "fsapp.surfaceapi.*",
     "fsapp_driver",
     "fsapp_stubs",
     "fsemu.pause",
     "fsemu.shaders.*",
+    "fsgameutil.*",
     "fsgui._stale",
     "fsgui.image",
     "fsgui.internal.api",
@@ -92,6 +92,7 @@ module = [
     "fsuae.gui.inputgrabnotification",
     "fsuae.gui.warningviews",
     "fsuae.hardware",
+    "fsuae.https",
     "fsuae.launches",
     "fsuae.messages",
     "fsuae.mt32warning",
@@ -129,6 +130,7 @@ module = [
     "rumble",
     "rumble.*",
     "run",
+    "sync_fsgameutil",
     "test_backslashes",
     "test_base_directory",
     "test_checkbox",
@@ -170,6 +172,7 @@ module = [
     "test_live_state",
     "test_live_window",
     "test_live_window_runs",
+    "test_lzx",
     "test_menu",
     "test_menubutton",
     "test_modified_mark",
@@ -190,6 +193,7 @@ module = [
     "test_report",
     "test_report_routing",
     "test_reports",
+    "test_resources",
     "test_root",
     "test_routing",
     "test_rows",
@@ -217,6 +221,8 @@ module = [
     "test_ui_windows",
     "test_upload",
     "test_vendoring",
+    "test_whdload",
+    "test_whdloadsupport",
     "test_window_state",
     "tiers",
     "trace_summary",

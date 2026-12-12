@@ -17,8 +17,9 @@ from dataclasses import dataclass
 
 from uae.config.liveoperations import MEDIA_KEYS
 
+from fsuae.checkpoints import NO_CHECKPOINTS, Checkpoints
 from fsuae.rp9.package import EntryNotFoundError, NotAnRP9PackageError, RP9Package, read_package
-from fsuae.rp9.paths import PackagePath, split_package_path
+from fsuae.rp9.paths import PackagePath, may_be_package_path, split_package_path
 from fsuae.rp9.saves import disk_path, save_dir, save_disks, saved_disk
 
 logger = logging.getLogger(__name__)
@@ -60,17 +61,26 @@ def package_media(options: list[tuple[str, str]], base_dir: str | None) -> dict[
     return media
 
 
+def may_name_packages(options: list[tuple[str, str]]) -> bool:
+    """Whether a media option's value has the form of a package path (may_be_package_path), so
+    that package_media has packages to look for on disk; it does not look on disk itself."""
+    return any(key in MEDIA_KEYS and value and may_be_package_path(value) for key, value in options)
+
+
 def unpack_media(
     options: list[tuple[str, str]],
     media: dict[str, PackagePath],
     run_dir: str,
     saves_dir: str | None = None,
+    *,
+    checkpoints: Checkpoints = NO_CHECKPOINTS,
 ) -> UnpackedMedia:
     """Unpacks the entries the media options' package paths name (media: their package_media) into
     run_dir, once each, and returns the options with the copies in their place. With saves_dir (the
     saves directory), an entry with a saved copy in its title's save directory is unpacked from
-    there. Every package is read and every entry found before anything is written. Raises
-    EntryNotFoundError, NotAnRP9PackageError, PlayerVersionError or OSError."""
+    there. Every package is read and every entry found before anything is written; a checkpoint is
+    reached before each disk is written. Raises EntryNotFoundError, NotAnRP9PackageError,
+    PlayerVersionError or OSError, and passes on a cancel."""
     packages: dict[str, RP9Package] = {}
     entries: dict[str, tuple[RP9Package, str]] = {}
     for value, (package_file, name) in media.items():
@@ -95,12 +105,15 @@ def unpack_media(
     }
     copies: dict[str, str] = {}
     disks: dict[str, UnpackedDisk] = {}
+    # Each disk is written once, also when two options name it.
+    total = len({(package.path, entry) for package, entry in entries.values()})
     for value, (package, entry) in entries.items():
         try:
             copy = disk_path(disks_dirs[package.path], entry)
         except ValueError as e:
             raise NotAnRP9PackageError(package.path, f"it has an unsafe file name ({entry})") from e
         if copy not in disks:
+            checkpoints.reach(len(disks), total)
             directory = save_dirs[package.path]
             saved = saved_disk(directory, entry) if directory is not None else None
             if saved is not None:
@@ -114,6 +127,7 @@ def unpack_media(
                 file.write(data)
             disks[copy] = UnpackedDisk(package, entry, copy, directory)
         copies[value] = copy
+    checkpoints.finish()
     return UnpackedMedia(
         [(key, copies.get(value, value) if key in MEDIA_KEYS else value) for key, value in options],
         copies,

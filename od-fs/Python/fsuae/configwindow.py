@@ -19,6 +19,7 @@ from app.launch import (
 )
 from fsapp.surfaceapi.v1 import Keycode, KeyDown, Navigation, NavigationEvent
 from fsemu.inputdeviceservice import InputDeviceService
+from fsgameutil.whdloadsupport import found_versions
 from fsgui.heading import Heading
 from fsgui.label import Label
 from fsgui.layout import HorizontalLayout, VerticalLayout
@@ -75,7 +76,6 @@ from fsuae.services.pathservice import PathService
 from fsuae.services.settingsservice import SettingsService
 from fsuae.startfolders import FileKind, remember, save_folder, start_folder
 from fsuae.summarypage import CDCard, FloppyCard, PortRow
-from fsuae.whdload.runpreparation import whdload_versions
 
 logger = logging.getLogger(__name__)
 
@@ -182,7 +182,7 @@ class HardDrivesPage(Page):
     def create_rows(self) -> None:
         self.add_row(HardDriveRow(self.config, self.window, 0))
         self.add_row(WHDLoadRow(self.config, self.window, SettingsService.instance()))
-        versions = whdload_versions(PathService.instance().resources_dir)
+        versions = found_versions(PathService.instance().resource_roots())
         self.add_row(WHDLoadVersionRow(self.config, self.window, versions))
 
 
@@ -454,8 +454,11 @@ class ConfigurationWindow(WorkspaceWindow):
         self.sidebar.set_marks([p.is_marked() for p in self.pages])
         self.set_title(self._make_title())
         live = self.config.live is not None
-        self.live_reason.set_text(self.config.check(Edit()) or LIVE_WINDOW_REASON if live else "")
-        self.live_reason.set_hidden(not live)
+        reason = self.config.check(Edit())
+        if reason is None and live:
+            reason = LIVE_WINDOW_REASON
+        self.live_reason.set_text(reason or "")
+        self.live_reason.set_hidden(reason is None)
         modified = self.config.revision != self.file.saved_revision
         self.bottom_bar.set_modified(modified and self.file.path is not None)
         problem = start_problem(self.config)
@@ -515,7 +518,6 @@ class ConfigurationWindow(WorkspaceWindow):
         start_configuration(
             self.config,
             self.file.path,
-            base_dir=self.base_directory(),
             file=self.file,
             front_end=True,
             on_error=self._start_failed,
@@ -572,14 +574,18 @@ class ConfigurationWindow(WorkspaceWindow):
     def _save_to(self, path: str, format: Format) -> None:
         """Saves the configuration to path. When the file's base directory is another than the
         configuration's, its relative paths are written again for the new one, in the file and in
-        the configuration."""
+        the configuration; while it runs or is being prepared, such a save is refused before
+        anything is written."""
         old_base = self.file.base_directory()
         rebase = rebase_paths(self.config, old_base, self.file.base_directory_for(path))
-        if rebase is not None and self.config.live is not None:
+        if rebase is not None and (
+            self.config.live is not None or self.config.check(rebase) is not None
+        ):
             # REVIEW: Refusing was chosen here, not specified. The session resolves relative paths
             # against the base directory it was started with, so they cannot change while it
             # runs. Check whether refusing is right, or whether the save should write the file
-            # rebased and leave the running configuration (and the window) on the old base.
+            # rebased and leave the running configuration (and the window) on the old base. A
+            # configuration being prepared refuses it, as it refuses every edit.
             self.show_message(
                 "Stop the configuration to save it in another folder: "
                 "its paths must be written again for that folder."

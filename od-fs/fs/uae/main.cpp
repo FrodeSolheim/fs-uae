@@ -409,7 +409,7 @@ static PyObject *fsuae_main_python_get_directories(PyObject *self, PyObject *arg
     if (dict == NULL) {
         return NULL;
     }
-    bool ok = add_path_to_dict(dict, "data_dir", fsuae_init_get_data_dir()) &&
+    bool ok = add_path_to_dict(dict, "default_data_dir", fsuae_init_get_default_data_dir()) &&
               add_path_to_dict(dict, "paths_ini", result->paths_ini) &&
               add_path_to_dict(dict, "base_dir", result->base_dir) &&
               add_path_to_dict(dict, "base_dir_source", fsuae_init_get_base_dir_source()) &&
@@ -456,6 +456,36 @@ static PyObject *fsuae_main_python_get_rom_dirs(PyObject *self, PyObject *args)
     return list;
 }
 
+static void add_plugin_folder(const char *folder, void *data)
+{
+    PyObject *list = static_cast<PyObject *>(data);
+    if (list == NULL || PyErr_Occurred()) {
+        return;
+    }
+    PyObject *path = PyUnicode_DecodeFSDefault(folder);
+    if (path != NULL) {
+        PyList_Append(list, path);
+        Py_DECREF(path);
+    }
+}
+
+static PyObject *fsuae_main_python_get_plugin_folders(PyObject *self, PyObject *args)
+{
+    if (!PyArg_ParseTuple(args, ":get_plugin_folders")) {
+        return NULL;
+    }
+    PyObject *list = PyList_New(0);
+    if (list == NULL) {
+        return NULL;
+    }
+    fsuae_plugins_for_each_folder(add_plugin_folder, list);
+    if (PyErr_Occurred()) {
+        Py_DECREF(list);
+        return NULL;
+    }
+    return list;
+}
+
 // -------------------------------------------------------------------------------------------------
 
 static PyMethodDef fsuae_main_python_methods[] = {
@@ -484,14 +514,18 @@ static PyMethodDef fsuae_main_python_methods[] = {
     {"clear_roms", fsuae_hardware_python_clear_roms, METH_VARARGS,
      "Empty the core's ROM list (add_rom adds the ROMs again)."},
     {"get_directories", fsuae_main_python_get_directories, METH_VARARGS,
-     "The directories resolved at startup: data_dir (the data directory, also in a chosen or "
-     "portable run; empty when it was not found), paths_ini (empty in a chosen or portable run), "
-     "base_dir, settings_file and every known directory by its key, absolute; base_dir_source "
-     "(option, environment, portable or data_dir); and log_file and previous_log_file "
-     "(fs/log.h) when there are."},
+     "The directories resolved at startup: default_data_dir (the default data directory, also in "
+     "a chosen or portable run; empty when it was not found), paths_ini (empty in a chosen or "
+     "portable run), base_dir (the data directory), settings_file and every known directory by its "
+     "key, absolute; base_dir_source (option, environment, portable or default_data_dir); and "
+     "log_file and previous_log_file (fs/log.h) when there are."},
     {"get_rom_dirs", fsuae_main_python_get_rom_dirs, METH_VARARGS,
      "The ROM search list resolved at startup, absolute: the ROMs directory, then Kickstarts when "
-     "the base directory has it (Amiga Forever's ROM folder is not in it)."},
+     "the data directory has it (Amiga Forever's ROM folder is not in it)."},
+    {"get_plugin_folders", fsuae_main_python_get_plugin_folders, METH_VARARGS,
+     "The plugin folders, absolute, in the order plugins are looked for in: those in the user's "
+     "plugins folder, the bundled one and the application's folder, by name within each. Looked "
+     "for at each call."},
     {"take_report_and_events", fsuae_report_python_take, METH_VARARGS,
      "The newest report of the options the session runs with, not taken before, or None, and "
      "the session's events not taken before, in session order (also the stopped event)."},

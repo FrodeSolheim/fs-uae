@@ -110,7 +110,7 @@ To get somewhere in the emulation quickly, such as to the end of a boot, add `"w
 {"id":"s","cmd":"screenshot"}
 ```
 
-A screenshot without `path` goes to FS-UAE's screenshots folder (`Screenshots` in the base folder by default, see [Folders used by FS-UAE](Folders.md#screenshots)).
+A screenshot without `path` goes to FS-UAE's screenshots folder (`Screenshots` in the data folder by default, see [Folders used by FS-UAE](Folders.md#screenshots)).
 
 ## Writing a client
 

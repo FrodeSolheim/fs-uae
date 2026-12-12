@@ -326,7 +326,7 @@ static void fsuae_messages_handle_message(int type, const char *data,
         const char *base_end = SDL_strchr(base_start, '\n');
         if (base_end == NULL) {
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                        "A restart message without a base directory line, ignored");
+                        "A restart message without a configuration's base directory line, ignored");
             return;
         }
         std::string base(base_start, base_end);

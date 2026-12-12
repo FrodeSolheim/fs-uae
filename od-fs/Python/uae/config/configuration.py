@@ -12,7 +12,8 @@ notified after it, so that subscribers hear the changes in order.
 A started configuration is live while its launch runs: the launch's LiveState is attached to it.
 While it is live, the live state checks every edit (only edits its live operations support are
 available), turns each supported edit into a request to the session, and writes the values its
-session's events decide (livestate.py).
+session's events decide (livestate.py). While a launch of it is prepared, it refuses every edit
+(set_refusal).
 
 The two namespaces never mix: an operation says whether it acts on a UAE option or an FS-UAE
 setting, so a UAE option whdload is not the FS-UAE setting whdload.
@@ -346,6 +347,8 @@ class Configuration:
         self._subscribers = Subscribers()
         self._revision = 0
         self._live: "LiveState | None" = None
+        # Why every edit is refused now (set_refusal), or None.
+        self._refusal: str | None = None
 
     # Edits and notifications
 
@@ -356,9 +359,20 @@ class Configuration:
 
     def check(self, edit: Edit) -> str | None:
         """Why the edit is unavailable, or None."""
+        if self._refusal is not None:
+            return self._refusal
         if self._live is not None:
             return self._live.check(edit)
         return None
+
+    def set_refusal(self, reason: str | None) -> None:
+        """While reason is set, every edit is refused with it (a launch of the configuration being
+        prepared); None allows them again. Notifies every key, so that what shows them checks
+        again."""
+        if reason == self._refusal:
+            return
+        self._refusal = reason
+        self._notify(ConfigChange(everything=True))
 
     def apply(self, edit: Edit) -> None:
         """Applies the whole edit or nothing (EditUnavailable, or the error of an operation that

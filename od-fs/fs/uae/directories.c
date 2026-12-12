@@ -66,6 +66,7 @@ static const known_dir_info_t known_dir_infos[FSUAE_DIRECTORIES_KNOWN_DIR_COUNT]
     {"logs_dir", "Logs", {"Cache/Logs"}},
     {"screenshots_dir", "Screenshots", {NULL}},
     {"shaders_dir", "Shaders", {"Data/Shaders"}},
+    {"user_resources_dir", "Resources", {NULL}},
 };
 
 static const fsuae_directories_known_dir_t startup_dirs[] = {
@@ -776,8 +777,8 @@ static const char *get_home_dir(resolver_t *r)
     return r->home_dir;
 }
 
-// A path from Paths.ini made absolute: ~/ is under the home directory, a relative path under the
-// base folder.
+// A path from Paths.ini made absolute: ~/ is under the home directory, a relative path under
+// base.
 static bool resolve_value(resolver_t *r, char *out, const char *base, const char *value)
 {
     const char *rest = skip_home_name(value, "~", false);
@@ -794,7 +795,7 @@ static bool resolve_value(resolver_t *r, char *out, const char *base, const char
     return join(r, out, base, value);
 }
 
-// The name (with /) of a file or folder under the base directory as the file system lists it (see
+// The name (with /) of a file or folder under the data directory as the file system lists it (see
 // find_relative()), or the name as it is when there is none.
 static void get_listed_name(const char *base_dir, const char *name, path_type_t type, char *out)
 {
@@ -816,7 +817,7 @@ static void get_settings_file_name(const char *base_dir, char *out)
     copy_string(out, FSUAE_DIRECTORIES_PATH_MAX, SETTINGS_FILE_NAME);
 }
 
-// The ROMs directory, then Kickstarts when the base directory has it.
+// The ROMs directory, then Kickstarts when the data directory has it.
 static bool resolve_rom_dirs(resolver_t *r)
 {
     fsuae_directories_result_t *result = r->result;
@@ -1058,7 +1059,7 @@ static bool parse_paths_ini(resolver_t *r, char *data, size_t size)
                              "the path is too long");
         }
     }
-    // Without detection, no base_dir is the data directory.
+    // Without detection, no base_dir is the default data directory.
     if (r->input->detect && values->base_dir[0] == '\0') {
         return set_error(r->error, invalid, paths_ini, 0, "it has no base_dir in [paths]");
     }
@@ -1174,7 +1175,8 @@ static bool detect(resolver_t *r)
     paths_values_t *values = &r->values;
     memset(values, 0, sizeof(*values));
     // A chosen or portable directory is the legacy base directory itself.
-    if (r->result->lookup == FSUAE_DIRECTORIES_LOOKUP_DATA_DIR && !find_legacy_base_dir(r)) {
+    if (r->result->lookup == FSUAE_DIRECTORIES_LOOKUP_DEFAULT_DATA_DIR &&
+        !find_legacy_base_dir(r)) {
         return false;
     }
     if (r->legacy_base_dir[0] == '\0') {
@@ -1325,7 +1327,7 @@ static bool use_folder(resolver_t *r, fsuae_directories_lookup_t lookup, const c
         return fail_too_long(r, folder);
     }
     strip_trailing_separators(r->folder);
-    if (lookup != FSUAE_DIRECTORIES_LOOKUP_DATA_DIR) {
+    if (lookup != FSUAE_DIRECTORIES_LOOKUP_DEFAULT_DATA_DIR) {
         copy_string(r->legacy_base_dir, FSUAE_DIRECTORIES_PATH_MAX, r->folder);
     }
     return true;
@@ -1351,9 +1353,9 @@ static bool find_portable_dir(resolver_t *r, char *out)
     return false;
 }
 
-// Finds the folder Paths.ini is in by the lookup order, with a relative chosen base directory made
-// absolute against the working directory. The per-user locations are looked up only in the last
-// step, so that a chosen or portable run never touches the user's profile.
+// Finds the folder Paths.ini is in by the lookup order, with a relative chosen data directory
+// made absolute against the working directory. The per-user locations are looked up only in the
+// last step, so that a chosen or portable run never touches the user's profile.
 static bool find_folder(resolver_t *r)
 {
     const fsuae_directories_input_t *input = r->input;
@@ -1368,7 +1370,7 @@ static bool find_folder(resolver_t *r)
         char working_dir[FSUAE_DIRECTORIES_PATH_MAX];
         if (!get_working_dir(working_dir, sizeof(working_dir))) {
             return set_error(r->error, FSUAE_DIRECTORIES_ERROR_NO_WORKING_DIR, chosen, 0,
-                             "the working directory, which the base directory is relative to, "
+                             "the working directory, which the data folder is relative to, "
                              "was not found");
         }
         char absolute[FSUAE_DIRECTORIES_PATH_MAX];
@@ -1381,20 +1383,20 @@ static bool find_folder(resolver_t *r)
     }
     if (input->get_user_locations == NULL ||
         !input->get_user_locations(input->user_data, &r->locations) ||
-        r->locations.data_dir[0] == '\0') {
+        r->locations.default_data_dir[0] == '\0') {
         return set_error(r->error, FSUAE_DIRECTORIES_ERROR_NO_USER_LOCATIONS, NULL, 0,
-                         "the per-user data directory was not found");
+                         "the default data folder was not found");
     }
-    return use_folder(r, FSUAE_DIRECTORIES_LOOKUP_DATA_DIR, r->locations.data_dir);
+    return use_folder(r, FSUAE_DIRECTORIES_LOOKUP_DEFAULT_DATA_DIR, r->locations.default_data_dir);
 }
 
-// FS-UAE 5's resolve: the data directory's Paths.ini is read when it exists, and a chosen or
-// portable directory is the base directory, whatever Paths.ini it has.
+// FS-UAE 5's resolve: the default data directory's Paths.ini is read when it exists, and a chosen
+// or portable directory is the data directory, whatever Paths.ini it has.
 static bool resolve_without_detection(resolver_t *r)
 {
     fsuae_directories_result_t *result = r->result;
     result->paths_ini_status = FSUAE_DIRECTORIES_PATHS_INI_NONE;
-    if (result->lookup != FSUAE_DIRECTORIES_LOOKUP_DATA_DIR) {
+    if (result->lookup != FSUAE_DIRECTORIES_LOOKUP_DEFAULT_DATA_DIR) {
         return resolve_values(r);
     }
     if (!join(r, result->paths_ini, r->folder, PATHS_INI_NAME)) {
@@ -1413,8 +1415,8 @@ static bool resolve(resolver_t *r)
     if (!find_folder(r)) {
         return false;
     }
-    if (result->lookup == FSUAE_DIRECTORIES_LOOKUP_DATA_DIR) {
-        copy_string(result->data_dir, FSUAE_DIRECTORIES_PATH_MAX, r->folder);
+    if (result->lookup == FSUAE_DIRECTORIES_LOOKUP_DEFAULT_DATA_DIR) {
+        copy_string(result->default_data_dir, FSUAE_DIRECTORIES_PATH_MAX, r->folder);
     }
     if (!input->detect) {
         return resolve_without_detection(r);
@@ -1428,7 +1430,7 @@ static bool resolve(resolver_t *r)
     if (!detect(r) || !resolve_values(r)) {
         return false;
     }
-    // Detection on a chosen base directory never writes.
+    // Detection on a chosen data directory never writes.
     if (!input->allow_write || result->lookup == FSUAE_DIRECTORIES_LOOKUP_CHOSEN) {
         result->paths_ini_status = FSUAE_DIRECTORIES_PATHS_INI_DETECTED;
         return true;
@@ -1504,8 +1506,8 @@ const char *fsuae_directories_get_lookup_name(fsuae_directories_lookup_t lookup)
         return "chosen";
     case FSUAE_DIRECTORIES_LOOKUP_PORTABLE:
         return "portable";
-    case FSUAE_DIRECTORIES_LOOKUP_DATA_DIR:
-        return "data_dir";
+    case FSUAE_DIRECTORIES_LOOKUP_DEFAULT_DATA_DIR:
+        return "default_data_dir";
     }
     return "unknown";
 }
@@ -1594,7 +1596,7 @@ bool fsuae_directories_get_user_locations(void *user_data,
     }
     // FS-UAE Launcher's base-dir files are in Roaming, FS-UAE 3's (GLib's user config directory)
     // in Local.
-    if (!join_path(locations->data_dir, FSUAE_DIRECTORIES_PATH_MAX, roaming, "FS-UAE") ||
+    if (!join_path(locations->default_data_dir, FSUAE_DIRECTORIES_PATH_MAX, roaming, "FS-UAE") ||
         !join_path(locations->base_dir_files[0], FSUAE_DIRECTORIES_PATH_MAX, roaming,
                    "fs-uae-launcher/base-dir") ||
         !join_path(locations->base_dir_files[1], FSUAE_DIRECTORIES_PATH_MAX, roaming,
@@ -1620,7 +1622,7 @@ bool fsuae_directories_get_home_dir(void *user_data, char *buffer, size_t size)
 
 // The default data directory as SDL_GetPrefPath("", "FS-UAE") makes it: /FS-UAE appended to
 // XDG_DATA_HOME whenever it is set, also when it is relative or empty, else ~/.local/share/FS-UAE.
-static bool get_data_dir(const char *home_dir, char *out)
+static bool get_default_data_dir(const char *home_dir, char *out)
 {
     const char *value = getenv("XDG_DATA_HOME");
     if (value == NULL) {
@@ -1706,14 +1708,15 @@ bool fsuae_directories_get_user_locations(void *user_data,
     strip_trailing_separators(home_dir);
     char config_dir[FSUAE_DIRECTORIES_PATH_MAX];
 #ifdef __APPLE__
-    if (!join_path(locations->data_dir, FSUAE_DIRECTORIES_PATH_MAX, home_dir,
+    if (!join_path(locations->default_data_dir, FSUAE_DIRECTORIES_PATH_MAX, home_dir,
                    "Library/Application Support/FS-UAE") ||
         !join_path(locations->documents_dir, FSUAE_DIRECTORIES_PATH_MAX, home_dir, "Documents") ||
         !join_path(config_dir, sizeof(config_dir), home_dir, "Library/Preferences")) {
         return false;
     }
 #else
-    if (!get_data_dir(home_dir, locations->data_dir) || !get_config_dir(home_dir, config_dir) ||
+    if (!get_default_data_dir(home_dir, locations->default_data_dir) ||
+        !get_config_dir(home_dir, config_dir) ||
         !get_documents_dir(config_dir, home_dir, locations->documents_dir)) {
         return false;
     }

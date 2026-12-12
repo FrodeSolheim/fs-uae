@@ -1,8 +1,8 @@
-"""The base directory in the data directory's Paths.ini, as the Settings window's Folders page reads
-and changes it. The file is read as the native resolver reads it (fs/uae/directories.c): UTF-8, "#"
-comments, [paths] with base_dir, cache_dir and logs_dir, each at most once and not empty; other keys
-and sections are kept as they are. Changing base_dir rewrites only its line, and a file that is not
-valid is never written over."""
+"""The data directory in the default data directory's Paths.ini, as the Settings window's Folders
+page reads and changes it. The file is read as the native resolver reads it
+(fs/uae/directories.c): UTF-8, "#" comments, [paths] with base_dir, cache_dir and logs_dir, each at
+most once and not empty; other keys and sections are kept as they are. Changing base_dir rewrites
+only its line, and a file that is not valid is never written over."""
 
 import os
 import tempfile
@@ -15,8 +15,8 @@ BASE_DIR_KEY = "base_dir"
 READ_KEYS = (BASE_DIR_KEY, "cache_dir", "logs_dir")
 BOM = "\ufeff"
 HEADER = (
-    "# Where FS-UAE keeps your files: base_dir is the base directory. FS-UAE reads\n"
-    "# this file when it starts; cache_dir and logs_dir can move those directories.\n"
+    "# Where FS-UAE keeps your files: base_dir is the data folder. FS-UAE reads\n"
+    "# this file when it starts; cache_dir and logs_dir can move those folders.\n"
     "\n"
 )
 
@@ -166,10 +166,10 @@ def _line_end(text: str) -> str:
 
 
 def remove_base_dir(path: str) -> None:
-    """Removes base_dir from Paths.ini at path, so that the data directory is the base directory
-    again, keeping everything else; deletes the file when only comments and an empty [paths] are
-    left. Nothing changes when there is no base_dir. PathsIniError when the file is not valid;
-    OSError when it cannot be written."""
+    """Removes base_dir from Paths.ini at path, so that the default data directory is the data
+    directory again, keeping everything else; deletes the file when only comments and an empty
+    [paths] are left. Nothing changes when there is no base_dir. PathsIniError when the file is not
+    valid; OSError when it cannot be written."""
     lines = _read(path)
     index = None if lines is None else _base_dir_index(lines)
     if lines is None or index is None:
@@ -181,21 +181,21 @@ def remove_base_dir(path: str) -> None:
     _write(path, "\n".join(line.text for line in lines))
 
 
-def paths_ini_file(data_dir: str) -> str:
-    """The data directory's Paths.ini."""
-    return os.path.join(data_dir, PATHS_INI_NAME)
+def paths_ini_file(default_data_dir: str) -> str:
+    """The default data directory's Paths.ini."""
+    return os.path.join(default_data_dir, PATHS_INI_NAME)
 
 
-def next_base_dir(data_dir: str) -> str:
-    """The base directory the next start uses with the data directory's Paths.ini as it is now
-    (when no base directory is chosen for the run): base_dir as the resolver makes it absolute (~
-    is the home directory, a relative path is in the data directory), else the data directory.
-    PathsIniError when Paths.ini is not valid."""
-    value = read_base_dir(paths_ini_file(data_dir)) or "."
+def next_base_dir(default_data_dir: str) -> str:
+    """The data directory the next start uses with the default data directory's Paths.ini as it is
+    now (when no data directory is chosen for the run): base_dir as the resolver makes it absolute
+    (~ is the home directory, a relative path is in the default data directory), else the default
+    data directory. PathsIniError when Paths.ini is not valid."""
+    value = read_base_dir(paths_ini_file(default_data_dir)) or "."
     if value == "~" or value.startswith("~" + os.sep) or value.startswith("~/"):
         path = os.path.join(os.path.expanduser("~"), value[2:])
     else:
-        path = os.path.join(data_dir, value) if value != "." else data_dir
+        path = os.path.join(default_data_dir, value) if value != "." else default_data_dir
     return _strip_trailing_separators(path)
 
 

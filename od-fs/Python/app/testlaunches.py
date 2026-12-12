@@ -60,10 +60,14 @@ def handle(items: list[str], start_file: Callable[[str], None]) -> None:
             fsemu.post(InputEvent.SPC_RESTART)
         elif item == STOP:
             live = launches.current()
-            if live is None:
+            preparing = launches.preparing()
+            if live is not None:
+                logger.info("Stop launch %d (%s)", live.launch, VARIABLE)
+            elif preparing is not None:
+                logger.info("Stop launch %d while prepared (%s)", preparing.number, VARIABLE)
+            else:
                 logger.warning("Stop: no current launch (%s)", VARIABLE)
                 continue
-            logger.info("Stop launch %d (%s)", live.launch, VARIABLE)
             launches.stop()
         elif item.startswith(CORE_STOP):
             number = int(item.removeprefix(CORE_STOP))

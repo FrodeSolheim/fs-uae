@@ -30,6 +30,7 @@ from fsuae.messages import set_fsuae_channel
 from fsuae.multiview import can_open as multiview_can_open
 from fsuae.multiview.multiviewwindow import open_file as open_in_multiview
 from fsuae.roms.romservice import ROMService
+from fsuae.rosettawarning import check_rosetta
 from fsuae.rp9.paths import is_rp9_file
 from fsuae.rundirectory import remove_stale_run_dirs
 from fsuae.screenshots import follow_screenshots_output_dir
@@ -38,8 +39,8 @@ from fsuae.services.pathservice import PathService
 from fsuae.services.reportservice import ReportService
 from fsuae.services.settingsservice import SettingsService
 from fsuae.shader import SessionShader
-from fsuae.startconfig import is_emulation_started
 from fsuae.uaeconfigservice import UAEConfigService
+from fsuae.whdload.downloads import remove_old_partial_downloads
 from fsuae.workspace import init_fsuae_workspace
 from fsuae_plugin import _uihost
 
@@ -50,7 +51,8 @@ from app.dropfiles import DroppedFiles
 from app.droppanel import setup_drop_panel
 from app.launch import (
     ChannelCore,
-    StartError,
+    HeldStartErrors,
+    show_cancelled_start,
     show_start_error,
     show_stuck_stop,
     start_rp9_package,
@@ -60,6 +62,7 @@ from app.launch import (
 from app.maindock import setup_dock
 from app.map_ports import map_ports
 from app.menus import setup_menus
+from app.preparingpanel import PreparingPanelController
 from app.startzoom import StartZoom
 from app.uiwindows import UIWindows
 
@@ -103,18 +106,27 @@ def app_init() -> None:
     # The open alerts and the history; the session's expire when another launch starts.
     services.alerts = AlertService().set_instance()
     launches.started.connect(services.alerts.launch_started)
+    # The Intel version on a Mac with Apple silicon: a warning with a link to the download page.
+    check_rosetta(services.alerts)
     # The launch lifecycle stops sessions through the command channel.
     launches.set_core(ChannelCore())
     # A session that does not stop in time (launches.STOP_TIMEOUT, on the UI thread's timers): an
     # error alert, and no session starts after it in this run.
     launches.set_timers(TimerService.get())
+    # A launch's preparing work runs on a worker thread of its own, and its result comes back to
+    # the UI thread through the timer service, which wakes it.
+    launches.set_workers(launches.ThreadWorkers(TimerService.get().call_from_thread))
     launches.stop_stuck.connect(functools.partial(show_stuck_stop, services.alerts))
+    # A launch cancelled while prepared (Cancel, Stop, a newer Start): "Start cancelled" in the
+    # alerts history, not an error.
+    launches.cancelled.connect(functools.partial(show_cancelled_start, services.alerts))
     # Called on the main thread at exit, on every quit path, only once the emulation has stopped
     # and been joined (so the core has flushed and closed the current launch's files, such as a
     # WHDLoad archive's hard drive) and this thread has ended: a pending launch is dropped, and the
     # current launch runs its finishing steps, deleting its run directory (not when its session
-    # did not stop in time). When the emulation did not stop, it is not called, and the sweep of
-    # stale run directories at the next start removes what is left.
+    # did not stop in time); a launch being prepared (or set aside) finishes once its preparing work
+    # has ended, waited for up to launches.STOP_TIMEOUT. When the emulation did not stop, it is not
+    # called, and the sweep of stale run directories at the next start removes what is left.
     _fsuae_main.set_exit_handler(launches.finish_at_exit)
     # UaeService?
     services.uae_config = UAEConfigService(services.event, services.alerts).set_instance()
@@ -123,7 +135,7 @@ def app_init() -> None:
     # PortService? Maybe to generic
     services.input_ports = InputPortService().set_instance()
     services.path = PathService(
-        _fsuae_main.get_directories(), _fsuae_main.get_rom_dirs()
+        _fsuae_main.get_directories(), _fsuae_main.get_rom_dirs(), _fsuae_main.get_plugin_folders
     ).set_instance()
     services.settings = SettingsService(services.path.settings_file).set_instance()
     # Each session's shader key sets (or removes) the emulation surface's pass chain, with an
@@ -149,6 +161,13 @@ def app_init() -> None:
         remove_stale_run_dirs(services.path.cache_dir)
     except Exception:
         logger.exception("Could not remove stale run directories")
+    # Partial downloads of WHDLoad support archives left behind by an earlier run (a launch's
+    # worker that did not end before quitting, a crash), older than a day: younger ones may be
+    # another FS-UAE's download in progress.
+    try:
+        remove_old_partial_downloads(services.path.user_resources_dir)
+    except Exception:
+        logger.exception("Could not remove old partial downloads")
 
     # A crash of the session before: its log and its crash report are kept in the crash reports
     # folder by a worker thread, and the crash window opens when it is done, in a UI frame after
@@ -173,33 +192,32 @@ def app_init() -> None:
     setup_dock(ui, services.alerts)
     dropped_files = DroppedFiles(ui, services.event, services.alerts)
 
-    # A file given on the command line is started at once: a WHDLoad archive in a new configuration
-    # for it, as the configuration window's menu opens one, an RP9 package in a new configuration
-    # for its title, and a .uae file as the configuration window opens one.
-    # Its config is handed to the emulation thread before it starts, so the core starts directly
-    # with it. Otherwise nothing is started: the user starts a configuration from the configuration
-    # window. If the file cannot be started (also when it does not exist), an
-    # error notification is shown (further down, once the notification service exists).
+    # A file given on the command line is started: a WHDLoad archive in a new configuration for
+    # it, as the configuration window's menu opens one, an RP9 package in a new configuration for
+    # its title, and a .uae file as the configuration window opens one. Each is first looked up on
+    # disk on its launch's worker thread (the file read, or the archive's arguments detected), so
+    # its session starts after start-up. Otherwise nothing is started: the user starts a
+    # configuration from the configuration window. If the file cannot be started (also when it does
+    # not exist), an error notification is shown: errors held until the notification service
+    # exists (further down), and later ones (a launch that fails after start-up) at once.
     # A file MultiView can show (a picture, recognised by its contents) is not started but shown,
     # further down, in place of the configuration window.
-    # With no session yet, the start (or its error) is at once.
-    start_errors: list[StartError] = []
+    start_errors = HeldStartErrors()
     multiview_path: str | None = None
     file = file_argument(sys.argv)
     if file is not None:
         if file.lower().endswith(".lha"):
-            start_whdload_archive(file, start_errors.append)
+            start_whdload_archive(file, start_errors.add)
         elif is_rp9_file(file):
-            start_rp9_package(file, start_errors.append)
+            start_rp9_package(file, start_errors.add)
         elif file.endswith(".uae"):
-            start_uae_file(file, start_errors.append)
+            start_uae_file(file, start_errors.add)
         elif multiview_can_open(file):
             multiview_path = file
 
-    if not is_emulation_started():
-        # The main loop must render the GUI without waiting for emulation video, until a
-        # configuration is started.
-        _fsuae_main.run_without_emulation()
+    # The main loop must render the GUI without waiting for emulation video, until a configuration
+    # is started: no configuration starts during start-up.
+    _fsuae_main.run_without_emulation()
 
     map_ports(services)
 
@@ -250,6 +268,8 @@ def app_init() -> None:
     )
     if alpha_pill is not None:
         launches.stopped.connect(lambda launch: alpha_pill.follow())
+    # While a launch has been prepared for more than a moment: its step, its progress and Cancel.
+    PreparingPanelController(TimerService.get())
     setup_menus(workspace_shown, ui.shown_changed)
     testoptions.init(TimerService.get())
     testlaunches.init(TimerService.get(), start_uae_file)
@@ -286,8 +306,7 @@ def app_init() -> None:
     # notification_service.show_notification(NotificationType.MOUSE_GRABBED)
     print("---------------------------------------------------------------------------------------")
 
-    for start_error in start_errors:
-        show_start_error(notification_service, start_error)
+    start_errors.show_from_now(functools.partial(show_start_error, notification_service))
     # Otherwise the workspace starts empty, with the drop panel, and New and Open on the dock.
     if multiview_path is not None:
         open_in_multiview(multiview_path)

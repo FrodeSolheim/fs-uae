@@ -148,7 +148,8 @@ def upload_marked_reports(folder: str, dsn: str, now: float) -> UploadResult:
 
     # Here, not at the top: builds without the bundled packages import this module too.
     import requests
-    from fsapp import https
+
+    from fsuae import https
 
     sent: list[Report] = []
     declined: list[Report] = []

@@ -1,13 +1,13 @@
 """The folders the ROM scan reads (romservice.py), with their subfolders: the ROMs directory first,
 where ROMs are imported; then the folders found automatically (FS-UAE 3's and FS-UAE Launcher's
-Kickstarts folder in the base directory, Amiga Forever's ROM folder), unless the user has removed
+Kickstarts folder in the data directory, Amiga Forever's ROM folder), unless the user has removed
 them; then the folders the user has added, which are scanned where they are.
 
 The setting rom_folders keeps only what the user changed, in the format of FS-UAE Launcher's
 search_path: absolute paths separated by ";", each a folder added, or a folder found automatically
-that was removed, with "-" before it, so that it does not come back. A path in the base directory
+that was removed, with "-" before it, so that it does not come back. A path in the data directory
 is kept as $BASE/<path> (with "/"), FS-UAE 3's and FS-UAE Launcher's prefix, so that it follows the
-base directory when that moves; $BASE/ is read in any case and with either slash."""
+data directory when that moves; $BASE/ is read in any case and with either slash."""
 
 import os
 from collections.abc import Sequence
@@ -70,14 +70,14 @@ def display_path(path: str, home: str | None = None) -> str:
 
 
 def expand(path: str, base: str) -> str:
-    """The path with $BASE/ replaced by the base directory (none: kept as it is)."""
+    """The path with $BASE/ replaced by the data directory (none: kept as it is)."""
     if base and path[: len(BASE_PREFIX)].upper().replace("\\", "/") == BASE_PREFIX:
         return os.path.normpath(os.path.join(base, path[len(BASE_PREFIX) :]))
     return path
 
 
 def contract(path: str, base: str) -> str:
-    """The path as $BASE/<path> when it is in the base directory (none: kept as it is)."""
+    """The path as $BASE/<path> when it is in the data directory (none: kept as it is)."""
     if not base:
         return path
     if same_path(path, base):
@@ -91,7 +91,7 @@ def contract(path: str, base: str) -> str:
 
 def parse(value: str, base: str = "") -> tuple[list[str], list[str]]:
     """The folders added, and the folders found automatically that were removed, in the setting,
-    with $BASE/ expanded to the base directory."""
+    with $BASE/ expanded to the data directory."""
     added: list[str] = []
     removed: list[str] = []
     for item in value.split(SEPARATOR):
@@ -119,7 +119,7 @@ def rom_folders(
 ) -> list[RomFolder]:
     """The folders scanned: the ROMs directory (default), the folders found automatically (path and
     name) that the setting's value has not removed, and the folders it has added, once each; base is
-    the base directory, for $BASE/."""
+    the data directory, for $BASE/."""
     added, removed = parse(value, base)
     folders = [RomFolder(default, FolderKind.DEFAULT, folder_name(default))]
     for path, name in found:

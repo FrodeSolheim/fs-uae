@@ -2,7 +2,22 @@
 
 The changes in each version of FS-UAE, newest first. From 5.0.8 on, the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 5.0.8 - 2026-12-09
+## Unreleased
+
+### Added
+
+- macOS: a warning when the Intel version runs under Rosetta on a Mac with Apple silicon, where it runs slower, with a link to the download page.
+- A WHDLoad game set to a WHDLoad version that FS-UAE does not come with downloads that version's release archive when it starts, and keeps it in Resources/WHDLoad in the data folder for the next time. A release archive put there by hand is used without downloading, see "Folders" in od-fs/Docs.
+- While a configuration is being started (unpacking a WHDLoad archive or a title's disks, downloading), the window stays responsive. When it takes more than a moment, a panel shows what is being done, with a progress bar and Cancel. Stop, or starting another configuration, also cancels it.
+- The user resources folder, Resources in the data folder (on the Settings window's Folders page), for files FS-UAE uses that you add yourself. Plugins can bring a Resources folder too.
+
+### Changed
+
+- WHDLoad games run with WHDLoad 19.2 by default (it was 18.5), from the release archives as published: WHDLoad_19.2_usr.lzx from whdload.de, and skick346.lha, xpk_User.lha and jst.lha (OSEmu) from Aminet, bundled with FS-UAE and checked at every start. Every WHDLoad game gets the XPK libraries and OSEmu. A missing or damaged archive is an error that names the file and where to get it.
+- A configuration being started cannot be edited until it runs.
+- The base folder is now called the data folder, and the per-user folder that was called the data folder is now the default data folder, in the Settings window and the documentation, see "Folders" in od-fs/Docs. Nothing on disk changes, and base_dir (in Paths.ini), --base-dir and FS_UAE_BASE_DIR keep their names.
+
+## 5.0.8 - 2026-12-10
 
 ### Added
 

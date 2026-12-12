@@ -91,7 +91,7 @@ static const char *lookup_plugin(const char *name)
     std::string module_name = std::string(name) + LT_MODULE_EXT;
     SDL_Log("[PLUGINS] Looking up module \"%s\"\n", name);
 
-    // The user's plugins directory, Plugins in the base directory.
+    // The user's plugins directory, Plugins in the data directory.
     const char *user_plugins_dir = fsuae_init_get_known_dir(FSUAE_DIRECTORIES_PLUGINS_DIR);
     if (user_plugins_dir != NULL) {
         result = lookup_plugin_in_dir(name, module_name, user_plugins_dir);

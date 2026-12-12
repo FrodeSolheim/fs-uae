@@ -22,7 +22,7 @@ finds no Kickstart ROM and uses the built-in AROS ROM. After the last GL grab (G
 --timeout is the time limit for getting there, 120 s by default), it sends SIGTERM. The test passes
 when FS-UAE ran until then and exited with code 0 after SIGTERM; the log has no Python traceback or
 other error (ERROR_LOG_MARKERS), shows that the directories were resolved in portable mode (with
-the dist as the base directory), the Python home in
+the dist as the data directory), the Python home in
 the dist (Libs/<triplet>, or the app's Contents/Resources/Python) and the standard library from
 there on sys.path, and no Kickstart ROM loaded; the log file in the dist (LOG_FILE) starts with the
 build header, with the dist's triplet and an origin (--origin, if given); and at least one GL grab
@@ -81,7 +81,7 @@ BLANK_MAX_FRACTION = 0.001
 LOG_FILE = "Logs/FS-UAE-5.log.txt"
 
 # The resolved directories' first log line (log_directories in fs/uae/init.cpp): the lookup step,
-# what was done with Paths.ini, and its path when there is one. Then the base directory's line.
+# what was done with Paths.ini, and its path when there is one. Then the data directory's line.
 DIRECTORIES_LINE = re.compile(r"^Directories: lookup (\w+), Paths\.ini \w+(?:: .*)?$")
 BASE_DIR_PREFIX = "Directories: base_dir = "
 BUILD_HEADER_START = "FS-UAE version "
@@ -193,7 +193,7 @@ def run_fsuae(smoke: SmokeRun, timeout: float, exit_timeout: float) -> None:
     env = dict(os.environ)
     # Python must find its standard library in the dist by itself, and FS-UAE must not find
     # anything in the user's directories (it also looks for Kickstart ROMs there): it gets a home
-    # directory of its own, and no chosen base directory, which comes before the portable one.
+    # directory of its own, and no chosen data directory, which comes before the portable one.
     for name in ["PYTHONHOME", "PYTHONPATH", "FS_UAE_BASE_DIR"] + XDG_DIRECTORIES:
         env.pop(name, None)
     home = smoke.out_dir / "home"
@@ -285,7 +285,7 @@ def check_log(smoke: SmokeRun) -> None:
     # the indentation and trailing whitespace.
     raw_lines = smoke.log_path.read_text(errors="replace").splitlines()
     lines = [LOG_PREFIX.sub("", line).strip() for line in raw_lines]
-    # The directories are resolved in portable mode, with the dist as the base directory. Paths are
+    # The directories are resolved in portable mode, with the dist as the data directory. Paths are
     # compared resolved: macOS may log /var/... for /private/var/....
     dist_dir = real_path(smoke.dist_dir)
     portable = any(
@@ -296,7 +296,7 @@ def check_log(smoke: SmokeRun) -> None:
         and real_path(line.removeprefix(BASE_DIR_PREFIX)) == dist_dir
         for line in lines
     ):
-        smoke.fail("FS-UAE did not start in portable mode (the dist is not its base directory)")
+        smoke.fail("FS-UAE did not start in portable mode (the dist is not its data directory)")
     # The Python home (fs/uae/path.cpp and init_python), and the standard library on sys.path (which
     # FS-UAE prints when Python is running).
     python_home = real_path(smoke.dist_dir / smoke.python_home)

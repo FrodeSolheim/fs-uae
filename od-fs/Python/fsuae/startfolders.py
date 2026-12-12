@@ -1,5 +1,5 @@
 """Where the file requesters start: by kind of file, the folder of the file last chosen for that
-kind in this run, else the base directory. Save starts in the configuration file's folder, else
+kind in this run, else the data directory. Save starts in the configuration file's folder, else
 the configurations directory."""
 
 import os
@@ -22,7 +22,7 @@ _last_folders: dict[FileKind, str] = {}
 
 def start_folder(kind: FileKind, near: str | None = None) -> str:
     """The folder a requester for kind starts in: the last one used for kind, else near (the folder
-    of a file the requester is for, when it has one), else the base directory."""
+    of a file the requester is for, when it has one), else the data directory."""
     return _last_folders.get(kind) or near or PathService.instance().base_dir
 
 

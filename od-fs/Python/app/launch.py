@@ -3,45 +3,84 @@ paths name (unpacked into a run directory), the emulation, and the error shown w
 started. Every Start goes through the launch lifecycle
 (fsuae.launches.request_start): with a session running, it stops first, and the configuration is
 loaded, checked and prepared only once the running session has stopped and its launch has
-finished."""
+finished.
+
+A launch is prepared in three parts: planned on the UI thread from what is in memory (once the ROM
+scan running, if any, is done), its jobs (WHDLoadDriveJob, RP9MediaJob: plain values only) run in
+order on the launch's worker thread (launches.run_work), and its session is started back on the UI
+thread. Nothing on the UI thread touches the file system while planning: each lookup on disk (a
+file's configuration root, reading a .uae file or an RP9 package's manifest, detecting a WHDLoad
+archive's arguments) is a round of work on the worker thread (a _Lookup), and planning goes on back
+on the UI thread with its result; which media options are package paths is looked up by the RP9
+media job. A launch with nothing to look up and no job starts at once. The UI stays shown until the
+session starts. Cancel, Stop or a newer Start cancels the launch being prepared (launches.cancel):
+its jobs check for it between steps and files, and it is recorded as "Start cancelled", not shown
+as an error."""
 
 import logging
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Generic, Protocol, TypeVar
 
 import fsemu
+from fsgameutil.resources import resource_roots
+from fsgameutil.whdloadsupport import (
+    DEFAULT_TABLE,
+    RESOURCE_DIR,
+    DownloadProgress,
+    Fetch,
+    SupportArchiveDownloadFailed,
+    SupportArchiveMissing,
+    SupportFileError,
+    SupportTable,
+    WHDLoadSupportError,
+    ensure_support_archives,
+)
 from fsgui.signal import Signal
 from fsuae import hardware, launches, messages
 from fsuae.alertservice import Alert, AlertService, Scope, Severity
+from fsuae.checkpoints import Checkpoints
 from fsuae.gui.notificationservice import NotificationService
 from fsuae.gui.notificationtype import NotificationType
-from fsuae.rp9.media import UnpackedMedia, package_media, save_changed_disks, unpack_media
+from fsuae.roms.rom import ROM
+from fsuae.rp9.configuration import package_configuration
+from fsuae.rp9.media import (
+    UnpackedMedia,
+    may_name_packages,
+    package_media,
+    save_changed_disks,
+    unpack_media,
+)
 from fsuae.rp9.opening import error_message as rp9_error_message
 from fsuae.rp9.opening import log_error as log_rp9_error
-from fsuae.rp9.opening import title_configuration as rp9_title_configuration
-from fsuae.rp9.package import RP9Error
-from fsuae.rp9.paths import PackagePath
+from fsuae.rp9.package import RP9Error, RP9Package, read_package
 from fsuae.rundirectory import create_run_dir, delete_run_dir
 from fsuae.servicecontainer import ServiceContainer
 from fsuae.services.pathservice import PathService
 from fsuae.services.settingsservice import SettingsService
 from fsuae.services.windowsservice import WindowsService
 from fsuae.startconfig import restart_with_options
+from fsuae.whdload.downloads import support_downloads
 from fsuae.whdload.runpreparation import (
+    DEFAULT_WHDLOAD_VERSION,
     VOLUME_NAME,
     DamagedArchiveError,
     KickstartMissingError,
     NotAWHDLoadArchiveError,
     SlaveNotFoundError,
+    SupportFilesError,
     WHDLoadRunError,
     WHDLoadVersionMissingError,
     detect_whdload_arguments,
     prepare_whdload_drive,
+    whdload_version_in_effect,
 )
 from uae.config.configuration import ConfigChange, Configuration, KeySet
-from uae.config.files import Format, load_uae_file
+from uae.config.files import Format, parse_uae, read_configuration_text, uae_file_options
 from uae.config.liveoperations import AUTO_DEVICE, PORTS
 from uae.config.livestate import FIRST_REPORT_KEYS, LiveState
 from uae.config.mediamap import MediaMap
@@ -59,6 +98,8 @@ from uae.config.settings import (
 )
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 # Called when a configuration has been started (the UI's windows hide, app/uiwindows.py).
 _start_listeners: list[Callable[[], None]] = []
@@ -99,9 +140,20 @@ class ConfigurationFile:
         (base_directory), found and logged once per file, else base_dir."""
         if not self.path:
             return self.base_dir
-        if self._found_base is None or self._found_base[0] != self.path:
-            self._found_base = (self.path, base_directory(self.path))
+        if not self.base_directory_known():
+            self.found_base_directory(self.path, base_directory(self.path))
+        assert self._found_base is not None
         return self._found_base[1]
+
+    def base_directory_known(self) -> bool:
+        """Whether base_directory needs no lookup on disk (it has no file, or its file's base
+        directory has been found)."""
+        return not self.path or (self._found_base is not None and self._found_base[0] == self.path)
+
+    def found_base_directory(self, path: str, directory: str) -> None:
+        """The base directory found for the file at path (base_directory, on a launch's worker
+        thread), which base_directory returns while path is its file."""
+        self._found_base = (path, directory)
 
     def base_directory_for(self, path: str) -> str:
         """The base directory the configuration would have saved to path, not logged: saved_to
@@ -176,6 +228,16 @@ def show_stuck_stop(alerts: AlertService, launch: int) -> None:
     _call_start_failure_listeners()
 
 
+def show_cancelled_start(alerts: AlertService, launch: launches.Launch, replaced: bool) -> None:
+    """The launch being prepared was cancelled (launches.cancelled, connected in app_init): "Start
+    cancelled" is recorded in the alerts history, not shown as an error. With no newer Start
+    replacing it (Cancel, Stop), the start failure listeners are called, since no session runs now
+    (the UI shows)."""
+    alerts.record(Severity.INFO, "Start cancelled", launch.name)
+    if not replaced:
+        _call_start_failure_listeners()
+
+
 def show_start_error(notification_service: NotificationService, error: StartError) -> None:
     """Show an error alert that stays until FS-UAE is closed."""
     try:
@@ -219,6 +281,28 @@ def remove_start_failure_listener(listener: Callable[[], None]) -> None:
 ErrorHandler = Callable[[StartError], None]
 
 
+class HeldStartErrors:
+    """The start errors of a file given on the command line, which is started before the
+    notifications exist: add (an ErrorHandler) holds them until show_from_now, which shows those
+    held and, from then on, every new one at once (a failure after start-up)."""
+
+    def __init__(self) -> None:
+        self._held: list[StartError] = []
+        self._show: ErrorHandler | None = None
+
+    def add(self, error: StartError) -> None:
+        if self._show is None:
+            self._held.append(error)
+        else:
+            self._show(error)
+
+    def show_from_now(self, show: ErrorHandler) -> None:
+        self._show = show
+        held, self._held = self._held, []
+        for error in held:
+            show(error)
+
+
 def show_error_notification(error: StartError) -> None:
     """Shows a Start's error that has no other place to show it as an error notification (as
     show_start_error)."""
@@ -226,8 +310,29 @@ def show_error_notification(error: StartError) -> None:
 
 
 @dataclass
-class _Prepared:
-    """A prepared launch: what its session is started with."""
+class SessionInput:
+    """What a launch's session is started with, as its preparing work makes it: the options, and
+    the media map of the copies made for package paths."""
+
+    options: list[tuple[str, str]]
+    media: MediaMap | None = None
+
+
+class Job(Protocol):
+    """A part of a launch's preparing work, which runs on the launch's worker thread: it holds
+    plain values only (no services, no configuration), may register finishing steps with the
+    launch, reports its progress (`Launch.report_progress`: "Unpacking Game.lha" and a fraction,
+    for the preparing panel), checks for a cancel (`Launch.check_cancelled`) between steps and
+    files, adds what it makes to the session's input, and raises `StartError` (after logging why)
+    if the launch cannot be started."""
+
+    def run(self, launch: launches.Launch, session: SessionInput) -> None: ...
+
+
+@dataclass
+class _Plan:
+    """A launch planned on the UI thread: its configuration, the options planned so far, and the
+    jobs that make the rest on the worker thread."""
 
     config: Configuration
     options: list[tuple[str, str]]
@@ -237,42 +342,164 @@ class _Prepared:
     front_end: bool
     # The base model's ROM that is missing, with AROS in its place; "" for none.
     missing_rom: str = ""
+    jobs: list[Job] = field(default_factory=list)
+
+
+@dataclass
+class _Lookup(Generic[T]):
+    """A lookup on disk while a launch is planned: look_up runs on the launch's worker thread
+    (touching no UI-thread state; it raises `StartError`, after logging why, if the launch cannot
+    be started), and then plans on with its result on the UI thread, returning the plan or the next
+    lookup."""
+
+    look_up: Callable[[], T]
+    then: Callable[[T], "_Plan | _Lookup[Any]"]
+
+
+@dataclass(frozen=True)
+class LaunchFolders:
+    """The data folders a launch's jobs use, as they were when it was planned."""
+
+    cache_dir: str = ""
+    kickstart_dir: str = ""
+    # Saves in the data directory (FS-UAE 3's Data/Saves is not used).
+    saves_dir: str = ""
+    user_resources_dir: str = ""
+    plugin_folders: tuple[str, ...] = ()
+    resources_dir: str = ""
+
+    @classmethod
+    def of(cls, paths: PathService) -> "LaunchFolders":
+        return cls(
+            cache_dir=paths.cache_dir,
+            kickstart_dir=paths.kickstart_dir,
+            saves_dir=paths.saves_dir,
+            user_resources_dir=paths.user_resources_dir,
+            plugin_folders=tuple(paths.plugin_folders()),
+            resources_dir=paths.resources_dir,
+        )
+
+    def resource_roots(self) -> list[Path]:
+        """The resource roots, as PathService.resource_roots; it looks on disk, so it is for the
+        launch's worker thread."""
+        return resource_roots(
+            user_resources=Path(self.user_resources_dir),
+            plugin_folders=[Path(folder) for folder in self.plugin_folders],
+            bundled_resources=Path(self.resources_dir),
+        )
+
+
+@contextmanager
+def _start_errors(describe: Callable[[Exception], StartError]) -> Iterator[None]:
+    """An exception raised in it becomes the `StartError` describe makes of it (describe logs
+    why); a cancel is passed on."""
+    try:
+        yield
+    except launches.LaunchCancelled:
+        raise
+    except Exception as e:
+        raise describe(e) from e
+
+
+def _checkpoints(launch: launches.Launch, step: str) -> Checkpoints:
+    """The launch's cancel check, and its progress reported as step."""
+    return Checkpoints(
+        launch.check_cancelled, lambda fraction: launch.report_progress(step, fraction)
+    )
 
 
 def _request_start(
-    prepare: Callable[[launches.Launch], _Prepared], on_error: ErrorHandler | None
+    plan: Callable[[], _Plan | _Lookup[Any]],
+    on_error: ErrorHandler | None,
+    config: Configuration | None = None,
+    *,
+    name: str = "",
 ) -> None:
-    """Starts a launch through the launch lifecycle: prepare prepares the new launch (raising
-    `StartError` if it cannot be started), then its session is started. If preparing fails (with a
-    `StartError`, or an unexpected error, logged with its traceback), the launch ends (its finishing
-    steps run), the start failure listeners are called (no session runs now) and the error goes to
-    on_error (else an error notification). After a stuck stop
-    (launches.stop_stuck), nothing is prepared: the Start fails with STUCK_STOP_START_ERROR."""
+    """Starts a launch through the launch lifecycle, planned by plan once the ROM scan running, if
+    any, is done; its configuration (config, given or planned) refuses edits meanwhile. If
+    preparing fails, the launch ends and the error goes to on_error (else an error notification);
+    after a stuck stop, the Start fails with STUCK_STOP_START_ERROR. name is what the user knows
+    the launch by, recorded when it is cancelled."""
 
     def begin() -> None:
-        # The base models' ROMs are those of the ROM scan running, if any (at start, a rescan).
-        ServiceContainer.instance().rom.wait_for_scan()
         launch = launches.prepare()
-        try:
-            prepared = prepare(launch)
-        except StartError as e:
-            launches.preparing_failed(launch)
-            _start_failed(e, on_error)
-            return
-        except Exception as e:
-            # Not raised further: a pending launch is prepared while the core's events are routed
-            # (UAEConfigService.route), which must go on with them.
-            logger.exception("Launch %d: preparing failed with an unexpected error", launch.number)
-            launches.preparing_failed(launch)
-            _start_failed(_unexpected_start_error(e), on_error)
-            return
-        except BaseException:
-            launches.preparing_failed(launch)
-            raise
-        _start_session(launch, prepared)
+        launch.name = name
+        if config is not None:
+            launch.refuse_edits(config)
+        ServiceContainer.instance().rom.when_scanned(
+            launches.handed_back(
+                launch, "the ROM scan's callback", lambda: _plan_launch(launch, plan, on_error)
+            )
+        )
 
     if not launches.request_start(begin):
         _start_failed(STUCK_STOP_START_ERROR, on_error)
+
+
+def _plan_launch(
+    launch: launches.Launch,
+    plan: Callable[[], _Plan | _Lookup[Any]],
+    on_error: ErrorHandler | None,
+) -> None:
+    """Plans the launch, a lookup's work at a time on its worker thread (each result handed back
+    while it is the launch being prepared), and runs its jobs on its worker thread, then starts its
+    session."""
+    try:
+        planned = plan()
+    except Exception as e:
+        # Not raised further: a pending launch is prepared while the core's events are routed
+        # (UAEConfigService.route), which must go on with them.
+        _preparing_failed(launch, e, on_error)
+        return
+    except BaseException:
+        launches.preparing_failed(launch)
+        raise
+    if isinstance(planned, _Lookup):
+        lookup = planned
+        launches.run_work(
+            launch,
+            lookup.look_up,
+            lambda result: _plan_launch(launch, lambda: lookup.then(result), on_error),
+            lambda e: _preparing_failed(launch, e, on_error),
+        )
+        return
+    launch.refuse_edits(planned.config)
+    session = SessionInput(list(planned.options))
+    if not planned.jobs:
+        _start_session(launch, planned, session)
+        return
+    jobs = planned.jobs
+
+    def work() -> None:
+        for job in jobs:
+            launch.check_cancelled()
+            job.run(launch, session)
+
+    launches.run_work(
+        launch,
+        work,
+        lambda _: _start_session(launch, planned, session),
+        lambda e: _preparing_failed(launch, e, on_error),
+    )
+
+
+def _preparing_failed(
+    launch: launches.Launch, error: Exception, on_error: ErrorHandler | None
+) -> None:
+    """The launch's preparing failed: it ends, and the error is shown (an unexpected one, not a
+    `StartError`, is logged with its traceback). A cancel is not an error: it ends the launch,
+    shown as nothing."""
+    if isinstance(error, launches.LaunchCancelled):
+        logger.info("Launch %d: preparing cancelled", launch.number)
+        launches.preparing_failed(launch)
+        return
+    if not isinstance(error, StartError):
+        logger.error(
+            "Launch %d: preparing failed with an unexpected error", launch.number, exc_info=error
+        )
+        error = _unexpected_start_error(error)
+    launches.preparing_failed(launch)
+    _start_failed(error, on_error)
 
 
 def _start_failed(error: StartError, on_error: ErrorHandler | None) -> None:
@@ -319,43 +546,56 @@ def start_configuration(
         file = ConfigurationFile(path, None, config.revision, base_dir=base_dir)
     identity = file
     _request_start(
-        lambda launch: _prepare(config, path, options, base_dir, identity, front_end, launch),
+        lambda: _plan(config, path, options, base_dir, identity, front_end),
         on_error,
+        config,
+        name=identity.display_name(),
     )
 
 
-def _prepare(
+def _plan(
     config: Configuration,
     path: str | None,
     options: list[tuple[str, str]] | None,
     base_dir: str | None,
     file: ConfigurationFile,
     front_end: bool,
-    launch: launches.Launch,
-) -> _Prepared:
-    """Prepares the launch of the configuration (see start_configuration). Raises `StartError`."""
+) -> _Plan | _Lookup[str]:
+    """Plans the launch of the configuration (see start_configuration); with no base_dir, its
+    file's base directory is looked up on the launch's worker thread first, unless already found.
+    Raises `StartError`."""
+    file_path = file.path
+    if base_dir is None and file_path is not None and not file.base_directory_known():
+        known = _known_locations()
+
+        def found(base: str) -> _Plan | _Lookup[Any]:
+            file.found_base_directory(file_path, base)
+            return _plan(config, path, options, base, file, front_end)
+
+        return _Lookup(lambda: base_directory(file_path, known), found)
     if base_dir is None:
         base_dir = file.base_directory()
     own_options = options is not None
-    prepared_options = _prepared_options(config, options, base_dir, launch)
+    planned_options, jobs = _planned_options(config, options, base_dir)
     missing = ""
-    if not own_options and dict(prepared_options).get("kickstart_rom_file") == AROS:
+    if not own_options and dict(planned_options).get("kickstart_rom_file") == AROS:
         # AROS in place of a missing ROM, not the configuration's own choice.
         missing = missing_rom(config)
-    return _Prepared(config, prepared_options, own_options, base_dir, file, front_end, missing)
+    return _Plan(config, planned_options, own_options, base_dir, file, front_end, missing, jobs)
 
 
-def _start_session(launch: launches.Launch, prepared: _Prepared) -> None:
+def _start_session(launch: launches.Launch, planned: _Plan, session: SessionInput) -> None:
     """Makes the prepared launch's configuration live, and starts its session."""
     global _launch_file, _front_end_start
-    config = prepared.config
+    config = planned.config
     ports = ServiceContainer.instance().uae_config.port_devices
+    launch.media = session.media
     live = launches.start(config, messages.ChannelSender(), ports, launch=launch)
-    _launch_file = (config, prepared.file)
-    _front_end_start = prepared.front_end
-    if prepared.own_options:
-        _first_report_is_the_files(config, live, prepared.file)
-    restart_with_options(prepared.options, live.launch, prepared.base_dir)
+    _launch_file = (config, planned.file)
+    _front_end_start = planned.front_end
+    if planned.own_options:
+        _first_report_is_the_files(config, live, planned.file)
+    restart_with_options(session.options, live.launch, planned.base_dir)
     # The devices for the ports; DeviceRobotService connects them ("auto" lets it choose).
     # REVIEW: The ports' modes are not applied: FS-UAE 5 cannot switch a port's mode yet
     # (change_port_device_mode is disabled in fs/uae/events.cpp).
@@ -365,27 +605,28 @@ def _start_session(launch: launches.Launch, prepared: _Prepared) -> None:
         listener()
     # After the listeners, which hide the workspace: an alert raised while it is shown counts as
     # seen there, and the in-session alert would show only its chip.
-    if prepared.missing_rom:
-        AlertService.instance().add(aros_alert(prepared.missing_rom))
-        started_with_aros.emit(prepared.missing_rom)
+    if planned.missing_rom:
+        AlertService.instance().add(aros_alert(planned.missing_rom))
+        started_with_aros.emit(planned.missing_rom)
 
 
-def _prepared_options(
+def _planned_options(
     config: Configuration,
     options: list[tuple[str, str]] | None,
     base_dir: str | None,
-    new_launch: launches.Launch,
-) -> list[tuple[str, str]]:
-    """Prepares the launch of the configuration: the options to send (options given as they are,
-    else its expanded options; an Auto MIDI output resolved), with its hard drive, for a WHDLoad
-    archive in a run directory that the launch deletes when it finishes, and with copies of the
-    disks its package paths name, unpacked into another such run directory. Raises
-    `StartError`."""
+) -> tuple[list[tuple[str, str]], list[Job]]:
+    """Plans the launch of the configuration: the options to send (options given as they are,
+    else its expanded options; an Auto MIDI output resolved), and the jobs that add its hard drive,
+    for a WHDLoad archive in a run directory that the launch deletes when it finishes, and, when a
+    media option may be a package path, put copies of the disks its package paths name, unpacked
+    into another such run directory, in their place."""
     if options is None:
         options = expanded_options(config)
     else:
         options = list(options)
     options = resolve_midi_options(options, MidiDefaults.from_settings(SettingsService.instance()))
+    services = ServiceContainer.instance()
+    jobs: list[Job] = []
 
     hard_drive = HardDrive(0).get(config)
     if hard_drive:
@@ -394,21 +635,27 @@ def _prepared_options(
             hard_drive = os.path.join(base_dir, hard_drive)
         whdload_args = WHDLoadArguments().get(config)
         if whdload_args:
-            hard_drive_dir = prepare_whdload_archive(
-                hard_drive,
-                ServiceContainer.instance(),
-                whdload_args,
-                WHDLoadVersion().get(config),
-                launch=new_launch,
+            with _start_errors(_whdload_start_error(hard_drive, services.path.kickstart_dir)):
+                version = whdload_version_in_effect(WHDLoadVersion().get(config))
+            fetch, support_table = support_downloads()
+            jobs.append(
+                WHDLoadDriveJob(
+                    hard_drive,
+                    whdload_args,
+                    version,
+                    preload=whdload_preload(SettingsService.instance()),
+                    roms=list(services.rom.roms),
+                    folders=LaunchFolders.of(services.path),
+                    fetch=fetch,
+                    support_table=support_table,
+                )
             )
-            options.append(("filesystem2", f"rw,DH0:{VOLUME_NAME}:{hard_drive_dir},0"))
         else:
             # The emulation core mounts an archive as a read-only volume.
             options.append(("filesystem2", f"ro,DH0:DH0:{hard_drive},0"))
-    media = package_media(options, base_dir)
-    if media:
-        options = prepare_rp9_media(options, media, ServiceContainer.instance(), launch=new_launch)
-    return options
+    if may_name_packages(options):
+        jobs.append(RP9MediaJob(base_dir, LaunchFolders.of(services.path)))
+    return options, jobs
 
 
 def _first_report_is_the_files(
@@ -433,12 +680,15 @@ def _first_report_is_the_files(
     subscription = config.subscribe(KeySet.ALL, heard)
 
 
-def base_directory(path: str) -> str:
+def base_directory(path: str, known_locations: dict[str, str] | None = None) -> str:
     """The base directory of a configuration loaded from path (a relative path is from the working
-    directory), absolute: for a .uae file its configuration root when it is in one (FS-UAE's base
-    directory and WinUAE's and Amiberry's known locations are ones), else the file's directory,
-    which is logged; for an .fs-uae file the file's directory."""
-    directory, root = configuration_base_directory(path, _known_locations())
+    directory), absolute: for a .uae file its configuration root when it is in one (FS-UAE's data
+    directory and WinUAE's and Amiberry's known locations are ones; known_locations, else
+    _known_locations, which reads UI-thread state), else the file's directory, which is logged; for
+    an .fs-uae file the file's directory. It looks in folders and reads files."""
+    if known_locations is None:
+        known_locations = _known_locations()
+    directory, root = configuration_base_directory(path, known_locations)
     if root is not None:
         logger.info("Configuration root: %s (%s)", root.path, root.reason)
     elif is_uae_file(path):
@@ -455,7 +705,7 @@ def _known_locations() -> dict[str, str]:
         except (OSError, RuntimeError):
             logger.warning("Could not find the public Documents folder", exc_info=True)
     known = other_programs_locations(sys.platform, os.environ, public_documents)
-    known[PathService.instance().base_dir] = "FS-UAE base directory"
+    known[PathService.instance().base_dir] = "FS-UAE data directory"
     return known
 
 
@@ -505,25 +755,34 @@ def start_uae_file(path: str, on_error: ErrorHandler | None = None) -> None:
     ones. A `StartError` (logged) goes to on_error, else to an error notification."""
     # Relative to the directory FS-UAE was started in, also when the window F12 opens on it saves.
     path = os.path.abspath(path)
-    _request_start(lambda launch: _prepare_uae_file(path, launch), on_error)
+    _request_start(lambda: _plan_uae_file(path), on_error, name=os.path.basename(path))
 
 
-def _prepare_uae_file(path: str, launch: launches.Launch) -> _Prepared:
-    # REVIEW: The file is read as UTF-8 (invalid bytes replaced), as the configuration window
-    # reads it; the old path read it in the locale's encoding, which differs on Windows.
-    try:
-        loaded, options = load_uae_file(path)
-    except FileNotFoundError as e:
-        logger.error("Cannot start %s: %s", path, e)
-        raise StartError("Configuration not found", f"{path} does not exist.") from e
-    except OSError as e:
-        logger.error("Cannot start %s: %s", path, e)
-        raise StartError(
-            "Cannot read configuration", f"{path} cannot be read ({e.strerror or e})."
-        ) from e
-    config = loaded.configuration
-    file = ConfigurationFile(path, "uae", config.revision, warnings=loaded.warnings)
-    return _prepare(config, path, options, None, file, False, launch)
+def _plan_uae_file(path: str) -> _Lookup[str]:
+    """The file is read on the launch's worker thread, and its configuration made on the UI thread
+    (its base directory is then looked up as the configuration window's)."""
+
+    def read() -> str:
+        # REVIEW: The file is read as UTF-8 (invalid bytes replaced), as the configuration window
+        # reads it; the old path read it in the locale's encoding, which differs on Windows.
+        try:
+            return read_configuration_text(path)
+        except FileNotFoundError as e:
+            logger.error("Cannot start %s: %s", path, e)
+            raise StartError("Configuration not found", f"{path} does not exist.") from e
+        except OSError as e:
+            logger.error("Cannot start %s: %s", path, e)
+            raise StartError(
+                "Cannot read configuration", f"{path} cannot be read ({e.strerror or e})."
+            ) from e
+
+    def then(text: str) -> _Plan | _Lookup[Any]:
+        loaded = parse_uae(text)
+        config = loaded.configuration
+        file = ConfigurationFile(path, "uae", config.revision, warnings=loaded.warnings)
+        return _plan(config, path, uae_file_options(text), None, file, False)
+
+    return _Lookup(read, then)
 
 
 def start_whdload_archive(path: str, on_error: ErrorHandler | None = None) -> None:
@@ -533,69 +792,124 @@ def start_whdload_archive(path: str, on_error: ErrorHandler | None = None) -> No
     and WHDLoad arguments cannot be found in it) goes to on_error, else to an error
     notification."""
     path = os.path.abspath(path)
-    _request_start(lambda launch: _prepare_whdload_archive_file(path, launch), on_error)
+    _request_start(lambda: _plan_whdload_archive_file(path), on_error, name=os.path.basename(path))
 
 
-def _prepare_whdload_archive_file(path: str, launch: launches.Launch) -> _Prepared:
-    try:
-        arguments = detect_whdload_arguments(path)
-    except Exception as e:
-        _log_whdload_error(path, e)
-        services = ServiceContainer.instance()
-        raise StartError(*whdload_error_message(path, e, services.path.kickstart_dir)) from e
-    config = whdload_configuration(path, arguments)
-    file = ConfigurationFile(saved_revision=config.revision, name=os.path.basename(path))
-    return _prepare(config, None, None, None, file, False, launch)
+def _plan_whdload_archive_file(path: str) -> _Lookup[str]:
+    """The archive's arguments are detected on the launch's worker thread; its configuration is
+    made from them on the UI thread."""
+    kickstart_dir = ServiceContainer.instance().path.kickstart_dir
+
+    def detect() -> str:
+        with _start_errors(_whdload_start_error(path, kickstart_dir)):
+            return detect_whdload_arguments(path)
+
+    def then(arguments: str) -> _Plan | _Lookup[Any]:
+        config = whdload_configuration(path, arguments)
+        file = ConfigurationFile(saved_revision=config.revision, name=os.path.basename(path))
+        return _plan(config, None, None, None, file, False)
+
+    return _Lookup(detect, then)
 
 
-def prepare_whdload_archive(
-    path: str,
-    services: ServiceContainer,
-    arguments: str,
-    whdload_version: str = "",
-    *,
-    launch: launches.Launch,
-) -> str:
-    """Build a run directory with a WHDLoad archive's hard drive, booting the slave with the WHDLoad
-    arguments (whdload_args, with PRELOAD added unless the global whdload_preload is 0) and the
-    WHDLoad version ("" for the default); returns the hard drive directory.
+@dataclass
+class WHDLoadDriveJob:
+    """Downloads the WHDLoad support archives missing from the resource roots with fetch (kept in
+    the user resources folder for the next launch; with no fetch, a missing one is an error), then
+    builds a run directory with the archive's hard drive and adds it to the session's options. The
+    run directory's deletion is registered as a finishing step as soon as it is made."""
 
-    The deletion of the run directory is registered as a finishing step of the launch as soon as
-    the directory is made, so it is deleted when the launch finishes: once its session has stopped
-    (or at exit, after the emulation thread has stopped), or at once when its preparing fails.
-    Raises `StartError` (after logging why) if the archive cannot be started; the caller then ends
-    the launch (`launches.preparing_failed`), which removes the run directory again.
-    """
-    try:
-        archive_name = os.path.splitext(os.path.basename(path))[0]
-        run_dir = create_run_dir(services.path.cache_dir, archive_name)
-        launch.add_finishing_step(lambda: delete_run_dir(run_dir))
-        drive = prepare_whdload_drive(
-            path,
-            run_dir,
-            services.rom.roms,
-            services.path.resources_dir,
-            arguments,
-            preload=whdload_preload(SettingsService.instance()),
-            whdload_version=whdload_version,
+    archive: str
+    arguments: str
+    version: str = DEFAULT_WHDLOAD_VERSION
+    preload: bool = True
+    roms: list[ROM] = field(default_factory=list)
+    folders: LaunchFolders = LaunchFolders()
+    fetch: Fetch | None = None
+    support_table: SupportTable = DEFAULT_TABLE
+
+    def run(self, launch: launches.Launch, session: SessionInput) -> None:
+        roots = self.folders.resource_roots()
+        self._ensure_support_archives(launch, roots)
+        with _start_errors(_whdload_start_error(self.archive, self.folders.kickstart_dir)):
+            archive_name = os.path.splitext(os.path.basename(self.archive))[0]
+            run_dir = create_run_dir(self.folders.cache_dir, archive_name)
+            launch.add_finishing_step(lambda: delete_run_dir(run_dir))
+            drive = prepare_whdload_drive(
+                self.archive,
+                run_dir,
+                self.roms,
+                roots,
+                self.arguments,
+                preload=self.preload,
+                whdload_version=self.version,
+                support_table=self.support_table,
+                checkpoints=_checkpoints(launch, f"Unpacking {os.path.basename(self.archive)}"),
+            )
+        logger.info("WHDLoad run directory: %s", run_dir)
+        session.options.append(("filesystem2", f"rw,DH0:{VOLUME_NAME}:{drive.hard_drive_dir},0"))
+
+    def _ensure_support_archives(self, launch: launches.Launch, roots: list[Path]) -> None:
+        folder = Path(self.folders.user_resources_dir) / RESOURCE_DIR
+        source = ""
+
+        def downloading(progress: DownloadProgress) -> None:
+            nonlocal source
+            launch.check_cancelled()
+            if progress.url != source:
+                source = progress.url
+                logger.info("Downloading %s", source)
+            fraction = progress.done / progress.total if progress.total else None
+            launch.report_progress(f"Downloading {progress.archive}", fraction)
+
+        describe = _whdload_start_error(
+            self.archive, self.folders.kickstart_dir, download_folder=str(folder)
         )
-    except Exception as e:
-        _log_whdload_error(path, e)
-        title, description = whdload_error_message(path, e, services.path.kickstart_dir)
-        raise StartError(title, description) from e
-    logger.info("WHDLoad run directory: %s", run_dir)
-    return drive.hard_drive_dir
+
+        def missing_or_failed(e: Exception) -> StartError:
+            if isinstance(e, SupportArchiveMissing):
+                return describe(SupportFilesError(str(e), e))
+            return describe(e)
+
+        with _start_errors(missing_or_failed):
+            downloaded = ensure_support_archives(
+                self.version,
+                roots=roots,
+                download_root=Path(self.folders.user_resources_dir),
+                fetch=self.fetch,
+                progress=downloading,
+                table=self.support_table,
+            )
+        for path in downloaded:
+            logger.info("Downloaded %s", path)
+
+
+def _whdload_start_error(
+    path: str, kickstart_dir: str, *, download_folder: str = ""
+) -> Callable[[Exception], StartError]:
+    """What a WHDLoad archive's error becomes (for _start_errors): logged, then the `StartError`
+    of whdload_error_message."""
+
+    def describe(error: Exception) -> StartError:
+        _log_whdload_error(path, error)
+        message = whdload_error_message(path, error, kickstart_dir, download_folder=download_folder)
+        return StartError(*message)
+
+    return describe
 
 
 def _log_whdload_error(path: str, error: Exception) -> None:
-    if isinstance(error, (WHDLoadRunError, OSError)):
+    if isinstance(error, (WHDLoadRunError, WHDLoadSupportError, OSError)):
         logger.error("Cannot start %s: %s", path, error)
     else:
         logger.exception("Cannot start %s: unexpected error", path)
 
 
-def whdload_error_message(path: str, error: Exception, kickstart_dir: str) -> tuple[str, str]:
-    """The title and description of the error notification for a WHDLoad archive."""
+def whdload_error_message(
+    path: str, error: Exception, kickstart_dir: str, *, download_folder: str = ""
+) -> tuple[str, str]:
+    """The title and description of the error notification for a WHDLoad archive;
+    download_folder is where a support archive that could not be downloaded goes."""
     name = os.path.basename(path)
     if isinstance(error, NotAWHDLoadArchiveError):
         return "Not a WHDLoad archive", f"{name} cannot be started because {error.reason}."
@@ -607,9 +921,31 @@ def whdload_error_message(path: str, error: Exception, kickstart_dir: str) -> tu
         )
     if isinstance(error, WHDLoadVersionMissingError):
         return (
-            "WHDLoad version not available",
-            f"{name} is set to run with WHDLoad {error.version}, which FS-UAE does not have. "
+            "Not a WHDLoad version",
+            f"{name} is set to run with WHDLoad {error.version}, which is not a WHDLoad version. "
             "Choose another version in the configuration's Hard drives page.",
+        )
+    if isinstance(error, SupportFilesError) and isinstance(error.error, SupportArchiveMissing):
+        missing = error.error
+        return (
+            "WHDLoad file missing",
+            f"{name} needs {missing.name}, which FS-UAE does not have. Download it from "
+            f"{missing.urls[0]} and put it in {missing.folder}, or choose another WHDLoad "
+            "version in the configuration's Hard drives page.",
+        )
+    if isinstance(error, SupportArchiveDownloadFailed):
+        tried = "; ".join(f"{url} ({reason})" for url, reason in error.attempts)
+        return (
+            "WHDLoad file could not be downloaded",
+            f"{name} needs {error.name}, which FS-UAE could not download from any source: "
+            f"{tried}. Download it yourself and put it in {download_folder}, or choose another "
+            "WHDLoad version in the configuration's Hard drives page.",
+        )
+    if isinstance(error, SupportFilesError) and isinstance(error.error, SupportFileError):
+        return (
+            "Damaged WHDLoad file",
+            f"{name} cannot be started because {error.error.path} is damaged or not the right "
+            f"file ({error.error.reason}).",
         )
     if isinstance(error, SlaveNotFoundError):
         return (
@@ -637,57 +973,74 @@ def start_rp9_package(path: str, on_error: ErrorHandler | None = None) -> None:
     RetroPlatform Player, what FS-UAE cannot run yet, a Kickstart not found) is a `StartError`
     (logged), which goes to on_error, else to an error notification."""
     path = os.path.abspath(path)
-    _request_start(lambda launch: _prepare_rp9_package_file(path, launch), on_error)
+    _request_start(lambda: _plan_rp9_package_file(path), on_error, name=os.path.basename(path))
 
 
-def _prepare_rp9_package_file(path: str, launch: launches.Launch) -> _Prepared:
-    try:
-        config, title = rp9_title_configuration(path, hardware.find_rom)
-    except Exception as e:
-        log_rp9_error(logger, "Cannot start", path, e)
-        kickstart_dir = ServiceContainer.instance().path.kickstart_dir
-        raise StartError(*rp9_error_message(path, e, kickstart_dir)) from e
-    file = ConfigurationFile(saved_revision=config.revision, name=title)
-    return _prepare(config, None, None, None, file, False, launch)
+def _plan_rp9_package_file(path: str) -> _Lookup[RP9Package]:
+    """The package's manifest is read on the launch's worker thread; its Kickstart is found in the
+    ROM list and its configuration made on the UI thread."""
+    kickstart_dir = ServiceContainer.instance().path.kickstart_dir
+
+    def refused(error: Exception) -> StartError:
+        log_rp9_error(logger, "Cannot start", path, error)
+        return StartError(*rp9_error_message(path, error, kickstart_dir))
+
+    def read() -> RP9Package:
+        with _start_errors(refused):
+            return read_package(path)
+
+    def then(package: RP9Package) -> _Plan | _Lookup[Any]:
+        with _start_errors(refused):
+            config = package_configuration(package, hardware.find_rom)
+        file = ConfigurationFile(saved_revision=config.revision, name=package.title)
+        return _plan(config, None, None, None, file, False)
+
+    return _Lookup(read, then)
 
 
-def prepare_rp9_media(
-    options: list[tuple[str, str]],
-    media: dict[str, PackagePath],
-    services: ServiceContainer,
-    *,
-    launch: launches.Launch,
-) -> list[tuple[str, str]]:
-    """The options with copies in place of the package paths in their floppy drives and swap list
-    (media: their package_media, not empty), unpacked into a run directory whose deletion is
-    registered as a finishing step of the launch as soon as it is made (as
-    prepare_whdload_archive's); the launch's media map has the copies for the package paths. A disk
-    with a saved copy in its title's save directory (in the saves directory) is unpacked from there,
-    and a finishing step registered before the run directory's deletion keeps the disks the session
-    changed there (a no-op when preparing fails before the disks are unpacked). Raises `StartError`
-    (after logging why) if a package cannot be read or has no entry a package path names."""
-    first_package = next(iter(media.values())).package
-    # The saves directory is Saves in the base directory (FS-UAE 3's Data/Saves is not used).
-    saves_dir = services.path.saves_dir
-    unpacked_media: list[UnpackedMedia] = []
+@dataclass
+class RP9MediaJob:
+    """Puts copies, unpacked into a run directory (deleted when the launch finishes, as
+    WHDLoadDriveJob's), in place of the package paths in the session's media options (relative ones
+    from base_dir); with none, it does nothing. A disk with a saved copy in its title's save
+    directory is unpacked from there, and the disks the session changed are saved there when the
+    launch finishes, only if its session started (a newer launch of the title may have saved there
+    meanwhile)."""
 
-    def save_disks() -> None:
-        for unpacked in unpacked_media:
-            save_changed_disks(unpacked)
+    base_dir: str | None
+    folders: LaunchFolders = LaunchFolders()
 
-    launch.add_finishing_step(save_disks)
-    try:
-        run_dir = create_run_dir(
-            services.path.cache_dir, os.path.splitext(os.path.basename(first_package))[0]
-        )
-        launch.add_finishing_step(lambda: delete_run_dir(run_dir))
-        unpacked = unpack_media(options, media, run_dir, saves_dir)
-        unpacked_media.append(unpacked)
-    except Exception as e:
-        path = e.path if isinstance(e, RP9Error) else first_package
-        log_rp9_error(logger, "Cannot start", path, e)
-        raise StartError(*rp9_error_message(path, e, services.path.kickstart_dir)) from e
-    logger.info("RP9 run directory: %s", run_dir)
-    # While live, the session gets the copies and everything else the package paths.
-    launch.media = MediaMap(unpacked.copies)
-    return unpacked.options
+    def run(self, launch: launches.Launch, session: SessionInput) -> None:
+        media = package_media(session.options, self.base_dir)
+        if not media:
+            return
+        first_package = next(iter(media.values())).package
+        unpacked_media: list[UnpackedMedia] = []
+
+        def save_disks() -> None:
+            for unpacked in unpacked_media:
+                save_changed_disks(unpacked)
+
+        def describe(e: Exception) -> StartError:
+            path = e.path if isinstance(e, RP9Error) else first_package
+            log_rp9_error(logger, "Cannot start", path, e)
+            return StartError(*rp9_error_message(path, e, self.folders.kickstart_dir))
+
+        launch.add_finishing_step(save_disks, needs_session=True)
+        with _start_errors(describe):
+            run_dir = create_run_dir(
+                self.folders.cache_dir, os.path.splitext(os.path.basename(first_package))[0]
+            )
+            launch.add_finishing_step(lambda: delete_run_dir(run_dir))
+            unpacked = unpack_media(
+                session.options,
+                media,
+                run_dir,
+                self.folders.saves_dir,
+                checkpoints=_checkpoints(launch, "Unpacking disks"),
+            )
+            unpacked_media.append(unpacked)
+        logger.info("RP9 run directory: %s", run_dir)
+        session.options = unpacked.options
+        # While live, the session gets the copies and everything else the package paths.
+        session.media = MediaMap(unpacked.copies)

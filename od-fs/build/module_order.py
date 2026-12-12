@@ -84,6 +84,9 @@ PYTHON_PACKAGES: dict[str, str | None] = {
     "sdl3": None,
     "amitools": None,
     "lhafile": None,
+    # FS-UAE's own, but shared with other projects (copied to them): uses no module, and every
+    # module may use it.
+    "fsgameutil": None,
     # A development build's third-party packages (od-fs/Makefile, ignored by git).
     "Packages": None,
 }

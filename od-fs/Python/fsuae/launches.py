@@ -386,6 +386,12 @@ def set_timers(timers: Timers) -> None:
     _timers = timers
 
 
+def workers() -> Workers:
+    """The worker threads (also for other work done off the UI thread, such as the Settings
+    window's downloads)."""
+    return _workers
+
+
 def set_workers(workers: Workers) -> None:
     """The worker threads that run the launches' preparing work (app_init sets ThreadWorkers with
     the UI thread's timer service)."""

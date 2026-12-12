@@ -11,7 +11,7 @@ from fsgui.item import Item, same_items
 from fsgui.label import Label
 from fsgui.layout import HorizontalLayout, VerticalLayout
 from fsgui.segmentedchoice import SegmentedChoice
-from fsgui.theme import FlatStyle
+from fsgui.theme import FlatStyle, ThemeColour
 from fsgui.widget import Widget
 from uae.config.basemodels import base_models
 from uae.config.configuration import Configuration, Edit, EditUnavailable
@@ -45,10 +45,11 @@ STANDARD_NAMES = {"pal": "PAL", "ntsc": "NTSC"}
 
 
 class ColumnLabel(Label):
-    """A column's label: in capitals by its style, so that the text translates as written."""
+    """A column's label (also a section's heading): in capitals by its style, so that the text
+    translates as written; in the secondary text colour unless another is given."""
 
-    def __init__(self, text: str) -> None:
-        super().__init__(text, font=LABEL_FONT, text_color=secondary_text, upper=True)
+    def __init__(self, text: str, text_color: ThemeColour = secondary_text) -> None:
+        super().__init__(text, font=LABEL_FONT, text_color=text_color, upper=True)
 
     def calculate_min_height(self, width: float) -> float:
         return LABEL_HEIGHT

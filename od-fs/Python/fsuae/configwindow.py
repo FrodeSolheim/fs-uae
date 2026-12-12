@@ -19,7 +19,7 @@ from app.launch import (
 )
 from fsapp.surfaceapi.v1 import Keycode, KeyDown, Navigation, NavigationEvent
 from fsemu.inputdeviceservice import InputDeviceService
-from fsgameutil.whdloadsupport import found_versions
+from fsgameutil.whdloadsupport import listed_versions
 from fsgui.heading import Heading
 from fsgui.label import Label
 from fsgui.layout import HorizontalLayout, VerticalLayout
@@ -182,8 +182,15 @@ class HardDrivesPage(Page):
     def create_rows(self) -> None:
         self.add_row(HardDriveRow(self.config, self.window, 0))
         self.add_row(WHDLoadRow(self.config, self.window, SettingsService.instance()))
-        versions = found_versions(PathService.instance().resource_roots())
-        self.add_row(WHDLoadVersionRow(self.config, self.window, versions))
+        roots = PathService.instance().resource_roots()
+        self.add_row(
+            WHDLoadVersionRow(
+                self.config,
+                self.window,
+                listed_versions(roots),
+                SettingsService.instance(),
+            )
+        )
 
 
 class FloppiesPage(Page):

@@ -3,6 +3,7 @@ FS-UAE settings (derived settings). Each declares the keys it reads, gets its va
 configuration, is explicit when any of its options is, and returns edits that the caller applies:
 a setting writes nothing itself."""
 
+import logging
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -619,6 +620,43 @@ class GlobalSettings(Protocol):
 # The global setting (FS-UAE Launcher's) that, set to 0, stops PRELOAD from being added to WHDLoad
 # arguments that do not have it.
 WHDLOAD_PRELOAD_SETTING = "whdload_preload"
+
+
+# The global setting with the WHDLoad version a game runs with when its configuration chooses none
+# ("" for FS-UAE's default). Its key is the configuration's (WHDLoadVersion).
+WHDLOAD_VERSION_SETTING = "whdload_version"
+
+
+# The global settings (FS-UAE Launcher's whdload_splash_delay, and two more) for WHDLoad's options
+# in S/WHDLoad.prefs: ButtonWait when 1, and SplashDelay and ConfigDelay (1/50 s, -1 for a Start
+# button) when set.
+WHDLOAD_BUTTON_WAIT_SETTING = "whdload_button_wait"
+WHDLOAD_SPLASH_DELAY_SETTING = "whdload_splash_delay"
+WHDLOAD_CONFIG_DELAY_SETTING = "whdload_config_delay"
+
+
+def whdload_prefs_settings(settings: GlobalSettings) -> tuple[bool, int | None, int | None]:
+    """ButtonWait, SplashDelay and ConfigDelay for S/WHDLoad.prefs from the global settings (None:
+    not set, or not a number from -1, logged)."""
+    return (
+        settings.get(WHDLOAD_BUTTON_WAIT_SETTING) == "1",
+        _whdload_delay(settings, WHDLOAD_SPLASH_DELAY_SETTING),
+        _whdload_delay(settings, WHDLOAD_CONFIG_DELAY_SETTING),
+    )
+
+
+def _whdload_delay(settings: GlobalSettings, key: str) -> int | None:
+    value = settings.get(key)
+    if not value:
+        return None
+    try:
+        delay = int(value)
+    except ValueError:
+        delay = -2
+    if delay < -1:
+        logging.getLogger(__name__).warning("%s = %s is not a number from -1, ignored", key, value)
+        return None
+    return delay
 
 
 def whdload_preload(settings: GlobalSettings) -> bool:

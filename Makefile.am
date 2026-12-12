@@ -3046,6 +3046,7 @@ EXTRA_DIST += \
 	od-fs/Resources/Fonts/other/SairaCondensed-Regular.ttf \
 	od-fs/Resources/Fonts/other/SairaCondensed-SemiBold.ttf \
 	od-fs/Resources/Images/Widgets/button_disabled.9p.png \
+	od-fs/Resources/Images/Widgets/check.svg \
 	od-fs/Resources/Images/Widgets/button-pressed.9p.png \
 	od-fs/Resources/Images/Widgets/button.9p.png \
 	od-fs/Resources/Images/Widgets/choice-arrow-disabled.png \

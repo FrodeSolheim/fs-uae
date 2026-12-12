@@ -9,12 +9,16 @@ The changes in each version of FS-UAE, newest first. From 5.0.8 on, the format i
 - macOS: a warning when the Intel version runs under Rosetta on a Mac with Apple silicon, where it runs slower, with a link to the download page.
 - A WHDLoad game set to a WHDLoad version that FS-UAE does not come with downloads that version's release archive when it starts, and keeps it in Resources/WHDLoad in the data folder for the next time. A release archive put there by hand is used without downloading, see "Folders" in od-fs/Docs.
 - While a configuration is being started (unpacking a WHDLoad archive or a title's disks, downloading), the window stays responsive. When it takes more than a moment, a panel shows what is being done, with a progress bar and Cancel. Stop, or starting another configuration, also cancels it.
+- A WHDLoad page in the Settings window: the WHDLoad version games run with when their configuration chooses none (whdload_version, FS-UAE's default 19.2 until one is chosen), and whether PRELOAD is added to every game (whdload_preload, until now only on the Advanced page). A configuration's WHDLoad version can be set back to Default, which follows the page. Its Pre-download support files section puts the chosen version's support files (WHDLoad, SKick, XPK and OSEmu) in the user resources folder now (Download), or those of every listed version (with Download all WHDLoad versions ticked), copying the ones FS-UAE comes with and downloading the rest, with a progress bar and Cancel; a version that fails is skipped and listed at the end, and closing the window or quitting cancels the download.
+- WHDLoad options in S/WHDLoad.prefs from the global settings whdload_button_wait (1 for ButtonWait), whdload_splash_delay and whdload_config_delay (SplashDelay and ConfigDelay, in 1/50 seconds, -1 for a Start button), set on the Settings window's WHDLoad page (Splash window delay, Time to change options, and Wait for a button press on pictures and music).
 - The user resources folder, Resources in the data folder (on the Settings window's Folders page), for files FS-UAE uses that you add yourself. Plugins can bring a Resources folder too.
 
 ### Changed
 
+- A choice's menu shows at most 12 items, below the choice where there is room, and scrolls the others into view with the mouse wheel, its scroll bar and the keys.
 - WHDLoad games run with WHDLoad 19.2 by default (it was 18.5), from the release archives as published: WHDLoad_19.2_usr.lzx from whdload.de, and skick346.lha, xpk_User.lha and jst.lha (OSEmu) from Aminet, bundled with FS-UAE and checked at every start. Every WHDLoad game gets the XPK libraries and OSEmu. A missing or damaged archive is an error that names the file and where to get it.
 - A configuration being started cannot be edited until it runs.
+- The scroll bar of a scrolling page (in the Settings, configuration and Alerts windows) can be dragged, and a click above or below its thumb scrolls a page; until now only the mouse wheel scrolled.
 - The base folder is now called the data folder, and the per-user folder that was called the data folder is now the default data folder, in the Settings window and the documentation, see "Folders" in od-fs/Docs. Nothing on disk changes, and base_dir (in Paths.ini), --base-dir and FS_UAE_BASE_DIR keep their names.
 
 ## 5.0.8 - 2026-12-10

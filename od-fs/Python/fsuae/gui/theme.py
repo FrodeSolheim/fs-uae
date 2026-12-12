@@ -44,6 +44,8 @@ class FSUAETheme(Theme):
     primary_text: TColour = (0x26, 0x26, 0x26, 0xFF)
     secondary_text: TColour = (0x56, 0x56, 0x56, 0xFF)
     tertiary_text: TColour = (0x93, 0x93, 0x93, 0xFF)
+    # What is done or fine (the check mark of something already downloaded).
+    success: TColour = (0x2E, 0x7D, 0x32, 0xFF)
 
     # --- Surfaces ---
 
@@ -226,6 +228,7 @@ class FSUAEDarkTheme(FSUAETheme, DarkTheme):
     primary_text: TColour = (0xE5, 0xE6, 0xE9, 0xFF)
     secondary_text: TColour = (0xA8, 0xAB, 0xB1, 0xFF)
     tertiary_text: TColour = (0x7F, 0x82, 0x88, 0xFF)
+    success: TColour = (0x66, 0xBB, 0x6A, 0xFF)
 
     surface_background: TColour = (0x20, 0x22, 0x25, 0xFF)
     content_background: TColour = (0x20, 0x22, 0x25, 0xFF)
@@ -446,6 +449,10 @@ def secondary_text(theme: Theme) -> TColour:
 
 def tertiary_text(theme: Theme) -> TColour:
     return fsuae_theme(theme).tertiary_text
+
+
+def success(theme: Theme) -> TColour:
+    return fsuae_theme(theme).success
 
 
 def body_text(theme: Theme) -> TColour:

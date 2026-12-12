@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple, Protocol
 
+from fsgameutil.whdloadsupport import is_version
 from fsgui.button import Button
 from fsgui.checkbox import CheckBox
 from fsgui.choice import Choice, ChoiceMenu
@@ -47,6 +48,7 @@ from uae.config.settings import (
     MIDI_MT32,
     MIDI_NONE,
     MT32_DEVICE_SETTING,
+    WHDLOAD_VERSION_SETTING,
     FloppyDrive,
     FloppyDriveSettings,
     GlobalSettings,
@@ -752,44 +754,75 @@ class WHDLoadRow(SettingRow):
         self.preload_label.set_hidden(not adds_preload(arguments, whdload_preload(self.settings)))
 
 
+class FollowedSettings(Protocol):
+    """The global settings, which a row follows (such as the outputs the Auto MIDI outputs stand
+    for); changed is emitted with a setting's key when it changes."""
+
+    changed: Signal[[str]]
+
+    def get(self, key: str) -> str: ...
+
+
+def whdload_version_item(version: str) -> Item:
+    """A WHDLoad version to choose, marked when it is not a version."""
+    if not is_version(version):
+        return Item(f"{version} (not a WHDLoad version)", data=version)
+    return Item(version, data=version)
+
+
 class WHDLoadVersionRow(SettingRow):
-    """The WHDLoad version the WHDLoad game on DH0 runs with, of the versions FS-UAE has (versions,
-    oldest first); FS-UAE's default until one is chosen. A version FS-UAE does not have (from FS-UAE
-    Launcher's configurations) is shown as not available. There must be a DH0."""
+    """The WHDLoad version the WHDLoad game on DH0 runs with: Default (the global setting's version,
+    else FS-UAE's, followed as the setting changes) until one is chosen, or one of the versions
+    (newest first). A version that is not one of them (from FS-UAE Launcher's configurations) is
+    shown as it is. There must be a DH0."""
 
     display_keys = HardDrive(0).keys
 
-    def __init__(self, config: Configuration, window: RowWindow, versions: Sequence[str]) -> None:
+    def __init__(
+        self,
+        config: Configuration,
+        window: RowWindow,
+        versions: Sequence[str],
+        settings: FollowedSettings,
+    ) -> None:
         self.version = WHDLoadVersion()
         self.versions = list(versions)
+        self.settings = settings
         super().__init__(config, self.version, window, "WHDLoad version:")
+        self.on(settings.changed, self._setting_changed)
+
+    def _setting_changed(self, key: str) -> None:
+        if key == WHDLOAD_VERSION_SETTING:
+            self.mark_stale()
 
     def create_controls(self) -> None:
-        self.choice = Choice(self._items(""), controlled=True)
+        self.choice = Choice([], controlled=True)
         self.on(self.choice.selected, self._selected)
 
     def row_controls(self) -> list[Widget]:
         return [self.choice]
 
     def _items(self, version: str) -> list[Item]:
+        default = self.settings.get(WHDLOAD_VERSION_SETTING) or DEFAULT_WHDLOAD_VERSION
         items = [
-            Item(f"{v} (default)" if v == DEFAULT_WHDLOAD_VERSION else v, data=v)
-            for v in self.versions
+            Item(f"Default ({default})", data=""),
+            *(whdload_version_item(v) for v in reversed(self.versions)),
         ]
-        if version not in self.versions:
-            items.append(Item(f"{version} (not available)", data=version))
+        if version and version not in self.versions:
+            items.append(whdload_version_item(version))
         return items
-
-    def _shown(self) -> str:
-        return self.version.get(self.config) or DEFAULT_WHDLOAD_VERSION
 
     def _selected(self, index: int) -> None:
         version: str = self.choice.item_data(index)
-        if version != self._shown():
+        if version == self.version.get(self.config):
+            return
+        if version:
             self.apply_edit(self.version.edit(self.config, version))
+        else:
+            self.apply_edit(self.version.revert_edit(self.config))
 
     def refresh_controls(self) -> None:
-        version = self._shown()
+        version = self.version.get(self.config)
         _show_choice(self.choice, self._items(version), version)
         self.choice.set_enabled(bool(HardDrive(0).get(self.config)))
 
@@ -800,15 +833,6 @@ class MidiDevices:
 
     available: bool
     outputs: list[str]
-
-
-class MidiSettings(Protocol):
-    """The global settings, which choose the outputs the Auto outputs stand for; changed is emitted
-    with a setting's key when it changes."""
-
-    changed: Signal[[str]]
-
-    def get(self, key: str) -> str: ...
 
 
 def midi_output_name(output: str) -> str:
@@ -867,7 +891,7 @@ class MidiRow(SettingRow):
         config: Configuration,
         window: RowWindow,
         devices: MidiDevices,
-        settings: MidiSettings,
+        settings: FollowedSettings,
     ) -> None:
         self.midi = MidiOutput()
         self.devices = devices

@@ -2,27 +2,31 @@
 of categories as the configuration window's (configsidebar.py), each showing its page. A choice
 shows its setting's value, follows it when it changes, and sets it when the user chooses (saved at
 once, by the settings service). The Appearance page chooses light or dark, or the system's; the
-Folders page shows the data directory and changes it for the next start (in Paths.ini), and shows
-the directories FS-UAE uses and opens them in the platform's file manager; the Crash reports page,
-only in a build that reports crashes, chooses whether they are sent and what they include; the
-Advanced page shows the settings no other page shows (nor another window: the ROM manager's scanned
-folders), as keys and values to edit, as FS-UAE Launcher's Advanced page did."""
+WHDLoad page chooses the default WHDLoad version and whether PRELOAD is added; the Folders page
+shows the data directory and changes it for the next start (in Paths.ini), and shows the directories
+FS-UAE uses and opens them in the platform's file manager; the Crash reports page, only in a build
+that reports crashes, chooses whether they are sent and what they include; the Advanced page shows
+the settings no other page shows (nor another window: the ROM manager's scanned folders), as keys
+and values to edit, as FS-UAE Launcher's Advanced page did."""
 
 import logging
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from pathlib import Path
 
 import _fsapp
 import fsemu
 from app.filedialog import FileDialog
 from fsapp.surfaceapi.v1 import Keycode, KeyDown, Navigation, NavigationEvent
+from fsgameutil.whdloadsupport import listed_versions
 from fsgui.button import Button
 from fsgui.checkbox import CheckBox
 from fsgui.choice import Choice
-from fsgui.heading import Heading
 from fsgui.item import Item, same_items
 from fsgui.label import Label
 from fsgui.layout import HorizontalLayout, VerticalLayout
+from fsgui.progressbar import ProgressBar
 from fsgui.scrollarea import ScrollArea
 from fsgui.spacer import Spacer
 from fsgui.textfield import TextField
@@ -34,6 +38,11 @@ from uae.config.settings import (
     MIDI_MT32,
     MIDI_NONE,
     MT32_DEVICE_SETTING,
+    WHDLOAD_BUTTON_WAIT_SETTING,
+    WHDLOAD_CONFIG_DELAY_SETTING,
+    WHDLOAD_PRELOAD_SETTING,
+    WHDLOAD_SPLASH_DELAY_SETTING,
+    WHDLOAD_VERSION_SETTING,
 )
 
 from fsuae.alertservice import Alert, Scope, Severity
@@ -43,6 +52,7 @@ from fsuae.configrows import (
     WideLabel,
     midi_device_items,
     midi_output_name,
+    whdload_version_item,
     with_missing_output,
 )
 from fsuae.configsidebar import Category, Sidebar
@@ -66,9 +76,12 @@ from fsuae.gui.theme import (
     APPEARANCE_VARIABLE,
     content_background,
     get_appearance_variable,
+    primary_text,
     secondary_text,
+    success,
 )
 from fsuae.gui.workspacewindow import WorkspaceWindow
+from fsuae.machinebar import ColumnLabel
 from fsuae.pathsini import (
     PathsIniError,
     next_base_dir,
@@ -81,10 +94,13 @@ from fsuae.roms.romfolders import SETTING as ROM_FOLDERS_SETTING
 from fsuae.screenshots import SCREENSHOTS_OUTPUT_DIR
 from fsuae.services.pathservice import PathService
 from fsuae.services.settingsservice import SettingsService
+from fsuae.summarypage import SvgIcon
+from fsuae.whdload.downloads import VersionsDownload, VersionsProgress, versions_not_kept
+from fsuae.whdload.runpreparation import DEFAULT_WHDLOAD_VERSION
 
 logger = logging.getLogger(__name__)
 
-WINDOW_SIZE = (820, 580)
+WINDOW_SIZE = (820, 600)
 # Around the page beside the sidebar (top, right, bottom, left), as in the configuration window.
 CONTENT_PADDING = (16, 24, 16, 24)
 # The MIDI page's labels, wider than the configuration window's.
@@ -92,6 +108,9 @@ MIDI_LABEL_WIDTH = 140
 # A choice's minimum width, from which it expands to the page's width: not its longest item's (a
 # long device name), which would make the page wider than the window. Longer texts are elided.
 CHOICE_MIN_WIDTH = 160
+CHECK_ICON = "Widgets/check.svg"
+# The WHDLoad page's labels: Version, Splash window delay and Time to change options.
+WHDLOAD_LABEL_WIDTH = 160
 
 
 class SettingChoice(Widget):
@@ -146,25 +165,65 @@ class SettingChoice(Widget):
 
 
 class SettingCheckBox(CheckBox):
-    """A check box of a global setting that is "1" when ticked and not set otherwise."""
+    """A check box of a global setting that is "1" when ticked and not set otherwise, or with
+    `on_by_default`, not set when ticked and "0" otherwise."""
 
-    def __init__(self, settings: SettingsService, key: str, text: str) -> None:
+    def __init__(
+        self, settings: SettingsService, key: str, text: str, *, on_by_default: bool = False
+    ) -> None:
         super().__init__(text, controlled=True)
         self.settings = settings
         self.key = key
+        self.on_by_default = on_by_default
         self.on(self.toggled, self._toggled)
         self.on(settings.changed, self._changed)
         self.mark_stale()
 
     def _toggled(self) -> None:
-        self.settings.set(self.key, "" if self.checked else "1")
+        if self.on_by_default:
+            self.settings.set(self.key, "0" if self.checked else "")
+        else:
+            self.settings.set(self.key, "" if self.checked else "1")
 
     def _changed(self, key: str) -> None:
         if key == self.key:
             self.mark_stale()
 
     def on_refresh(self) -> None:
-        self.set_checked(self.settings.get(self.key) == "1")
+        value = self.settings.get(self.key)
+        self.set_checked(value != "0" if self.on_by_default else value == "1")
+
+
+# The space between a page's rows; between a setting and its note under it; between one setting
+# (with its note) and the next, and after a page's intro; and above a section's heading.
+PAGE_GAP = 8
+NOTE_GAP = 4
+GROUP_GAP = 24
+SECTION_GAP = 40
+
+
+@contextmanager
+def setting_group() -> Iterator[None]:
+    """A setting and its note under it (in the secondary text colour), NOTE_GAP apart, as one row
+    of the page."""
+    with Widget().fill(), VerticalLayout(gap=NOTE_GAP):
+        yield
+
+
+def group_space() -> None:
+    """Makes the space to the next setting GROUP_GAP (with the page's gap on either side)."""
+    Spacer(height=GROUP_GAP - 2 * PAGE_GAP)
+
+
+def section_space() -> None:
+    """Makes the space to the next section's heading SECTION_GAP."""
+    Spacer(height=SECTION_GAP - 2 * PAGE_GAP)
+
+
+def section_heading(text: str) -> ColumnLabel:
+    """A page's title or a section's heading, in the configuration window's style, in the primary
+    text colour (the pages' grey background makes the secondary one too faint)."""
+    return ColumnLabel(text, text_color=primary_text)
 
 
 class Page(Widget):
@@ -178,8 +237,8 @@ class Page(Widget):
         super().__init__()
         self.window = window
         self.settings = window.settings
-        VerticalLayout(gap=8)
-        Heading(self.title)
+        VerticalLayout(gap=PAGE_GAP)
+        section_heading(self.title)
         self.create_rows()
 
     def create_rows(self) -> None:
@@ -208,22 +267,28 @@ class AppearancePage(Page):
             "it, or are always the one you choose.",
             wrap=True,
         ).fill()
+        group_space()
         items = [
             Item("System", data=""),
             Item("Light", data="light"),
             Item("Dark", data="dark"),
         ]
-        self.mode = SettingChoice(
-            self.settings, APPEARANCE_SETTING, "Mode:", items, with_missing=with_unknown_appearance
-        ).fill()
-        # The environment variable chooses instead of the setting, which then shows no change.
-        variable = get_appearance_variable()
-        self.variable_note = Label(
-            f"{APPEARANCE_VARIABLE}={os.environ.get(APPEARANCE_VARIABLE, '')} in the environment "
-            "chooses the appearance instead, while FS-UAE runs.",
-            wrap=True,
-            text_color=secondary_text,
-        ).fill()
+        with setting_group():
+            self.mode = SettingChoice(
+                self.settings,
+                APPEARANCE_SETTING,
+                "Mode:",
+                items,
+                with_missing=with_unknown_appearance,
+            ).fill()
+            # The environment variable chooses instead of the setting, which then shows no change.
+            variable = get_appearance_variable()
+            self.variable_note = Label(
+                f"{APPEARANCE_VARIABLE}={os.environ.get(APPEARANCE_VARIABLE, '')} in the "
+                "environment chooses the appearance instead, while FS-UAE runs.",
+                wrap=True,
+                text_color=secondary_text,
+            ).fill()
         self.variable_note.set_hidden(not variable)
 
 
@@ -260,6 +325,7 @@ class MidiPage(Page):
             "Auto General MIDI. A configuration that names an output uses that one.",
             wrap=True,
         ).fill()
+        group_space()
 
         self.mt32 = SettingChoice(
             self.settings,
@@ -288,6 +354,259 @@ class MidiPage(Page):
         devices = self.window.refresh_midi_devices()
         self.mt32.set_items(mt32_items(devices))
         self.general_midi.set_items(general_midi_items(devices))
+
+
+def whdload_delay_item(value: str) -> Item:
+    """A WHDLoad splash window delay to choose (1/50 s; "" for WHDLoad's default, -1 for a Start
+    button), shown in seconds."""
+    if not value:
+        return Item("WHDLoad's default", data="")
+    try:
+        delay = int(value)
+    except ValueError:
+        delay = -2
+    if delay == -1:
+        return Item("Until Start is pressed", data=value)
+    if delay < -1:
+        return Item(f"{value} (not a number from -1)", data=value)
+    seconds = delay / 50
+    return Item(f"{seconds:g} second{'' if seconds == 1 else 's'}", data=value)
+
+
+def with_missing_delay(items: list[Item], value: str) -> list[Item]:
+    if value in [item.data for item in items]:
+        return items
+    return [*items, whdload_delay_item(value)]
+
+
+class WHDLoadPage(Page):
+    """The WHDLoad version games run with when their configuration chooses none (FS-UAE's default
+    until one is chosen), of the listed versions and those found in the resource roots, newest
+    first; whether PRELOAD is added to every game's WHDLoad arguments that do not have it; and the
+    options S/WHDLoad.prefs sets: the splash window's time (SplashDelay), the time to choose
+    options in it (ConfigDelay), and ButtonWait.
+
+    Pre-download support files: Download (with a check mark, Already downloaded, while it is
+    disabled) gets the chosen version's support archives (its release archive and those every game
+    needs) into the user resources folder, or with Download all
+    WHDLoad versions ticked (not saved) those of every listed version, newest first: copied from
+    another resource root (bundled with FS-UAE), downloaded otherwise. It is disabled while the
+    user resources folder has everything it would get. The progress and Cancel take the place of
+    the button and the check box; a version that fails is skipped, and listed when the rest are
+    done. Closing the window cancels it."""
+
+    id = "whdload"
+    title = "WHDLoad"
+    keys = (
+        WHDLOAD_VERSION_SETTING,
+        WHDLOAD_PRELOAD_SETTING,
+        WHDLOAD_SPLASH_DELAY_SETTING,
+        WHDLOAD_CONFIG_DELAY_SETTING,
+        WHDLOAD_BUTTON_WAIT_SETTING,
+    )
+
+    def create_rows(self) -> None:
+        self.roots = list(self.window.resource_roots())
+        self.user_resources = Path(self.window.directories.get("user_resources_dir", ""))
+        self._download: VersionsDownload | None = None
+
+        def with_missing(items: list[Item], value: str) -> list[Item]:
+            if value in [item.data for item in items]:
+                return items
+            return [*items, whdload_version_item(value)]
+
+        with setting_group():
+            self.version = SettingChoice(
+                self.settings,
+                WHDLOAD_VERSION_SETTING,
+                "Version:",
+                self._items(),
+                label_width=WHDLOAD_LABEL_WIDTH,
+                with_missing=with_missing,
+            ).fill()
+            self.version_note = Label(
+                "Games run with this version when their configuration chooses none. A version "
+                "that is not on this computer is downloaded the first time a game uses it.",
+                wrap=True,
+                text_color=secondary_text,
+            ).fill()
+        group_space()
+        with setting_group():
+            self.preload = SettingCheckBox(
+                self.settings,
+                WHDLOAD_PRELOAD_SETTING,
+                "Add PRELOAD to every WHDLoad game",
+                on_by_default=True,
+            ).fill()
+            self.preload_note = Label(
+                "PRELOAD makes WHDLoad load the game into memory before it starts. When this is "
+                "off, games start with the arguments from their icon, which may or may not have "
+                "PRELOAD.",
+                wrap=True,
+                text_color=secondary_text,
+            ).fill()
+        group_space()
+        with setting_group():
+            with Widget().fill(), VerticalLayout(gap=PAGE_GAP):
+                self.splash_delay = SettingChoice(
+                    self.settings,
+                    WHDLOAD_SPLASH_DELAY_SETTING,
+                    "Splash window delay:",
+                    [whdload_delay_item(""), Item("Not shown", data="0")]
+                    + [whdload_delay_item(v) for v in ("50", "100", "200", "-1")],
+                    label_width=WHDLOAD_LABEL_WIDTH,
+                    with_missing=with_missing_delay,
+                ).fill()
+                self.config_delay = SettingChoice(
+                    self.settings,
+                    WHDLOAD_CONFIG_DELAY_SETTING,
+                    "Time to change options:",
+                    [whdload_delay_item(v) for v in ("", "100", "200", "400", "-1")],
+                    label_width=WHDLOAD_LABEL_WIDTH,
+                    with_missing=with_missing_delay,
+                ).fill()
+            self.delay_note = Label(
+                "WHDLoad's splash window shows the game's name while it starts. For a game with "
+                "options (such as trainers or a choice of version), it has buttons to change "
+                "them, and stays open for at least the time to change options.",
+                wrap=True,
+                text_color=secondary_text,
+            ).fill()
+        group_space()
+        with setting_group():
+            self.button_wait = SettingCheckBox(
+                self.settings,
+                WHDLOAD_BUTTON_WAIT_SETTING,
+                "Wait for a button press on pictures and music",
+            ).fill()
+            self.button_wait_note = Label(
+                "Games that show a picture or play music while loading wait for a button press "
+                "instead of going on by themselves, when their installer supports it.",
+                wrap=True,
+                text_color=secondary_text,
+            ).fill()
+
+        section_space()
+        section_heading("Pre-download support files")
+        with setting_group():
+            self.buttons = Widget().fill()
+            with self.buttons, VerticalLayout(gap=PAGE_GAP):
+                self.download_all = CheckBox("Download all WHDLoad versions")
+                self.on(self.download_all.toggled, self._show_buttons)
+                with HorizontalLayout(gap=12):
+                    self.download_button = Button("Download").on_activate(self._download_pressed)
+                    # While the button is disabled: everything it would get is there.
+                    self.downloaded = Widget()
+                    with self.downloaded, HorizontalLayout(gap=4):
+                        SvgIcon(CHECK_ICON, (16, 16), success)
+                        Label("Already downloaded")
+            self.progress_box = Widget().fill()
+            with self.progress_box, VerticalLayout(gap=4):
+                self.progress_label = Label("", elide=True).fill()
+                with HorizontalLayout(gap=8):
+                    self.progress_bar = ProgressBar(None).expand()
+                    self.cancel_button = Button("Cancel").on_activate(self._cancel)
+            self.progress_box.set_hidden(True)
+            self.download_note = Label(
+                "Download puts the files the chosen version needs (WHDLoad itself, SKick, XPK "
+                "and OSEmu) in your resources folder now, so that games start without "
+                "downloading.",
+                wrap=True,
+                text_color=secondary_text,
+            ).fill()
+        self.message = Label("", wrap=True).fill()
+        self.message.set_hidden(True)
+        self.on(self.settings.changed, self._setting_changed)
+        self.window.on_destroy(self._cancel)
+        self._show_buttons()
+
+    def _items(self) -> list[Item]:
+        return [
+            Item(f"FS-UAE's default ({DEFAULT_WHDLOAD_VERSION})", data=""),
+            *(whdload_version_item(v) for v in self._listed()),
+        ]
+
+    def _listed(self) -> list[str]:
+        """The listed versions, newest first."""
+        return list(reversed(listed_versions(self.roots)))
+
+    def _not_kept(self, versions: list[str]) -> list[str]:
+        return versions_not_kept(versions, user_resources=self.user_resources, roots=self.roots)
+
+    def _chosen(self) -> str:
+        return self.settings.get(WHDLOAD_VERSION_SETTING) or DEFAULT_WHDLOAD_VERSION
+
+    def _setting_changed(self, key: str) -> None:
+        if key == WHDLOAD_VERSION_SETTING:
+            self._show_buttons()
+
+    def _show_buttons(self) -> None:
+        downloading = self._download is not None
+        self.buttons.set_hidden(downloading)
+        self.progress_box.set_hidden(not downloading)
+        needed = bool(self._to_download())
+        self.download_button.set_enabled(needed)
+        self.downloaded.set_hidden(needed)
+
+    def _to_download(self) -> list[str]:
+        if self.download_all.checked:
+            return self._not_kept(self._listed())
+        return self._not_kept([self._chosen()])
+
+    def _download_pressed(self) -> None:
+        self._start(self._to_download())
+
+    def _start(self, versions: list[str]) -> None:
+        if not versions or self._download is not None:
+            return
+        self.message.set_hidden(True)
+        self.progress_label.set_text("")
+        self.progress_bar.set_value(None)
+        self._download = VersionsDownload(
+            versions,
+            roots=self.roots,
+            download_root=self.user_resources,
+            on_progress=self._progressed,
+            on_finished=self._finished,
+        )
+        self._show_buttons()
+        self._download.start()
+
+    def _progressed(self, progress: VersionsProgress) -> None:
+        if self.is_destroyed():
+            return
+        verb = "Copying" if progress.copying else "Downloading"
+        text = f"{verb} {progress.archive}"
+        if progress.count > 1:
+            text += f" ({progress.index + 1} of {progress.count})"
+        self.progress_label.set_text(text)
+        self.progress_bar.set_value(progress.fraction)
+
+    def _finished(self, failed: list[tuple[str, str]], cancelled: bool) -> None:
+        if self.is_destroyed():
+            return
+        self._download = None
+        self.version.set_items(self._items())
+        self._show_buttons()
+        if failed:
+            versions = [version for version, _ in failed]
+            names = f"WHDLoad {versions[0]}"
+            if len(versions) > 3:
+                names = f"{len(versions)} WHDLoad versions"
+            elif len(versions) > 1:
+                names = "WHDLoad " + ", ".join(versions[:-1]) + " and " + versions[-1]
+            text = f"{names} could not be downloaded. {failed[0][1]}."
+            if len(failed) > 1:
+                text = (
+                    f"{names} could not be downloaded. {failed[0][0]}: {failed[0][1]}. "
+                    "The log file has the others."
+                )
+            self.message.set_text(text)
+        self.message.set_hidden(not failed)
+
+    def _cancel(self) -> None:
+        if self._download is not None:
+            self._download.cancel()
 
 
 # The directories the Folders page lists under the data directory, by their get_directories() keys
@@ -376,9 +695,9 @@ class DirectoriesPage(Page):
             "want to keep them.",
             wrap=True,
         ).fill()
-        Spacer(height=8)
+        section_space()
         # On lines of their own: a horizontal layout does not give wrapped text its height.
-        Heading("Data folder")
+        section_heading("Data folder")
         self.base_dir_label = Label(self.base_dir, wrap=True).fill()
         self.next_start_label = Label("", wrap=True).fill()
         self.source_label = Label(
@@ -401,7 +720,7 @@ class DirectoriesPage(Page):
             self.use_default_button = Button("Use default").on_activate(self._use_default)
         self._update_base_dir()
 
-        Spacer(height=16)
+        group_space()
         # The ROM search list's folders after the ROMs directory: Kickstarts, when it has it.
         kickstarts_dirs = self.window.rom_dirs[1:]
         paths = {**directories, "kickstarts_dir": kickstarts_dirs[0] if kickstarts_dirs else ""}
@@ -519,37 +838,38 @@ class CrashReportsPage(Page):
             "start, to help find the cause.",
             wrap=True,
         ).fill()
+        group_space()
         items = [
             Item("Ask", data=""),
             Item("Always", data=CrashReports.ALWAYS.value),
             Item("Never", data=CrashReports.NEVER.value),
         ]
-        self.crash_reports = SettingChoice(
-            self.settings,
-            CRASH_REPORTS_SETTING,
-            "Send crash reports:",
-            items,
-            label_width=CRASH_REPORTS_LABEL_WIDTH,
-            with_missing=with_crash_reports_value,
-        ).fill()
-        self.choice_note = Label(
-            "Ask asks after a crash; Always sends without asking; Never does not even keep a "
-            "report. A change from Never takes effect the next time FS-UAE starts.",
-            wrap=True,
-            text_color=secondary_text,
-        ).fill()
-        # Each check box with its note under it, closer than the page's rows.
-        Spacer(height=8)
-        with Widget().fill(), VerticalLayout(gap=4):
+        with setting_group():
+            self.crash_reports = SettingChoice(
+                self.settings,
+                CRASH_REPORTS_SETTING,
+                "Send crash reports:",
+                items,
+                label_width=CRASH_REPORTS_LABEL_WIDTH,
+                with_missing=with_crash_reports_value,
+            ).fill()
+            self.choice_note = Label(
+                "Ask asks after a crash; Always sends without asking; Never does not even keep a "
+                "report. A change from Never takes effect the next time FS-UAE starts.",
+                wrap=True,
+                text_color=secondary_text,
+            ).fill()
+        group_space()
+        with setting_group():
             self.include_log = SettingCheckBox(self.settings, INCLUDE_LOG_SETTING, INCLUDE_LOG_TEXT)
             Label(INCLUDE_LOG_NOTE, wrap=True, text_color=secondary_text).fill()
-        Spacer(height=8)
-        with Widget().fill(), VerticalLayout(gap=4):
+        group_space()
+        with setting_group():
             self.include_memory_dump = SettingCheckBox(
                 self.settings, INCLUDE_MEMORY_DUMP_SETTING, INCLUDE_MEMORY_DUMP_TEXT
             )
             Label(INCLUDE_MEMORY_DUMP_NOTE, wrap=True, text_color=secondary_text).fill()
-        Spacer(height=8)
+        group_space()
         with HorizontalLayout(gap=8):
             self.show_folder_button = Button("Show crash reports folder").on_activate(
                 self._show_folder
@@ -609,6 +929,7 @@ class AdvancedPage(Page):
             "when you press Return or leave its field; an empty value removes the setting.",
             wrap=True,
         ).fill()
+        group_space()
         self.rows_box = Widget().fill()
         with self.rows_box:
             VerticalLayout(gap=8)
@@ -685,7 +1006,7 @@ def page_classes(*, reporting: bool) -> tuple[type[Page], ...]:
     """The settings window's pages, in the sidebar's order: the Crash reports page only in a build
     that reports crashes."""
     crash_reports: tuple[type[Page], ...] = (CrashReportsPage,) if reporting else ()
-    return (AppearancePage, MidiPage, DirectoriesPage, *crash_reports, AdvancedPage)
+    return (AppearancePage, MidiPage, WHDLoadPage, DirectoriesPage, *crash_reports, AdvancedPage)
 
 
 def shown_elsewhere_keys(pages: Sequence[type[Page]]) -> frozenset[str]:
@@ -711,6 +1032,7 @@ class SettingsWindow(WorkspaceWindow):
                 midi_devices,
                 fsemu.get_screenshots_dir,
                 rom_dirs=paths.rom_dirs,
+                resource_roots=paths.resource_roots,
                 reporting=is_reporting_build(),
                 crash_reports_dir=paths.crash_reports_dir,
             )
@@ -731,13 +1053,15 @@ class SettingsWindow(WorkspaceWindow):
         screenshots_dir: Callable[[], str] = lambda: "",
         *,
         rom_dirs: Sequence[str] = (),
+        resource_roots: Callable[[], Sequence[Path]] = lambda: [],
         reporting: bool = False,
         crash_reports_dir: str = "",
     ) -> None:
         """midi_devices: the host's MIDI devices; list_midi_devices lists them again (Refresh
         devices), and without it they stay as they are. directories and rom_dirs: the directories
         and the ROM search list resolved at startup (PathService.directories and rom_dirs);
-        screenshots_dir gives where screenshots go. reporting: whether this build reports crashes
+        screenshots_dir gives where screenshots go; resource_roots gives the resource roots (the
+        WHDLoad versions found in them). reporting: whether this build reports crashes
         (which keeps them in crash_reports_dir), and so has the Crash reports page."""
         self.settings = settings
         self.reporting = reporting
@@ -748,6 +1072,7 @@ class SettingsWindow(WorkspaceWindow):
         self.directories = directories
         self.rom_dirs = list(rom_dirs)
         self.screenshots_dir = screenshots_dir
+        self.resource_roots = resource_roots
         self._list_midi_devices = list_midi_devices
         super().__init__("Settings", size=WINDOW_SIZE)
         self.style.background_color = content_background

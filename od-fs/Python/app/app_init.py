@@ -40,7 +40,7 @@ from fsuae.services.reportservice import ReportService
 from fsuae.services.settingsservice import SettingsService
 from fsuae.shader import SessionShader
 from fsuae.uaeconfigservice import UAEConfigService
-from fsuae.whdload.downloads import remove_old_partial_downloads
+from fsuae.whdload.downloads import cancel_downloads_at_exit, remove_old_partial_downloads
 from fsuae.workspace import init_fsuae_workspace
 from fsuae_plugin import _uihost
 
@@ -73,6 +73,11 @@ def on_exit() -> None:
     import _fsapp  # type: ignore
 
     _fsapp.quit()  # type: ignore
+
+
+def finish_at_exit() -> None:
+    launches.finish_at_exit()
+    cancel_downloads_at_exit()
 
 
 def app_init() -> None:
@@ -127,7 +132,9 @@ def app_init() -> None:
     # did not stop in time); a launch being prepared (or set aside) finishes once its preparing work
     # has ended, waited for up to launches.STOP_TIMEOUT. When the emulation did not stop, it is not
     # called, and the sweep of stale run directories at the next start removes what is left.
-    _fsuae_main.set_exit_handler(launches.finish_at_exit)
+    # The Settings window's downloads of WHDLoad versions are cancelled, and waited for a moment,
+    # so that they remove their partial files.
+    _fsuae_main.set_exit_handler(finish_at_exit)
     # UaeService?
     services.uae_config = UAEConfigService(services.event, services.alerts).set_instance()
     # DeviceService? Maybe to generic

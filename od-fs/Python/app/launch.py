@@ -67,12 +67,14 @@ from fsuae.startconfig import restart_with_options
 from fsuae.whdload.downloads import support_downloads
 from fsuae.whdload.runpreparation import (
     DEFAULT_WHDLOAD_VERSION,
+    NO_PREFS,
     VOLUME_NAME,
     DamagedArchiveError,
     KickstartMissingError,
     NotAWHDLoadArchiveError,
     SlaveNotFoundError,
     SupportFilesError,
+    WHDLoadPrefs,
     WHDLoadRunError,
     WHDLoadVersionMissingError,
     detect_whdload_arguments,
@@ -87,6 +89,7 @@ from uae.config.mediamap import MediaMap
 from uae.config.roms import AROS, missing_model_rom, with_model_roms
 from uae.config.root import configuration_base_directory, is_uae_file, other_programs_locations
 from uae.config.settings import (
+    WHDLOAD_VERSION_SETTING,
     HardDrive,
     MidiDefaults,
     PortDevice,
@@ -94,6 +97,7 @@ from uae.config.settings import (
     WHDLoadVersion,
     resolve_midi_options,
     whdload_configuration,
+    whdload_prefs_settings,
     whdload_preload,
 )
 
@@ -636,7 +640,10 @@ def _planned_options(
         whdload_args = WHDLoadArguments().get(config)
         if whdload_args:
             with _start_errors(_whdload_start_error(hard_drive, services.path.kickstart_dir)):
-                version = whdload_version_in_effect(WHDLoadVersion().get(config))
+                version = whdload_version_in_effect(
+                    WHDLoadVersion().get(config),
+                    SettingsService.instance().get(WHDLOAD_VERSION_SETTING),
+                )
             fetch, support_table = support_downloads()
             jobs.append(
                 WHDLoadDriveJob(
@@ -644,6 +651,7 @@ def _planned_options(
                     whdload_args,
                     version,
                     preload=whdload_preload(SettingsService.instance()),
+                    prefs=WHDLoadPrefs(*whdload_prefs_settings(SettingsService.instance())),
                     roms=list(services.rom.roms),
                     folders=LaunchFolders.of(services.path),
                     fetch=fetch,
@@ -823,6 +831,7 @@ class WHDLoadDriveJob:
     arguments: str
     version: str = DEFAULT_WHDLOAD_VERSION
     preload: bool = True
+    prefs: WHDLoadPrefs = NO_PREFS
     roms: list[ROM] = field(default_factory=list)
     folders: LaunchFolders = LaunchFolders()
     fetch: Fetch | None = None
@@ -842,6 +851,7 @@ class WHDLoadDriveJob:
                 roots,
                 self.arguments,
                 preload=self.preload,
+                prefs=self.prefs,
                 whdload_version=self.version,
                 support_table=self.support_table,
                 checkpoints=_checkpoints(launch, f"Unpacking {os.path.basename(self.archive)}"),
@@ -920,10 +930,15 @@ def whdload_error_message(
             f"Add the ROM to {kickstart_dir} and start FS-UAE again.",
         )
     if isinstance(error, WHDLoadVersionMissingError):
+        where = (
+            "the WHDLoad page of the Settings window"
+            if error.from_setting
+            else "the configuration's Hard drives page"
+        )
         return (
             "Not a WHDLoad version",
             f"{name} is set to run with WHDLoad {error.version}, which is not a WHDLoad version. "
-            "Choose another version in the configuration's Hard drives page.",
+            f"Choose another version in {where}.",
         )
     if isinstance(error, SupportFilesError) and isinstance(error.error, SupportArchiveMissing):
         missing = error.error

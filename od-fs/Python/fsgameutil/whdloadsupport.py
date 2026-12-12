@@ -80,6 +80,10 @@ class SupportTable:
     mirror_url: str = MIRROR_URL
     whdload_current_url: str = WHDLOAD_CURRENT_URL
     whdload_old_url: str = WHDLOAD_OLD_URL
+    # The versions offered to choose from (`listed_versions`): this one and the newer ones, and
+    # `also_listed`.
+    listed_from: str = "0.0"
+    also_listed: tuple[str, ...] = ()
 
 
 def _xpk_library(name: str, sha1: str) -> SupportFile:
@@ -164,6 +168,9 @@ DEFAULT_TABLE = SupportTable(
         WHDLoadVersion("20.0", "WHDLoad_20.0_usr.lzx", "c3ecdaf43cc554026c8ef1c440a08c81144f810b"),
         WHDLoadVersion("20.1", "WHDLoad_20.1_usr.lzx", "72a7099df38d6decef6d7daab8f06fe8ab438d1f"),
     ),
+    # The versions FS-UAE Launcher had (10.0, 13.0, and 16.0 to 18.5), and every newer one.
+    listed_from="16.0",
+    also_listed=("10.0", "13.0"),
     archives=(
         SupportArchive(
             "skick346.lha",
@@ -279,18 +286,39 @@ class DownloadProgress:
     total: int | None
 
 
+def is_version(text: str) -> bool:
+    """Whether the text is a WHDLoad version (`<major>.<minor>`, such as 19.2)."""
+    return _VERSION.match(text) is not None
+
+
 def known_versions(*, table: SupportTable = DEFAULT_TABLE) -> list[str]:
     """The WHDLoad versions in the table, oldest first."""
     return [version.version for version in table.versions]
 
 
-def found_versions(roots: Sequence[Path], *, table: SupportTable = DEFAULT_TABLE) -> list[str]:
-    """The known WHDLoad versions and those of the WHDLoad release archives in the resource roots,
-    oldest first."""
-    versions = set(known_versions(table=table))
+def listed_versions(roots: Sequence[Path], *, table: SupportTable = DEFAULT_TABLE) -> list[str]:
+    """The WHDLoad versions offered to choose from, oldest first: the table's listed ones (see
+    `SupportTable.listed_from`) and those of the WHDLoad release archives in the resource roots.
+    The table's other versions are still found and downloaded when something asks for them."""
+    first = _version_key(table.listed_from)
+    also = {_version_key(version) for version in table.also_listed}
+    versions = {
+        version
+        for version in known_versions(table=table)
+        if _version_key(version) >= first or _version_key(version) in also
+    }
     for match in _release_archives_found(roots):
         versions.add(f"{int(match.group(1))}.{match.group(2)}")
     return sorted(versions, key=_version_key)
+
+
+def release_archive_found(
+    version: str, *, roots: Sequence[Path], table: SupportTable = DEFAULT_TABLE
+) -> bool:
+    """Whether the WHDLoad release archive of this version is in the resource roots (so that a
+    launch with it need not download it)."""
+    archive = _release_archive(version, roots, table)
+    return find_resource(roots, f"{RESOURCE_DIR}/{archive.name}") is not None
 
 
 def support_archives(

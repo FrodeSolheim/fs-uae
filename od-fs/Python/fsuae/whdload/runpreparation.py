@@ -166,6 +166,27 @@ class KickstartROM(Protocol):
 
 
 @dataclass(frozen=True)
+class WHDLoadPrefs:
+    """WHDLoad's options written to S/WHDLoad.prefs after the commented template (None and False:
+    not written). The delays are in 1/50 s, -1 for a Start button in the splash window."""
+
+    button_wait: bool = False
+    splash_delay: int | None = None
+    config_delay: int | None = None
+
+    def lines(self) -> list[str]:
+        lines = ["ButtonWait"] if self.button_wait else []
+        if self.splash_delay is not None:
+            lines.append(f"SplashDelay={self.splash_delay}")
+        if self.config_delay is not None:
+            lines.append(f"ConfigDelay={self.config_delay}")
+        return lines
+
+
+NO_PREFS = WHDLoadPrefs()
+
+
+@dataclass(frozen=True)
 class WHDLoadRun:
     """The result of preparing a run."""
 
@@ -225,11 +246,13 @@ class SlaveNotFoundError(WHDLoadRunError):
 
 
 class WHDLoadVersionMissingError(WHDLoadRunError):
-    """The WHDLoad version the configuration chooses is not one FS-UAE has."""
+    """The WHDLoad version the configuration chooses (or with `from_setting`, the global setting)
+    is not a WHDLoad version."""
 
-    def __init__(self, version: str) -> None:
+    def __init__(self, version: str, *, from_setting: bool = False) -> None:
         super().__init__(f"WHDLoad {version} is not available")
         self.version = version
+        self.from_setting = from_setting
 
 
 class SupportFilesError(WHDLoadRunError):
@@ -280,13 +303,14 @@ def prepare_whdload_run(
     return WHDLoadRun(hard_drive_dir=drive.hard_drive_dir, config=config, slave=drive.slave)
 
 
-def whdload_version_in_effect(version: str) -> str:
-    """The WHDLoad version a run with the configuration's version uses: `version`, or
-    DEFAULT_WHDLOAD_VERSION for "". Raises `WHDLoadVersionMissingError` for what is not a
-    version."""
-    version = version or DEFAULT_WHDLOAD_VERSION
+def whdload_version_in_effect(version: str, default: str = "") -> str:
+    """The WHDLoad version a run uses: the configuration's `version`, else the user's `default`
+    (the global setting), else DEFAULT_WHDLOAD_VERSION. Raises `WHDLoadVersionMissingError` for
+    what is not a version."""
+    from_setting = not version and bool(default)
+    version = version or default or DEFAULT_WHDLOAD_VERSION
     if not _WHDLOAD_VERSION.match(version):
-        raise WHDLoadVersionMissingError(version)
+        raise WHDLoadVersionMissingError(version, from_setting=from_setting)
     return version
 
 
@@ -301,6 +325,7 @@ def prepare_whdload_drive(
     whdload_version: str = "",
     support_table: SupportTable = DEFAULT_TABLE,
     checkpoints: Checkpoints = NO_CHECKPOINTS,
+    prefs: WHDLoadPrefs = NO_PREFS,
 ) -> WHDLoadDrive:
     """Prepare the hard drive of a WHDLoad run, for a configuration that gives the rest (the model
     and its Kickstart): as `prepare_whdload_run`, without its configuration, and so without
@@ -316,7 +341,8 @@ def prepare_whdload_drive(
     `whdload_version` is the WHDLoad version to install ("" for DEFAULT_WHDLOAD_VERSION); what is
     not a version raises `WHDLoadVersionMissingError`, and a version whose WHDLoad release archive
     is not in the resource roots `SupportFilesError`, before anything is written. The support
-    archives are those of `support_table` (fsgameutil.whdloadsupport's).
+    archives are those of `support_table` (fsgameutil.whdloadsupport's). `prefs` are the options
+    S/WHDLoad.prefs sets.
 
     A checkpoint is reached before each file or directory is written; a cancel there is passed on,
     with nothing written left behind."""
@@ -331,6 +357,7 @@ def prepare_whdload_drive(
         whdload_version,
         support_table,
         checkpoints,
+        prefs,
     )
     return drive
 
@@ -364,6 +391,7 @@ def _prepare(
     whdload_version: str = "",
     support_table: SupportTable = DEFAULT_TABLE,
     checkpoints: Checkpoints = NO_CHECKPOINTS,
+    prefs: WHDLoadPrefs = NO_PREFS,
 ) -> tuple[WHDLoadDrive, str | None]:
     """The hard drive, and the path of `kickstart` (looked up before anything is written)."""
     logger.info("Preparing WHDLoad run of %s in %s", archive_path, run_dir)
@@ -405,7 +433,7 @@ def _prepare(
                 # Decrypted, when the ROM is an encrypted Amiga Forever ROM: WHDLoad reads it as
                 # it is.
                 drive.write_file(f"Devs/Kickstarts/{name}", read_rom(rom_path))
-            drive.write_file("S/WHDLoad.prefs", _whdload_prefs())
+            drive.write_file("S/WHDLoad.prefs", _whdload_prefs(prefs))
             startup_sequence = _startup_sequence(
                 drive.amiga_dir(choice.directory), choice.arguments
             )
@@ -856,8 +884,9 @@ def _quote_tool_type(tool_type: str) -> str:
     return f'{key}="{value}"' if sep else f'"{tool_type}"'
 
 
-def _whdload_prefs() -> bytes:
-    return DEFAULT_WHDLOAD_PREFS.replace("\n", "\r\n").encode("ISO-8859-1")
+def _whdload_prefs(prefs: WHDLoadPrefs) -> bytes:
+    text = DEFAULT_WHDLOAD_PREFS + "".join(f"{line}\n" for line in prefs.lines())
+    return text.replace("\n", "\r\n").encode("ISO-8859-1")
 
 
 def _startup_sequence(directory: str, arguments: list[str]) -> bytes:

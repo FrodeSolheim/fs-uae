@@ -2789,7 +2789,7 @@ bool alloc_expansion_bank(addrbank *bank, struct autoconfig_info *aci)
 void free_expansion_bank(addrbank *bank)
 {
 	mapped_free(bank);
-	bank->start = NULL;
+	bank->start = 0;
 	bank->reserved_size = 0;
 }
 
@@ -5122,7 +5122,7 @@ static bool xsurf_init_common(struct autoconfig_info *aci)
 
 static void fastlane_memory_callback(struct romconfig *rc, uae_u8 *ac, int size)
 {
-	struct zfile *z = read_device_from_romconfig(rc, NULL);
+	struct zfile *z = read_device_from_romconfig(rc, 0);
 	if (z) {
 		// load autoconfig data from rom file
 		uae_u8 act[16] = { 0 };
@@ -5634,6 +5634,12 @@ const struct expansionromtype expansionroms[] = {
 		false, EXPANSIONTYPE_SCSI,
 		0, 0, 0, false, NULL,
 		true, 0, a4091_settings
+	},
+	{
+		_T("a4092"), _T("A4092"), _T("SCSI.me"),
+		NULL, ncr710_a4092_autoconfig_init, NULL, a4092_add_scsi_unit, ROMTYPE_A4092, 0, 0, BOARD_AUTOCONFIG_Z3, false,
+		NULL, 0,
+		false, EXPANSIONTYPE_SCSI
 	},
 #endif
 	{
@@ -6860,7 +6866,7 @@ static const struct cpuboardsubtype macrosystem_sub[] = {
 	{
 		_T("Falcon 040"),
 		_T("Falcon040"),
-		ROMTYPE_CB_FALCON40, 0,
+		ROMTYPE_CB_FALCON40, 0, 4,
 		NULL, 0,
 		0,
 		128 * 1024 * 1024,
@@ -7027,7 +7033,7 @@ static const struct cpuboardsubtype hardital_sub[] = {
 	{
 		_T("TQM"),
 		_T("tqm"),
-		ROMTYPE_CB_TQM, 0,
+		ROMTYPE_CB_TQM, 0, 3,
 		NULL, 0,
 		BOARD_MEMORY_HIGHMEM,
 		128 * 1024 * 1024,
@@ -7334,7 +7340,7 @@ const struct cpuboardtype cpuboards[] = {
 		harms_sub, 0
 	},
 	{
-		NULL
+		0
 	}
 };
 

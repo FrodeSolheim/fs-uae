@@ -405,6 +405,7 @@ fs_uae_LDADD += libuae.a
 libuae_a_SOURCES = \
 	a2065.cpp \
 	a2091.cpp \
+	a4092.cpp \
 	akiko.cpp \
 	amax.cpp \
 	ar.cpp \
@@ -474,6 +475,7 @@ libuae_a_SOURCES = \
 	identify.cpp \
 	include/a2065.h \
 	include/a2091.h \
+	include/a4092.h \
 	include/akiko.h \
 	include/amax.h \
 	include/ar.h \
@@ -804,6 +806,7 @@ libuae_a_SOURCES = \
 	scp.cpp \
 	scsi.cpp \
 	scsiemul.cpp \
+	scsinet.cpp \
 	scsitape.cpp \
 	segtracker.cpp \
 	serial.cpp \
@@ -2674,6 +2677,7 @@ EXTRA_DIST += \
 	od-fs/Python/app/mainwindowtitlebar.py \
 	od-fs/Python/app/map_ports.py \
 	od-fs/Python/app/menus.py \
+	od-fs/Python/app/preparingpanel.py \
 	od-fs/Python/app/sessionwindow.py \
 	od-fs/Python/app/startzoom.py \
 	od-fs/Python/app/startzoomplan.py \
@@ -2756,6 +2760,7 @@ EXTRA_DIST += \
 	od-fs/Python/fsgui/menustrip.py \
 	od-fs/Python/fsgui/parentstack.py \
 	od-fs/Python/fsgui/path.py \
+	od-fs/Python/fsgui/progressbar.py \
 	od-fs/Python/fsgui/reactive.py \
 	od-fs/Python/fsgui/resources.py \
 	od-fs/Python/fsgui/scale.py \
@@ -2792,6 +2797,7 @@ EXTRA_DIST += \
 	od-fs/Python/fsuae/alertservice.py \
 	od-fs/Python/fsuae/amigacontext.py \
 	od-fs/Python/fsuae/capsimgwarning.py \
+	od-fs/Python/fsuae/checkpoints.py \
 	od-fs/Python/fsuae/config/__init__.py \
 	od-fs/Python/fsuae/configbottombar.py \
 	od-fs/Python/fsuae/configrows.py \
@@ -2888,6 +2894,7 @@ EXTRA_DIST += \
 	od-fs/Python/fsuae/uaeconfigservice.py \
 	od-fs/Python/fsuae/whdload/__init__.py \
 	od-fs/Python/fsuae/whdload/amigaicon.py \
+	od-fs/Python/fsuae/whdload/downloads.py \
 	od-fs/Python/fsuae/whdload/runpreparation.py \
 	od-fs/Python/fsuae/workspace/__init__.py \
 	od-fs/Python/fsuae/workspace/backdropicon.py \

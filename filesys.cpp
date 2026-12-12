@@ -641,6 +641,12 @@ int get_filesys_unitconfig (struct uae_prefs *p, int index, struct mountedinfo *
 	memset (mi, 0, sizeof (struct mountedinfo));
 	memset (&uitmp, 0, sizeof uitmp);
 	_tcscpy(mi->rootdir, uci->ci.rootdir);
+	if (uci->ci.type == UAEDEV_NET) {
+		mi->size = -1;
+		mi->ismounted = true;
+		mi->ismedia = true;
+		return FILESYS_NET;
+	}
 	if (!ui) {
 		ui = &uitmp;
 		if (uci->ci.type == UAEDEV_DIR) {
@@ -1251,6 +1257,9 @@ static void allocuci (struct uae_prefs *p, int nr, int idx)
 
 static const TCHAR *getunittype(struct uaedev_config_info *uci)
 {
+	if (uci->type == UAEDEV_NET) {
+		return _T("NET");
+	}
 	return uci->type == UAEDEV_CD ? _T("CD") : (uci->type == UAEDEV_TAPE ? _T("TAPE") : _T("HD"));
 }
 

@@ -2,7 +2,7 @@
 
 Information about FS-UAE 5 – currently in development.
 
-**TL;DR; You can use FS-UAE 5 right now if you want to enjoy mostly floppy-based content and don’t need a lot of configurability.**
+**TL;DR; You can use FS-UAE 5 right now if you want to enjoy mostly floppy-based content, WHDLoad games or Amiga Forever’s floppy titles, and don’t need a lot of configurability.**
 
 It is currently **not** a drop-in replacement for FS-UAE 3 (or 4) due to missing features. But please read on for more detailed status, and to get an idea of the plans ahead.
 
@@ -20,17 +20,17 @@ Basic functionality is implemented (basic audio/video output, basic input), and 
 
 You can now – finally – freely insert any floppy image while the emulation is running via native file browsing dialogs. This has possibly been the most requested feature. Additionally, floppy images are now writable by default.
 
-FS-UAE 3.x/4.x options are not supported yet (no command line arguments, no .fs-uae config files). So while FS-UAE 4 could work as a drop-in replacement for FS-UAE 3 in most cases, FS-UAE 5 cannot yet be used that way!
+FS-UAE 3.x/4.x options are not supported yet (no command line arguments, no .fs-uae config files), and configurations cannot be saved yet. So while FS-UAE 4 could work as a drop-in replacement for FS-UAE 3 in most cases, FS-UAE 5 cannot yet be used that way!
 
-Ironically, FS-UAE can now already load .uae config files (if given as a single command line parameter), but please note that some options are blacklisted because they will not work in FS-UAE (yet?) – examples are gfx_* options – and some options may not have any effect. But the ones that are core emulation-related generally work.
+Ironically, FS-UAE can now already load .uae config files (given on the command line, dropped on the window or opened with the dock's Open), but please note that some options are blacklisted because they will not work in FS-UAE (yet?) – examples are gfx_* options – and some options may not have any effect. But the ones that are core emulation-related generally work.
 
 ## User interface
 
-Basic mouse/keyboard GUI via F12 is implemented. Strictly speaking, it's just mouse right now: the UI windows get keys and gamepad input, but no widget acts on them yet.
+Basic mouse/keyboard GUI via F12 is implemented: a dock, configuration windows, a session window and a Settings window. They can be used with the mouse, the keyboard and gamepads (see below).
 
 Keys reach the Amiga only while it has the keyboard focus. While a UI window (the configuration window or the F12 session window) has focus, typing does not reach the Amiga; clicking on the Amiga or closing the window gives the keys back.
 
-Shortcuts (Mod is Alt, or Cmd on macOS) never reach the Amiga: F11 or Mod+F (fullscreen), F12 (the UI's windows, the dock and the session window along the bottom), Mod+B (the session window), Mod+D (the dock), Mod+G (mouse grab), Mod+Q (quit), Mod+P (pause), Mod+S (integer scaling), Mod+K (auto-crop), Mod+O (performance graph) and Mod+T (a clock demo window). Neither does the Left Alt (or Left Cmd) key itself, nor any key pressed while it is held. Other keys, such as F10, go only to the Amiga.
+Shortcuts (Mod is Alt, or Cmd on macOS) never reach the Amiga: F11 or Mod+F (fullscreen), F12 (the UI's windows, the dock and the session window along the bottom), Mod+B (the session window), Mod+D (the dock), Mod+G (mouse grab), Mod+Q (quit), Mod+P (pause), Mod+S (integer scaling), Mod+K (auto-crop) and Mod+O (performance graph). Neither does the Left Alt (or Left Cmd) key itself, nor any key pressed while it is held. Other keys, such as F10, go only to the Amiga.
 
 On high-DPI screens the user interface follows the desktop's display scale and the Amiga picture is drawn in device pixels ([High-DPI support](High-DPI%20support.md)).
 
@@ -46,15 +46,15 @@ Video output is working, but with limited configurability. FS-UAE currently only
 
 A few additional features have preliminary implementation (with Cmd instead of Alt on macOS): Alt+K toggles auto-crop, Alt+S toggles integer scaling mode, Alt+P toggles pause, and Alt+O (or `fs.performance_gui=sidebars` or `fs.performance_gui=detailed` in the config) toggles the detailed performance graph ([how to read it](Performance%20graphs.md)).
 
-Adaptive sync (G-Sync/FreeSync) probably works fine. Classic v-sync is not implemented yet.
+Adaptive sync (G-Sync/FreeSync) probably works fine. With v-sync, each frame is planned from a predicted vertical blank of the display (using presentation feedback on Wayland and X11), and the emulation is paced line by line, with input read at every scanline.
 
 RetroArch's GLSL shader presets (`.glslp`), such as libretro's CRT shaders, can be put on the picture with the `fs.shader` key in a `.uae` configuration ([Shaders](Shaders.md)); there is no setting for them in the UI yet.
 
-Audio output is working, but with limited configurability. UAE options for specifying stereo separation works. FS-UAE decides frequency and output device (using OS default device) by itself. Adaptive buffer management currently disabled. Buffer overruns, under-runs and increased audio lag might occur until this is re-added.
+Audio output is working, but with limited configurability. UAE options for specifying stereo separation works. FS-UAE decides frequency and output device (using OS default device) by itself. Paula runs at the audio device's own rate, with a small rate adjustment that keeps the audio buffer at its target level.
 
 Keyboard input works, but is not configurable (no custom key mapping, no shortcut rebinding).
 
-Joystick: Cursor keys/right ctrl or alt, right shift emulates joystick, or real gamepads can be used. Not configurable except for choosing input devices in the UI.
+Joystick: Cursor keys/right ctrl or alt, right shift emulates joystick, or real gamepads can be used. Not configurable except for choosing input devices in the UI. SDL's own game controller mappings are used.
 
 Gamepads are hot pluggable and should in most cases be recognised / auto-configured. If not, there is not yet any UI to configure the gamepad.
 
@@ -64,15 +64,25 @@ Net play is not implemented yet.
 
 # Emulation features
 
-FS-UAE is now built on top of the latest emulation code from WinUAE 6.0.1. Stock Amiga emulation is generally working.
+FS-UAE is now built on top of the latest emulation code from WinUAE 6.0.3 (and the later upstream changes). Stock Amiga emulation is generally working.
 
-Floppy support: Working (ADF, IPF, DMS – ADZ?). Currently working as in WinUAE – writable adf file as default (no custom overlay functionality).
+Floppy support: Working (ADF, ADZ, DMS, and IPF with the CAPSImg plugin). Currently working as in WinUAE – writable adf file as default (no custom overlay functionality).
 
 HDF images: Not extensively tested, but seems to work. There is no UI to configure .hdf yet, so only way right now is via .uae config file.
 
-JIT is not working right now. Also, A4000 quickstart is not working due to it trying to enable JIT by default.
+WHDLoad games: a WHDLoad archive (.lha, .lzx, .zip) can be run directly (`fs-uae Game.lha`, or dropped on the window). FS-UAE prepares a run directory with WHDLoad and a configuration for it. WHDLoad 19.2 comes with FS-UAE, and other WHDLoad versions are downloaded when a game asks for them.
 
-RTG / UAGFX / Picasso96: Almost certainly not working at the moment.
+Amiga Forever: its RP9 floppy titles can be opened, with the model, Kickstart, memory and drives the title asks for. Titles with other media than floppies are not supported yet.
+
+MT-32 / CM-32L emulation is built in (with your own MT-32 ROMs), and MIDI output can be chosen per configuration.
+
+JIT: Working on x86-64, and on ARM64 (Linux, and macOS on Apple silicon).
+
+RTG / UAGFX / Picasso96: Basic output works, and the graphics cards are available. The RTG mouse pointer (Picasso96's hardware sprite) is not drawn.
+
+PPC emulation: Working with the QEMU-UAE plugin (the AmigaOS 4.1 Final Edition install CD boots on a CyberStorm PPC).
+
+A2065 emulation (with slirp) and bsdsocket.library emulation (WinUAE's Unix implementation) are available.
 
 CDTV/CD32/AmigaCD works:
 - Also, CHD support has been added (tested)!
@@ -81,14 +91,11 @@ CDTV/CD32/AmigaCD works:
 Other / more advanced features may or may not work at this point. Many of them probably does not work:
 - Directory hard drives
 - Clipboard sharing
-- bsdsocket.library emulation
-- A2065 emulation (Slirp)
-- PPC emulation
 - Etc.
 
 ## Under the hood
 
-FS-UAE is now built with SDL3 which works even better than SDL2 on modern operating systems, and it is easier now to get features like native file dialogs.
+FS-UAE is now built with SDL3 which works even better than SDL2 on modern operating systems, and it is easier now to get features like native file dialogs. The window's contents are drawn with OpenGL 2.1.
 
 The code repository layout and organisation has been altered to better match WinUAE’s code repository, to make it easier to merge and compare changes.
 
@@ -126,6 +133,6 @@ Minimum requirements for the builds from [fs-uae.net](https://fs-uae.net/alpha):
 - macOS versions (ARM64 and x86-64) are built for macOS 10.13 and higher (not tested on macOS 10.13, but presumed to work).
 - Linux standalone versions (x86-64 + ARM64) are built on Ubuntu 24.04, and should work on all Linux distributions with glibc 2.39 or newer.
 
-How the builds are made, and what their versions mean, is described in [Development/Distributions.md](Development/Distributions.md) and [Development/Versions.md](Development/Builds%20and%20versioning.md).
+How the builds are made, and what their versions mean, is described in [Development/Distributions.md](Development/Distributions.md) and [Development/Builds and versioning.md](Development/Builds%20and%20versioning.md).
 
-The Linux distro-specific versions on openSUSE build service are being built for Debian 13, Ubuntu 25.05, Fedora 41, Fedora 42 and openSUSE Leap 16.0 (older releases of these distributions lack some libraries).
+The Linux distro-specific versions on openSUSE build service are being built for Debian 13, Ubuntu 25.04, Fedora 41, Fedora 42 and openSUSE Leap 16.0 (older releases of these distributions lack some libraries). Packages are only built for releases that are still supported.

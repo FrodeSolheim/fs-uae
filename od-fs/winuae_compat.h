@@ -67,6 +67,7 @@ extern int _daylight;
 // Names used by (newer) shared WinUAE code which od-unix/tchar.h and
 // od-unix/sysconfig.h provide in the upstream unix port.
 #define _tfopen fopen
+#define _tunlink unlink
 #define _stricmp strcasecmp
 #define _strnicmp strncasecmp
 #define swscanf_s sscanf

@@ -421,6 +421,9 @@
     <ClCompile Include="..\..\native2amiga.cpp">
       <Filter>common</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\a4092.cpp">
+      <Filter>common</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\ncr_scsi.cpp">
       <Filter>common</Filter>
     </ClCompile>
@@ -642,6 +645,9 @@
     </ClCompile>
     <ClCompile Include="..\..\archivers\chd\flac.cpp">
       <Filter>unpackers\chd</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\scsinet.cpp">
+      <Filter>common</Filter>
     </ClCompile>
     <ClCompile Include="..\..\scsitape.cpp">
       <Filter>common</Filter>

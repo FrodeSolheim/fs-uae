@@ -13,8 +13,9 @@ artifact of a run: a directory per artifact, named for the artifact. The release
   FS-UAE_<version>_<triplet>_symbols.tar.xz (the debug symbols of FS-UAE's executable, made next to
   the dist), from the artifact of the same name;
 - the source tarball, fs-uae-<version>.tar.gz (make dist names it for the version configure has,
-  which for a tag is the dist version too), from the artifact named "source"
-  (.github/workflows/source.yml).
+  which is the dist version too), from the artifact named "source" (.github/workflows/source.yml);
+- the files the OBS package is built from besides the tarball, fs-uae-5.spec, fs-uae-5.dsc and
+  debian.tar.xz, from the artifact named "obs" (obs/obs-files.sh).
 
 They are copied to the output directory (which must not exist or be empty), with SHA256SUMS, in the
 format sha256sum -c takes, with bare file names. Other artifacts are left out: the x86_64 macOS
@@ -23,9 +24,10 @@ jobs. A missing release file is an error, so that a release never lacks a platfo
 
 With --dev, the files are those of the dev pre-release, which every push to main replaces: the
 archives under names without the version, FS-UAE_dev_<triplet>.<extension>, so that links to them
-always give the latest build, and no source tarball or symbols archives (see dev_release.py; the
-symbols of dev builds are kept as the workflow run's artifacts). SHA256SUMS then starts
-with a comment line, "# FS-UAE <version>", which sha256sum -c skips.
+always give the latest build, and no symbols archives (see dev_release.py; the symbols of dev
+builds are kept as the workflow run's artifacts). The source tarball keeps its name, which the
+spec's Source0 names, and the OBS files have no version in theirs. SHA256SUMS then starts with a
+comment line, "# FS-UAE <version>", which sha256sum -c skips.
 
 Used by the release and dev pre-release jobs of the dist workflow; the version is the dist version
 (version.py).
@@ -57,6 +59,8 @@ SYMBOLS_TRIPLETS = [
     "x86_64-w64-mingw32",
 ]
 SOURCE_ARTIFACT = "source"
+OBS_ARTIFACT = "obs"
+OBS_FILES = ["fs-uae-5.spec", "fs-uae-5.dsc", "debian.tar.xz"]
 CHECKSUMS = "SHA256SUMS"
 # What the archives of the dev pre-release have in their names instead of the version.
 DEV_NAME = "dev"
@@ -84,8 +88,10 @@ def release_files(version: str, dev: bool = False) -> dict[str, tuple[str, str]]
         for triplet in SYMBOLS_TRIPLETS:
             symbols = f"FS-UAE_{version}_{triplet}{SYMBOLS_SUFFIX}"
             files[symbols] = (symbols, symbols)
-        tarball = f"fs-uae-{version}.tar.gz"
-        files[tarball] = (SOURCE_ARTIFACT, tarball)
+    tarball = f"fs-uae-{version}.tar.gz"
+    files[tarball] = (SOURCE_ARTIFACT, tarball)
+    for name in OBS_FILES:
+        files[name] = (OBS_ARTIFACT, name)
     return files
 
 
@@ -133,7 +139,7 @@ def main() -> int:
     parser.add_argument(
         "--dev",
         action="store_true",
-        help="the files of the dev pre-release: stable names, no source tarball",
+        help="the files of the dev pre-release: archives with stable names, no symbols",
     )
     parser.add_argument("artifacts_dir", type=Path, help="one directory per artifact")
     parser.add_argument("out_dir", type=Path, help="where the release files go")

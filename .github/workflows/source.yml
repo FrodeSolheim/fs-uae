@@ -1,8 +1,8 @@
 # The source tarball (make dist), which the OBS packages are built from: bootstrap, configure and
 # make distcheck on Ubuntu 24.04, as a developer there builds (od-fs/build/prepare, with SDL3 from
 # the SDL3 overlay, since Ubuntu 24.04 has no SDL3 packages). The tarball is kept as an artifact.
-# For v* tags, the dist workflow (dist.yml) runs this workflow as a job of its own and puts the
-# tarball in the draft release.
+# For v* tags and pushes to main, the dist workflow (dist.yml) runs this workflow as a job of its own
+# and puts the tarball in the draft release or the dev pre-release.
 #
 # Also runs locally with act (https://github.com/nektos/act), for example:
 #
@@ -11,12 +11,10 @@
 name: Source
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
-  # For v* tags, the dist workflow (dist.yml) runs this one, and releases the tarball.
+  # For v* tags and pushes to main, the dist workflow (dist.yml) runs this one.
   workflow_call:
 
 permissions:

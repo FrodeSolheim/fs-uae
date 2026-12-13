@@ -184,7 +184,7 @@ HELPER = "sentry-crash"
 # FS-UAE does not do, so the dists leave it out.
 WINDOWS_WER_MODULE = "sentry-wer.dll"
 
-# The Portable.ini that a user copies to make a portable directory (see README.txt). FS-UAE takes
+# The Portable.ini that a user copies to make a portable directory (see FS-UAE.txt). FS-UAE takes
 # any Portable.ini, whatever it holds.
 PORTABLE_INI = "Extras/Portable.ini"
 
@@ -555,7 +555,7 @@ def check_layout(dist: Dist) -> None:
         # The proxy at the top, which runs the real executable in Libs/<triplet>.
         executables.insert(0, "FS-UAE.exe")
     required_files = executables + [
-        "README.txt",
+        "FS-UAE.txt",
         PORTABLE_INI,
         f"{dist.python_dir}/FS-UAE.zip",
     ]
@@ -599,16 +599,16 @@ def check_helper(dist: Dist) -> None:
 
 
 def check_readme(dist: Dist) -> None:
-    """README.txt has Windows line endings (CRLF) on every line, as assemble.sh makes it with
+    """FS-UAE.txt has Windows line endings (CRLF) on every line, as assemble.sh makes it with
     unix2dos for every platform, and a macOS dist's has the macOS section."""
-    if "README.txt" not in dist.files:
+    if "FS-UAE.txt" not in dist.files:
         return  # Reported by check_layout
-    data = dist.read("README.txt")
+    data = dist.read("FS-UAE.txt")
     if data.count(b"\n") != data.count(b"\r\n"):
-        dist.fail("README.txt has lines that do not end with CRLF (unix2dos)")
+        dist.fail("FS-UAE.txt has lines that do not end with CRLF (unix2dos)")
     # On macOS, the portable directory cannot be the .dmg, and the README says what to do instead.
     if dist.os == MACOS and not re.search(rb"^### macOS\r?$", data, re.MULTILINE):
-        dist.fail("README.txt has no macOS section (### macOS)")
+        dist.fail("FS-UAE.txt has no macOS section (### macOS)")
 
 
 def check_portable_ini(dist: Dist) -> None:

@@ -14,12 +14,18 @@ The changes in each version of FS-UAE, newest first. From 5.0.8 on, the format i
 - The user resources folder, Resources in the data folder (on the Settings window's Folders page), for files FS-UAE uses that you add yourself. Plugins can bring a Resources folder too.
 
 ### Changed
+- The OBS packages are built from the source tarball of the GitHub release, which OBS fetches itself, with fs-uae-5.spec, fs-uae-5.dsc and debian.tar.xz made from it (od-fs/build/dist/obs/obs-files.sh, replacing obs.sh and deb-src.sh); every push to main updates home:FrodeSolheim:dev. The release and the dev pre-release have them.
+- The readme in the downloads is FS-UAE.txt (it was README.txt), named after the program as FS-UAE 3's FS-UAE-3.txt and FS-UAE Launcher's Launcher.txt, so that they can be unpacked into the same folder.
 
 - A choice's menu shows at most 12 items, below the choice where there is room, and scrolls the others into view with the mouse wheel, its scroll bar and the keys.
 - WHDLoad games run with WHDLoad 19.2 by default (it was 18.5), from the release archives as published: WHDLoad_19.2_usr.lzx from whdload.de, and skick346.lha, xpk_User.lha and jst.lha (OSEmu) from Aminet, bundled with FS-UAE and checked at every start. Every WHDLoad game gets the XPK libraries and OSEmu. A missing or damaged archive is an error that names the file and where to get it.
 - A configuration being started cannot be edited until it runs.
 - The scroll bar of a scrolling page (in the Settings, configuration and Alerts windows) can be dragged, and a click above or below its thumb scrolls a page; until now only the mouse wheel scrolled.
 - The base folder is now called the data folder, and the per-user folder that was called the data folder is now the default data folder, in the Settings window and the documentation, see "Folders" in od-fs/Docs. Nothing on disk changes, and base_dir (in Paths.ini), --base-dir and FS_UAE_BASE_DIR keep their names.
+
+### Fixed
+
+- FS-UAE builds with the system libslirp (`--with-libslirp=system`, as the OBS packages are made): it did not link, since the slirplog option set a variable only the builtin libslirp has. With the system library, slirplog needs libslirp 4.9 or newer.
 
 ## 5.0.8 - 2026-12-10
 

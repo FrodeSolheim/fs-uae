@@ -20,7 +20,7 @@ The date and time are one SemVer pre-release identifier, with a "T" between them
 so that the time can keep its leading zero (a numeric identifier may not have one, 0930) and the
 identifier is not a large number (some SemVer tools take numeric identifiers as 32-bit integers).
 Being of fixed width, it sorts in commit (date) order in SemVer, where alphanumeric identifiers
-compare as text, and in dpkg and RPM (the package version has "~" for "-", see obs/deb-src.sh),
+compare as text, and in dpkg and RPM (the package version has "~" for "-", see obs/obs-files.sh),
 which compare the digits on either side of the "T" as numbers; every development version sorts
 before its release (<version>), and after the earlier development versions <version>-dev.<count>
 (SemVer puts alphanumeric identifiers after numeric ones). The build metadata (+g<hash>) does not

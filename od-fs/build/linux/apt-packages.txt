@@ -20,7 +20,7 @@ build-essential
 ca-certificates # downloads by the env system
 cmake           # SDL3, SDL3_image (env)
 curl            # downloads by the env system
-dos2unix        # README.txt in the dist
+dos2unix        # FS-UAE.txt in the dist
 file
 gettext         # msgfmt (configure)
 git

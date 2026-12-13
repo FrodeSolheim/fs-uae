@@ -2327,6 +2327,14 @@ EXTRA_DIST += $(TESTS) $(EXTRA_TESTS) \
 	od-fs/3rdparty/inih/LICENSE.txt \
 	od-fs/README.md \
 	od-fs/build/macos/app-icon.sh \
+	od-fs/build/dist/debian/compat \
+	od-fs/build/dist/debian/control \
+	od-fs/build/dist/debian/copyright \
+	od-fs/build/dist/debian/rules \
+	od-fs/build/dist/debian/source/format \
+	od-fs/build/dist/obs/obs-files.sh \
+	od-fs/build/dist/obs/obs-origin.sh \
+	od-fs/build/dist/rpm/fs-uae.spec \
 	od-fs/icon/fs-uae-mark.svg \
 	od-fs/icon/fs-uae-square.svg \
 	od-fs/icon/icon.json \

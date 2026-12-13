@@ -47,13 +47,13 @@ format = defines.get("format", "UDBZ")  # noqa: F821
 # Volume size
 size = defines.get("size", None)  # noqa: F821
 
-# Files to include: the app, and next to it README.txt and Extras (with the Portable.ini that makes a
+# Files to include: the app, and next to it FS-UAE.txt and Extras (with the Portable.ini that makes a
 # portable directory), as in the other platforms' archives. They are taken from the dist directory
 # (the app's directory), outside the app, so they are not part of its signature. Extras/Portable.ini
 # is not on the path FS-UAE searches for one (Contents/Resources and up), so the app does not run
 # in portable mode from the read-only .dmg.
 dist_dir = os.path.dirname(application)
-files = [application] + [os.path.join(dist_dir, name) for name in ["README.txt", "Extras"]]
+files = [application] + [os.path.join(dist_dir, name) for name in ["FS-UAE.txt", "Extras"]]
 # dmgbuild ignores errors when it copies the files (with ditto), so a missing one would be left out.
 for file in files:
     if not os.path.exists(file):
@@ -79,12 +79,12 @@ symlinks = {"Applications": "/Applications"}
 badge_icon = icon_from_app(application)
 
 # Where to put the icons
-# (The icons' centres.) The app and the Applications link at the arrow of the background, README.txt
+# (The icons' centres.) The app and the Applications link at the arrow of the background, FS-UAE.txt
 # and Extras in a row below them.
 icon_locations = {
     appname: (140, 120),
     "Applications": (500, 120),
-    "README.txt": (140, 300),
+    "FS-UAE.txt": (140, 300),
     "Extras": (500, 300),
 }
 
@@ -120,7 +120,7 @@ show_sidebar = False
 sidebar_width = 180
 
 # Window position in ((x, y), (w, h)) format
-# The window is taller than the builtin-arrow background (640x240), for the second row (README.txt
+# The window is taller than the builtin-arrow background (640x240), for the second row (FS-UAE.txt
 # and Extras). Finder does not repeat the background below it.
 window_rect = ((100, 100), (640, 440))
 

@@ -7,9 +7,11 @@
 # v<version> tag; see od-fs/build/dist/version.py), and so are the symbols archives next to them
 # (FS-UAE_<version>_<triplet>_symbols.tar.xz, with the debug symbols of FS-UAE's executable; the
 # Linux, macOS and Windows dists have them). For v* tags, the release job then makes a draft
-# GitHub Release with the archives, the symbols archives, the source tarball (source.yml) and
-# SHA256SUMS. For pushes to main of FrodeSolheim/fs-uae, the dev-release job replaces the files of
-# the rolling "dev" pre-release with the archives (the symbols stay with the run, as artifacts).
+# GitHub Release with the archives, the symbols archives, the source tarball (source.yml), the OBS
+# files (the obs job) and SHA256SUMS. For pushes to main of FrodeSolheim/fs-uae, the dev-release job
+# replaces the files of the rolling "dev" pre-release with the archives, the source tarball and the
+# OBS files (the symbols stay with the run, as artifacts), and has the OBS package
+# home:FrodeSolheim:dev/fs-uae-5 fetch them.
 # The official dists, made with the crash reporting SDK, also upload their debug files to Sentry.
 #
 # The Linux dists are made directly on ubuntu-24.04 (x86_64) and ubuntu-24.04-arm (aarch64)
@@ -603,13 +605,44 @@ jobs:
           name: smoke-test-${{ matrix.triplet }}-${{ matrix.runner }}
           path: ${{ runner.temp }}/smoke
 
-  # The source tarball, for releases: source.yml (make distcheck) as a reusable workflow, so that
-  # its artifact (named source) is in this run. Pull requests and pushes to main run source.yml on
-  # its own.
+  # The source tarball, for releases and the dev pre-release: source.yml (make distcheck) as a
+  # reusable workflow, so that its artifact (named source) is in this run. Pull requests run
+  # source.yml on its own.
   source:
     name: Source
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      startsWith(github.ref, 'refs/tags/v')
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     uses: ./.github/workflows/source.yml
+
+  # The files the OBS package fs-uae-5 is built from besides the source tarball
+  # (od-fs/build/dist/obs/obs-files.sh, from the packaging in the tarball), kept as the artifact
+  # obs for the releases.
+  obs:
+    name: OBS files
+    needs: [source]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install packages
+        run: sudo apt-get install -y dpkg-dev
+
+      - name: Get the source tarball
+        uses: actions/download-artifact@v5
+        with:
+          name: source
+          path: ${{ runner.temp }}/source
+
+      - name: Make the OBS files
+        run: od-fs/build/dist/obs/obs-files.sh "$RUNNER_TEMP"/source/*.tar.gz "$RUNNER_TEMP/obs"
+
+      - name: Keep the OBS files
+        uses: actions/upload-artifact@v5
+        with:
+          name: obs
+          path: ${{ runner.temp }}/obs/*
+          if-no-files-found: error
 
   # Tag builds (v*) make the same dists, named for the tag's version (the dist entry script fails a
   # tag that does not match the version in configure.ac, before building, so the release job does
@@ -620,7 +653,7 @@ jobs:
   release:
     name: Draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos-icon, macos, source]
+    needs: [linux, windows, macos-icon, macos, source, obs]
     runs-on: ubuntu-24.04
     # Only this job and the dev-release job can write to the repository (its releases).
     permissions:
@@ -645,7 +678,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/artifacts
 
-      # The archive of each platform, the symbols archives and the source tarball, with SHA256SUMS.
+      # The archive of each platform, the symbols archives, the source tarball and the OBS files,
+      # with SHA256SUMS.
       # The x86_64 .dmg made under Rosetta and its symbols (the artifacts named rosetta-FS-UAE-...,
       # when they are made) are left out.
       - name: Gather the release files
@@ -667,16 +701,17 @@ jobs:
   # the same
   # (https://github.com/<owner>/<repo>/releases/download/dev/<name>). The archives have the names
   # FS-UAE_dev_<triplet>.<extension>, with SHA256SUMS, whose first line names the version, as do the
-  # title and notes; the source tarball is left out (source.yml runs on its own for pushes to main;
-  # GitHub's "Source code" archives of the pre-release are of the commit). The pre-release is never
-  # marked as the latest release. A run whose dists fail leaves the previous build there. See
-  # od-fs/build/dist/dev_release.py for how the files are replaced.
+  # title and notes; with them, the source tarball and the OBS files, which the OBS package
+  # home:FrodeSolheim:dev/fs-uae-5 fetches (GitHub's "Source code" archives of the pre-release are
+  # of the commit). The pre-release is never marked as the latest release. A run whose dists fail
+  # leaves the previous build there. See od-fs/build/dist/dev_release.py for how the files are
+  # replaced.
   dev-release:
     name: Dev pre-release
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main'
       && github.repository == 'FrodeSolheim/fs-uae'
-    needs: [linux, windows, macos-icon, macos]
+    needs: [linux, windows, macos-icon, macos, source, obs]
     runs-on: ubuntu-24.04
     # Only this job and the release job can write to the repository (its releases and tags).
     permissions:
@@ -714,7 +749,8 @@ jobs:
           path: ${{ runner.temp }}/artifacts
 
       # The archive of each platform (not an x86_64 .dmg made under Rosetta, nor the symbols
-      # archives) under its name in the pre-release, with SHA256SUMS.
+      # archives) under its name in the pre-release, the source tarball and the OBS files, with
+      # SHA256SUMS.
       - name: Gather the files
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -730,3 +766,24 @@ jobs:
         run: |
           python3 od-fs/build/dist/dev_release.py --commit "$GITHUB_SHA" --version "$VERSION" \
               "$RUNNER_TEMP/dev-release"
+
+      # The OBS package home:FrodeSolheim:dev/fs-uae-5 fetches the files of the dev pre-release with
+      # its source services, which a token that can only run them (OBS_SERVICE_TOKEN_DEV)
+      # triggers. Only when the pre-release now has this build (not when a newer one is there).
+      - name: Update the OBS package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OBS_TOKEN: ${{ secrets.OBS_SERVICE_TOKEN_DEV }}
+        run: |
+          if [ "$(gh api "repos/$GH_REPO/git/ref/tags/dev" --jq .object.sha)" != "$GITHUB_SHA" ]; then
+              echo "The dev pre-release has a newer build; the OBS package is left as it is."
+              exit 0
+          fi
+          if [ -z "$OBS_TOKEN" ]; then
+              echo "::warning::No OBS_SERVICE_TOKEN_DEV secret: the OBS package was not updated."
+              exit 0
+          fi
+          curl --fail-with-body --silent --show-error -X POST \
+              -H "Authorization: Token $OBS_TOKEN" \
+              "https://api.opensuse.org/trigger/runservice?project=home:FrodeSolheim:dev&package=fs-uae-5"

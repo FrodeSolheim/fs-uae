@@ -25,6 +25,12 @@
 #define UAE_LOG_INFO 3
 #define UAE_LOG_DEBUG 4
 
+#ifdef FSUAE_SYSTEM_LIBSLIRP
+// The slirplog option (main.cpp) sets slirp_debug, which the builtin libslirp has as a global and
+// the system library keeps internal; it is passed to the library when the context is made.
+int slirp_debug;
+#endif
+
 static int uae_slirp_log_level = UAE_LOG_INFO;
 
 #define uae_slirp_log(format, ...)           \
@@ -439,6 +445,15 @@ int uae_slirp_init(void)
 
 	cfg->disable_host_loopback = 0;
 
+#ifdef FSUAE_SYSTEM_LIBSLIRP
+	if (slirp_debug) {
+#if SLIRP_CHECK_VERSION(4, 9, 0)
+		slirp_set_debug(slirp_debug);
+#else
+		uae_slirp_log("slirplog needs libslirp 4.9 or newer\n");
+#endif
+	}
+#endif
 	slirp = slirp_new(cfg, &uae_slirp_callbacks, NULL);
 	uae_slirp_log("Slirp context created: %p\n", slirp);
 	// FIXME?

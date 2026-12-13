@@ -11,10 +11,10 @@ import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
-# The files at the top of the .dmg's volume: the app, and README.txt and Extras next to it, as in
+# The files at the top of the .dmg's volume: the app, and FS-UAE.txt and Extras next to it, as in
 # the other platforms' archives; Applications is a link to /Applications, for dragging the app
 # there. Hidden files (Finder's .background.tiff, .DS_Store and the like) are not listed.
-VOLUME_ITEMS = ["Extras", "FS-UAE.app", "README.txt"]
+VOLUME_ITEMS = ["Extras", "FS-UAE.app", "FS-UAE.txt"]
 APPLICATIONS_LINK = "Applications"
 APPLICATIONS_TARGET = "/Applications"
 # The volume's icon, which dmgbuild makes from the app's icon (badge_icon in macos/settings.py).

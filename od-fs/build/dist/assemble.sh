@@ -395,8 +395,8 @@ done
 mkdir "$BASE_DIR/Extras"
 cp "$PROJECT_DIR/od-fs/Portable.ini" "$BASE_DIR/Extras/Portable.ini"
 
-cp "$PROJECT_DIR/od-fs/build/dist/README.txt" "$BASE_DIR/README.txt"
-unix2dos $BASE_DIR/README.txt
+cp "$PROJECT_DIR/od-fs/build/dist/FS-UAE.txt" "$BASE_DIR/FS-UAE.txt"
+unix2dos $BASE_DIR/FS-UAE.txt
 
 # --------------------------------------------------------------------------------------------------
 
@@ -606,7 +606,7 @@ echo "If the following step fails, you might have to go into macOS System Settin
 echo "the App Management permission for your terminal."
 echo
 rm -f FS-UAE.dmg
-# The .dmg has the app, and README.txt and Extras from next to it (see macos/settings.py).
+# The .dmg has the app, and FS-UAE.txt and Extras from next to it (see macos/settings.py).
 dmgbuild -s "$PROJECT_DIR/od-fs/build/dist/macos/settings.py" -D app=FS-UAE.app "FS-UAE" FS-UAE.dmg
 
 if [ "$MACOS_SIGNING" = 1 ]; then

@@ -178,7 +178,7 @@ def set_up_dist(smoke: SmokeRun, path: Path) -> bool:
 
 
 def copy_volume(volume: Path, dist_dir: Path) -> None:
-    """Copies what is on a .dmg's volume (the app, README.txt and Extras; not the link to
+    """Copies what is on a .dmg's volume (the app, FS-UAE.txt and Extras; not the link to
     /Applications or Finder's hidden files) to dist_dir, as a user drags the app off it."""
     dist_dir.mkdir(parents=True)
     for item in dmg.visible_items(volume):

@@ -14,8 +14,11 @@
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 %define name fs-uae-5
-# The package version, set by obs.sh (deb-src.sh makes it from the version of the source tarball).
-%define version 5.0.7
+# The package version (the version with "~" for "-"), the version and the tag of the GitHub release
+# with the source tarball ("dev" for a development version), set by obs-files.sh from the tarball.
+%define version 5.0.9
+%define unmangled_version 5.0.9
+%define release_tag v5.0.9
 %define release 1%{?dist}
 %undefine _hardened_build
 
@@ -24,9 +27,8 @@ Name: %{name}
 Version: %{version}
 Release: %{release}
 URL: https://fs-uae.net/
-Source0: %{name}_%{version}.orig.tar.xz
-# The origin and build environment for configure (see obs-origin.sh), copied here by obs.sh.
-Source1: obs-origin.sh
+# The source tarball in the GitHub release, which OBS's download_files service fetches.
+Source0: https://github.com/FrodeSolheim/fs-uae/releases/download/%{release_tag}/fs-uae-%{unmangled_version}.tar.gz
 License: GPL-2.0+
 Group: System/Emulators/Other
 %if 0%{?suse_version}
@@ -80,13 +82,13 @@ recommended, but not required (FS-UAE can emulate a joystick
 using the cursor keys and right ctrl/alt keys).
 
 %prep
-%setup -n %{name}-%{version}
+%setup -n fs-uae-%{unmangled_version}
 
 %build
 # The origin is official only in the maintainer's OBS project, which OBS names in the DISTURL.
 %configure --with-share-dir-name=fs-uae-5 --with-libslirp=system \
-    FSUAE_BUILD_ORIGIN="$(sh %{SOURCE1} '%{?disturl}')" \
-    FSUAE_BUILD_ENVIRONMENT="$(sh %{SOURCE1} --build-environment '%{?disturl}')"
+    FSUAE_BUILD_ORIGIN="$(sh od-fs/build/dist/obs/obs-origin.sh '%{?disturl}')" \
+    FSUAE_BUILD_ENVIRONMENT="$(sh od-fs/build/dist/obs/obs-origin.sh --build-environment '%{?disturl}')"
 make %{?_smp_mflags}
 
 %install

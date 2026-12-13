@@ -47,6 +47,7 @@ Without `rsvg-convert` only the SVGs are written.
 | `hicolor/…/apps/fs-uae.{png,svg}` | GNOME / KDE / freedesktop, no shadow (the desktop adds one) |
 | `fs-uae.ico` | Windows: 16, 20, 24, 32, 40, 48, 64, 128 and 256 px. `make icons` copies it to `od-fs/windows/fs-uae.ico`, kept in the repository, which the Windows build puts in the executable (`od-fs/windows/fs-uae.rc.in`). |
 | `svg/`, `png/<target>/` | every variant as SVG and PNG |
+| `favicon/` | The website's favicons (fs-uae.net copies them to its root): `favicon.ico` with 16, 32 and 48 px images and `icon.svg`, full-bleed at every size (a browser tab adds its own space around the icon), and `apple-touch-icon.png`, the master square at 180 px, as iOS rounds the corners itself. |
 | `logo/fs-uae-square.svg`, `logo/fs-uae-square-{64,128,256,512}.png` | The square logo: the master as it is, full-bleed (no padding, square corners) |
 
 On Linux and Windows, 16, 24 and 32 px (and 20 px on Windows) use the small full-bleed art: padding 0 / 1 / 2 px (1 px at 20 px). From 32 px up, Windows has a margin of 1/16 of the size (2 / 3 / 3 / 4 / 8 / 16 px at 32 / 40 / 48 / 64 / 128 / 256 px; 40 px in the target's grid, so that the edges are on whole pixels). macOS keeps a margin at every size, with the body and shadow snapped to whole pixels as in Apple's template (a 14 px body at 16 px).

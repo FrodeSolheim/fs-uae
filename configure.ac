@@ -1109,6 +1109,7 @@ AS_CASE([$with_libslirp],
 AS_IF([test "x$enable_slirp" != xno], [
     AS_IF([test "x$with_libslirp" = xsystem], [
         PKG_CHECK_MODULES([LIBSLIRP], [slirp >= 4.6.1])
+        AC_DEFINE([FSUAE_SYSTEM_LIBSLIRP], [1], [Define when linking with the system libslirp.])
     ], [
         LIBSLIRP_CFLAGS='-I$(top_srcdir)/od-fs/3rdparty/libslirp/include'
         LIBSLIRP_LIBS=''

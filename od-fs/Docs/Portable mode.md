@@ -1,6 +1,6 @@
 # Portable mode
 
-> FIXME: This text duplicates od-fs/build/dist/README.txt. Maybe copy/append text from this document automatically when creating distributions?
+> FIXME: This text duplicates od-fs/build/dist/FS-UAE.txt. Maybe copy/append text from this document automatically when creating distributions?
 
 FS-UAE includes support for a portable mode where it can be completely self-contained within a single folder – including data files. You need to use the FS-UAE versions downloaded from [fs-uae.net](https://fs-uae.net), and not any Linux distribution-specific version.
 

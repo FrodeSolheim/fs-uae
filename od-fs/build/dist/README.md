@@ -17,7 +17,6 @@ The output goes under a base directory, `FSUAE_DIST_BUILD` (default `.build` in 
 | `<base>/build/<triplet>` | The build directory (configured from scratch every time) |
 | `<base>/dist/<triplet>` | The dist |
 | `<base>/release/<version>` | The archive: `FS-UAE_<version>_<triplet>.tar.xz`, `.zip` or `.dmg`, and the symbols archive `FS-UAE_<version>_<triplet>_symbols.tar.xz` (Linux, macOS and Windows) |
-| `<base>/deb` | The Debian source package (`obs/deb-src.sh`) |
 
 ## Files
 
@@ -40,9 +39,11 @@ The output goes under a base directory, `FSUAE_DIST_BUILD` (default `.build` in 
 | `release_files.py` | Gathers the files of a GitHub release (the dist archives, the symbols archives and the source tarball) from a workflow run's artifacts and writes `SHA256SUMS`; with `--dev`, those of the `dev` pre-release (no symbols archives). |
 | `draft-release` | Makes the draft GitHub Release for a tag with `gh`, or replaces the files of an existing draft. |
 | `dev_release.py` | Replaces the files of the rolling `dev` pre-release with `gh`. |
-| `README.txt` | The README of every dist. |
+| `FS-UAE.txt` | The readme of every dist. |
 | `macos/` | The macOS entitlements, the `.dmg` settings (`settings.py`, for dmgbuild) and `signing-keychain`, which puts the signing certificate from the workflow's secrets into a temporary keychain. |
-| `obs/` | The OBS packaging: the Debian files, the RPM spec, `deb-src.sh` (the Debian source package), `obs.sh` (copies it into the OBS package) and `obs-origin.sh` (the packages' origin). |
+| `debian/` | The Debian packaging of the OBS packages, in the source tarball (`obs/obs-files.sh` writes the changelog). |
+| `obs/` | The OBS scripts, in the source tarball: `obs-files.sh` (the files OBS fetches besides the tarball) and `obs-origin.sh` (the packages' origin). |
+| `rpm/` | The RPM spec of the OBS packages, in the source tarball (`obs/obs-files.sh` sets its versions). |
 | `flatpak/` | The Flatpak manifest, stale and not built. |
 
 ## Debug symbols

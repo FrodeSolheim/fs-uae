@@ -267,14 +267,15 @@ def fix_macos_binary_2(path: str, frameworks_dir: str) -> int:
     p.wait()
     for line in data.split("\n"):
         line = line.strip()
-        if not line:
+        # The header line, "<path>:" (or "<path> (architecture <arch>):"), names the file itself.
+        if not line or line.endswith(":"):
             continue
         if line.startswith("/usr/lib") or line.startswith("/System"):
-            # old = line.split(" ")[0]
             continue
         if line.startswith("@executable_path"):
             continue
-        old = line.split(" ")[0]
+        # "<path> (compatibility version …)": the path may have spaces, as in "FS-UAE 3.app".
+        old = line.rsplit(" (compatibility version ", 1)[0]
         if "Contents" in old:
             continue
         print(old)

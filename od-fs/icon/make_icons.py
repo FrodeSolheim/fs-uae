@@ -140,6 +140,13 @@ TARGETS = {
 # Small sizes: full-bleed art with tiny padding (pixel size: padding in pixels).
 SMALL = {16: 0, 20: 1, 24: 1, 32: 2}
 
+# The website's favicons (favicon/): the icon full-bleed at every size, since a browser tab adds its
+# own space around it: favicon.ico with 16, 32 and 48 px images, each drawn at its own pixel size,
+# icon.svg, and apple-touch-icon.png, the master square at 180 px, as iOS rounds the corners itself.
+FAVICON_SIZES = (16, 32, 48)
+FAVICON_SVG_SIZE = 32
+APPLE_TOUCH_SIZE = 180
+
 # The square logo: the master as it is (full-bleed, no padding, square corners), in logo/.
 LOGO_SIZES = (64, 128, 256, 512)
 
@@ -361,13 +368,12 @@ def update_repository(out: Path) -> None:
     print("updated:", ", ".join(REPOSITORY_ICONS.values()), "and", STAMP.name)
 
 
-def write_ico(png_dir: Path, ico: Path) -> None:
+def write_ico(png_dir: Path, ico: Path, sizes: list[int]) -> None:
     try:
         from PIL import Image
     except ImportError:
         print("note: Pillow not installed, skipping", ico.name)
         return
-    sizes = TARGETS["windows"].png_sizes()
     images = [Image.open(png_dir / f"{px}.png").convert("RGBA") for px in sizes]
     # Pillow uses the appended images at their own sizes instead of scaling the largest one.
     images[-1].save(ico, sizes=[(px, px) for px in sizes], append_images=images[:-1])
@@ -460,6 +466,13 @@ def main() -> None:
         s = px - 2 * pad
         write(small[px], wrap(master, px, s, RADIUS, "continuous", None, prefix=f"s{px}"))
 
+    # The website's full-bleed favicons, also drawn at their real pixel size.
+    favicons: dict[int, Path] = {}
+    for px in sorted({*FAVICON_SIZES, FAVICON_SVG_SIZE}):
+        favicons[px] = out / "svg" / f"fs-uae-favicon-{px}.svg"
+        write(favicons[px], wrap(master, px, px, RADIUS, "continuous", None, prefix=f"f{px}"))
+    copy(favicons[FAVICON_SVG_SIZE], out / "favicon" / "icon.svg")
+
     # The Linux hicolor tree's scalable icon, on GNOME's 128 px canvas and without a clip path, so
     # that FS-UAE can show it too (--update-repository copies it to od-fs/Resources/Icons), and
     # the 24 px small art without a clip path for FS-UAE's title bar.
@@ -502,16 +515,22 @@ def main() -> None:
         copy(out / "png" / "linux" / f"{px}.png", out / "hicolor" / f"{px}x{px}/apps/fs-uae.png")
 
     # 5) Windows .ico.
-    write_ico(out / "png" / "windows", out / "fs-uae.ico")
+    write_ico(out / "png" / "windows", out / "fs-uae.ico", TARGETS["windows"].png_sizes())
 
-    # 6) With --macos-classic, the macOS 11-15 template-style .icns, from an .iconset.
+    # 6) The website's favicon.ico and apple-touch-icon.png.
+    for px in FAVICON_SIZES:
+        render_png(favicons[px], out / "png" / "favicon" / f"{px}.png", px)
+    write_ico(out / "png" / "favicon", out / "favicon" / "favicon.ico", list(FAVICON_SIZES))
+    render_png(master_path, out / "favicon" / "apple-touch-icon.png", APPLE_TOUCH_SIZE)
+
+    # 7) With --macos-classic, the macOS 11-15 template-style .icns, from an .iconset.
     if classic:
         iconset = out / "fs-uae.iconset"
         for name, px in ICONSET:
             copy(out / "png" / "macos" / f"{px}.png", iconset / name)
         write_icns(iconset, out / "fs-uae.icns")
 
-    # 7) The square logo.
+    # 8) The square logo.
     copy(master_path, out / "logo" / "fs-uae-square.svg")
     for px in LOGO_SIZES:
         render_png(master_path, out / "logo" / f"fs-uae-square-{px}.png", px)

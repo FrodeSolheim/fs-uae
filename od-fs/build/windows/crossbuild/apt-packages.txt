@@ -39,7 +39,7 @@ ninja-build
 # FS-UAE configure and build, and the dist
 ca-certificates
 curl
-dos2unix # dist (README.txt)
+dos2unix # dist (FS-UAE.txt)
 file
 gettext
 git

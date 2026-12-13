@@ -2,7 +2,7 @@
 #
 # Prints the origin of an OBS package build (FSUAE_BUILD_ORIGIN, see configure.ac), or with
 # --build-environment its build environment (FSUAE_BUILD_ENVIRONMENT), for the RPM spec and
-# debian/rules, which pass them to configure. Copied next to them by obs.sh and deb-src.sh.
+# debian/rules, which pass them to configure. In the source tarball (EXTRA_DIST).
 #
 # Usage: obs-origin.sh [--build-environment] [<disturl>]
 #

@@ -292,6 +292,9 @@ line-length = 100
 # docs/adr/0002-python-3-12-baseline.md (see the script's docstring).
 "od-fs/build/dist/version.py" = "py39"
 "od-fs/build/dist/upload_symbols.py" = "py39"
+# Also used by FS-UAE Launcher, which runs on the distributions' own Python, 3.10 on Ubuntu 22.04
+# (docs/adr/0002-python-3-12-baseline.md).
+"od-fs/Python/fsgameutil/**" = "py310"
 
 [tool.ruff.lint]
 # Enable Pyflakes (`F`) and a subset of the pycodestyle (`E`)  codes by default.

@@ -20,7 +20,7 @@ When you insert an `.ipf` floppy image and the `CAPSImg` plugin is not installed
 
 Older plugin packages have their libraries in `<OS>/<arch>/` instead (`Plugins/CAPSImg/Linux/x86-64/capsimg.so`), which FS-UAE also finds.
 
-A plugin folder may also have a `Resources` folder, with files FS-UAE uses, such as WHDLoad release archives in `Resources/WHDLoad`. FS-UAE looks for them in the `Resources` folder in your data folder first, then in each plugin's, in the order the plugins are looked up in (below), and then in the files that come with FS-UAE.
+A plugin folder may also have a `Resources` folder, with files FS-UAE uses, such as WHDLoad release archives in `Resources/WHDLoad` (see [WHDLoad support](WHDLoad%20support.md#where-fs-uae-looks-for-them)). FS-UAE looks for them in the `Resources` folder in your data folder first, then in each plugin's, in the order the plugins are looked up in (below), and then in the files that come with FS-UAE.
 
 ## Plugin library search path
 

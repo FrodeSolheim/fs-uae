@@ -40,6 +40,11 @@ mypy_checks() {
 check "ruff check" uv run --locked ruff check
 check "ruff format" uv run --locked ruff format --check
 check "mypy" mypy_checks
+# fsgameutil is also FS-UAE Launcher's, which runs on Python 3.10 (Ubuntu 22.04; ruff's target for
+# it in pyproject.toml, docs/adr/0002-python-3-12-baseline.md): library use newer than that.
+if [ -d od-fs/Python/fsgameutil ]; then
+    check "mypy (fsgameutil, Python 3.10)" uv run --locked mypy --python-version 3.10 -p fsgameutil
+fi
 
 if [ -n "$failed" ]; then
     echo "Failed: $failed" >&2

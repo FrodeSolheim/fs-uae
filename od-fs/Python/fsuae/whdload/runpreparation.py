@@ -28,6 +28,7 @@ from typing import BinaryIO, Protocol
 from fsgameutil.resources import find_resource
 from fsgameutil.whdloadsupport import (
     DEFAULT_TABLE,
+    DEFAULT_VERSION,
     SupportTable,
     WHDLoadSupportError,
     read_support_files,
@@ -40,9 +41,10 @@ from fsuae.whdload.amigaicon import AmigaIconError, read_tool_types
 
 logger = logging.getLogger(__name__)
 
-# The WHDLoad version a run uses when the configuration chooses none: the newest version that may
-# be redistributed, whose support archives FS-UAE bundles (Resources/WHDLoad/README.md).
-DEFAULT_WHDLOAD_VERSION = "19.2"
+# The WHDLoad version a run uses when neither the configuration nor the settings choose one:
+# fsgameutil's, the same as FS-UAE Launcher's, whose support archives FS-UAE bundles
+# (Resources/WHDLoad/README.md; tests/whdload checks).
+DEFAULT_WHDLOAD_VERSION = DEFAULT_VERSION
 # uae-configuration, relative to a resource root.
 UAE_CONFIGURATION_RESOURCE = "UAE/uae-configuration"
 

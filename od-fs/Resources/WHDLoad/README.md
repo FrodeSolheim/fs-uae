@@ -9,7 +9,7 @@ The WHDLoad support archives FS-UAE bundles: the files a WHDLoad game needs besi
 | `xpk_User.lha` | `e3a3fe89161ae93b7809336fccd0f3055319d0e9` | Aminet, `util/pack/xpk_User.lha` | `xpkmaster.library` and its sublibraries, as `Libs/xpkmaster.library` and `Libs/compressors/xpk*.library` |
 | `jst.lha` | `57fb691232a94b636b12b5f189a07254250616d9` | Aminet, `game/patch/jst.lha` | `jst_usr/bin/OSEmu.400`, as `C/OSEmu.400` |
 
-WHDLoad 19.2 is the version a game runs with unless its configuration chooses another (`whdload_version`). Other versions are looked for as their release archives, under the names whdload.de uses (`WHDLoad_<version>_usr.lzx`), in the `WHDLoad` folder in the `Resources` folder in the data folder, which is looked in before the `Resources` folder of each plugin and this one. A file put there is used instead of the one here.
+WHDLoad 19.2 is the version a game runs with unless its configuration chooses another (`whdload_version`): `DEFAULT_VERSION` in `fsgameutil/whdloadsupport.py`, the same in FS-UAE Launcher. A change to it needs its release archive here, which a test checks (`od-fs/tests/whdload`). Other versions are looked for as their release archives, under the names whdload.de uses (`WHDLoad_<version>_usr.lzx`), in the `WHDLoad` folder in the `Resources` folder in the data folder, which is looked in before the `Resources` folder of each plugin and this one. A file put there is used instead of the one here.
 
 Every file taken from an archive is checked against its known SHA-1 (`fsgameutil/whdloadsupport.py`), as is `C/WHDLoad` of every known WHDLoad version.
 

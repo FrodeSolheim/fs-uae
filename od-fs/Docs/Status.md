@@ -70,7 +70,7 @@ Floppy support: Working (ADF, ADZ, DMS, and IPF with the CAPSImg plugin). Curren
 
 HDF images: Not extensively tested, but seems to work. There is no UI to configure .hdf yet, so only way right now is via .uae config file.
 
-WHDLoad games: a WHDLoad archive (.lha, .lzx, .zip) can be run directly (`fs-uae Game.lha`, or dropped on the window). FS-UAE prepares a run directory with WHDLoad and a configuration for it. WHDLoad 19.2 comes with FS-UAE, and other WHDLoad versions are downloaded when a game asks for them.
+WHDLoad games: a WHDLoad archive (.lha) can be run directly (`fs-uae Game.lha`, or dropped on the window). FS-UAE prepares a run directory with WHDLoad and a configuration for it. WHDLoad 19.2 comes with FS-UAE, and other WHDLoad versions are downloaded when a game asks for them (see [WHDLoad support](WHDLoad%20support.md)).
 
 Amiga Forever: its RP9 floppy titles can be opened, with the model, Kickstart, memory and drives the title asks for. Titles with other media than floppies are not supported yet.
 

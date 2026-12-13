@@ -8,7 +8,8 @@ A session (requests') sets in one place:
   found, certifi's bundle is used instead. A CA file in REQUESTS_CA_BUNDLE or CURL_CA_BUNDLE is
   trusted too (requests' own). ssl itself is left as it is for the rest of the process (no
   truststore.inject_into_ssl()).
-- The user agent, FS-UAE/<version>.
+- The user agent, FS-UAE/<version> (<operating system>; <architecture>), such as
+  FS-UAE/5.0.8 (Linux; x86-64), the same form as FS-UAE Launcher's.
 - Timeouts: a request that is given none gets the session's (DEFAULT_TIMEOUT unless new_session is
   given another), instead of requests' default of waiting forever.
 - Retries of idempotent requests (RETRIES); other requests, such as a POST, are sent once.
@@ -24,6 +25,7 @@ is.
 """
 
 import os
+import platform
 import re
 import ssl
 import sys
@@ -74,8 +76,30 @@ def package_version() -> str:
     return os.environ.get("FSAPP_PACKAGE_VERSION", "0.0.0")
 
 
+# The operating systems (sys.platform) and architectures (platform.machine(), lowercase) by the
+# names FS-UAE's downloads use; others are given as they are.
+OS_NAMES = {"linux": "Linux", "win32": "Windows", "darwin": "macOS"}
+ARCH_NAMES = {"x86_64": "x86-64", "amd64": "x86-64", "aarch64": "ARM64", "arm64": "ARM64"}
+
+
+def platform_comment(system: str = sys.platform, machine: str | None = None) -> str:
+    """The user agent's comment: the operating system and the architecture, such as `Linux;
+    x86-64`."""
+    if machine is None:
+        machine = platform.machine()
+    os_name = OS_NAMES.get(system) or _token(platform.system() or system)
+    arch = ARCH_NAMES.get(machine.lower()) or _token(machine)
+    return f"{os_name}; {arch}"
+
+
+def _token(text: str) -> str:
+    """Text that cannot end the user agent's comment, or "unknown"."""
+    return re.sub(r"[^A-Za-z0-9._-]", "", text) or "unknown"
+
+
 def user_agent() -> str:
-    return f"{PRODUCT}/{package_version()}"
+    """FS-UAE/<version> (<operating system>; <architecture>)."""
+    return f"{PRODUCT}/{package_version()} ({platform_comment()})"
 
 
 def new_session(timeout: Timeout = DEFAULT_TIMEOUT) -> requests.Session:

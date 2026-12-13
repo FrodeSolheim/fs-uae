@@ -84,6 +84,8 @@ class SupportTable:
     # `also_listed`.
     listed_from: str = "0.0"
     also_listed: tuple[str, ...] = ()
+    # The version a launch uses when neither its configuration nor the user chooses one.
+    default_version: str = ""
 
 
 def _xpk_library(name: str, sha1: str) -> SupportFile:
@@ -171,6 +173,9 @@ DEFAULT_TABLE = SupportTable(
     # The versions FS-UAE Launcher had (10.0, 13.0, and 16.0 to 18.5), and every newer one.
     listed_from="16.0",
     also_listed=("10.0", "13.0"),
+    # The newest version that may be redistributed: FS-UAE bundles its support archives, and the
+    # mirror has them. Change it with FS-UAE's bundle (od-fs/Resources/WHDLoad; a test checks).
+    default_version="19.2",
     archives=(
         SupportArchive(
             "skick346.lha",
@@ -226,6 +231,8 @@ DEFAULT_TABLE = SupportTable(
         ),
     ),
 )
+# The WHDLoad version FS-UAE and FS-UAE Launcher use when nothing chooses one, the same in both.
+DEFAULT_VERSION = DEFAULT_TABLE.default_version
 
 
 class WHDLoadSupportError(Exception):

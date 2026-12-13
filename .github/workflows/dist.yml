@@ -433,23 +433,29 @@ jobs:
       # The build tools, which on a Mac come from Homebrew (installed only when missing, so that a
       # Mac running this with act keeps its own): autoconf and automake for od-fs/bootstrap,
       # pkg-config, CMake, Meson and Ninja for the env recipes, unix2dos for the dist's README.
-      # Everything the dist links is built by the env system. dmgbuild (with
-      # pyobjc-framework-Quartz for the volume's badge icon, see od-fs/build/dist/macos/settings.py)
-      # in a virtual environment, linked from a directory of its own so that python3 stays the
-      # system's. Rosetta for the x86_64 dist on an arm64 runner, if the image does not have it.
+      # Everything the dist links is built by the env system. Meson comes from PyPI instead: Homebrew
+      # has no bottles for Intel Macs, and its Meson builds Python, OpenSSL and CMake from source
+      # there, which takes longer than the job may run. dmgbuild (with pyobjc-framework-Quartz for
+      # the volume's badge icon, see od-fs/build/dist/macos/settings.py) and Meson in a virtual
+      # environment, linked from a directory of its own so that python3 stays the system's.
+      # Rosetta for the x86_64 dist on an arm64 runner, if the image does not have it.
       - name: Install the tools
         id: tools
         run: |
           # The SDK the env prefix is built with (for its cache key).
           echo "Xcode: $(xcode-select -p), macOS SDK $(xcrun --show-sdk-version)"
           echo "sdk=$(xcrun --show-sdk-version)" >> "$GITHUB_OUTPUT"
-          for tool in autoconf automake pkg-config:pkgconf cmake meson ninja unix2dos:dos2unix; do
+          for tool in autoconf automake pkg-config:pkgconf cmake ninja unix2dos:dos2unix; do
               command -v "${tool%%:*}" > /dev/null || brew install "${tool#*:}"
           done
-          python3 -m venv "$RUNNER_TEMP/dmgbuild"
-          "$RUNNER_TEMP/dmgbuild/bin/pip" install --quiet "dmgbuild[badge-icons]==1.6.7"
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install --quiet "dmgbuild[badge-icons]==1.6.7"
           mkdir -p "$RUNNER_TEMP/bin"
-          ln -sf "$RUNNER_TEMP/dmgbuild/bin/dmgbuild" "$RUNNER_TEMP/bin/dmgbuild"
+          ln -sf "$RUNNER_TEMP/tools/bin/dmgbuild" "$RUNNER_TEMP/bin/dmgbuild"
+          if ! command -v meson > /dev/null; then
+              "$RUNNER_TEMP/tools/bin/pip" install --quiet "meson==1.12.1"
+              ln -sf "$RUNNER_TEMP/tools/bin/meson" "$RUNNER_TEMP/bin/meson"
+          fi
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           if [ "$ARCH" = x86_64 ] && [ "$(uname -m)" = arm64 ] &&
               ! arch -x86_64 /usr/bin/true 2> /dev/null; then

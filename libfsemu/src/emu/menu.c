@@ -441,9 +441,14 @@ void fs_emu_menu_init_opengl()
 }
 
 #define GROUP_SPACING 26
+#define ITEM_SPACING 54
+#define ITEM_CENTER_OFFSET 30
 #define HEADING_TEXT_LEFT (1920 - 560 + 40 + 20 - 28)
 #define ITEM_TEXT_LEFT    (1920 - 560 + 40 + 20)
+#define ITEM_BACKGROUND_LEFT (1920 - 540 + 13)
 #define SIDEBAR_START_Y   (1080 - 90 - 50)
+#define SIDEBAR_LEFT (1920 - 600)
+#define TOP_BAR_HEIGHT 60
 
 static int render_sidebar_item(int mode, int sel, fs_emu_menu *menu,
         int index, int y)
@@ -496,7 +501,7 @@ static int render_sidebar_item(int mode, int sel, fs_emu_menu *menu,
                 fs_gl_blending(1);
                 fs_gl_color4f(1.0, 1.0, 1.0, 1.0);
                 fs_emu_draw_texture(TEXTURE_ITEM_BACKGROUND,
-                        1920 - 540 + 13, y - 18);
+                        ITEM_BACKGROUND_LEFT, y - 18);
             }
         }
         if (item->disabled) {
@@ -559,7 +564,7 @@ static void render_sidebar(int mode)
         if (result) {
             y -= GROUP_SPACING;
         }
-        y -= 54;
+        y -= ITEM_SPACING;
     }
     /* Render selected items */
     y = SIDEBAR_START_Y;
@@ -568,7 +573,7 @@ static void render_sidebar(int mode)
         if (result) {
             y -= GROUP_SPACING;
         }
-        y -= 54;
+        y -= ITEM_SPACING;
     }
 }
 
@@ -583,14 +588,24 @@ static void render_top_item_background(
     fs_emu_draw_texture_with_size(TEXTURE_TOP_ITEM_BG, x, y, w, h);
 }
 
+static int top_item_left(int index)
+{
+    static const int left[] = {
+        1920 - 80,
+        1920 - 80 - 148,
+        1920 - 80 - 148 - 80,
+        1920 - 80 - 148 - 80 - 80,
+    };
+    return left[index];
+}
+
 static void render_top_item(int mode, int index)
 {
     int selected = g_top_menu_focus && index == g_top_menu->index;
 
-    int x = 1920;
+    int x = top_item_left(index);
     int y = 1080 - 60; // textures are 64 px high, but transparent on the
                        // the edges
-    x = x - 80;
 
     if (index == 0) {
         // close
@@ -605,8 +620,6 @@ static void render_top_item(int mode, int index)
         }
         return;
     }
-
-    x = x - 148;
 
     if (index == 1) {
         // clock
@@ -628,8 +641,6 @@ static void render_top_item(int mode, int index)
         return;
     }
 
-    x = x - 80;
-
     if (index == 2) {
         if (mode == 0) {
             int texture = TEXTURE_STRETCH;
@@ -648,8 +659,6 @@ static void render_top_item(int mode, int index)
         }
         return;
     }
-
-    x = x - 80;
 
     if (index == 3) {
         if (mode == 0) {
@@ -680,7 +689,7 @@ void fs_emu_menu_render(double transition)
     fs_emu_draw_texture_with_size(
                 TEXTURE_TITLE_FADE, 0, 1080 - 60 - 256, 1920, 256);
 
-    fs_emu_draw_texture(TEXTURE_SIDEBAR_EDGE, 1920 - 600, 0);
+    fs_emu_draw_texture(TEXTURE_SIDEBAR_EDGE, SIDEBAR_LEFT, 0);
     fs_emu_draw_texture_with_size(TEXTURE_SIDEBAR, 1920 - 600 + 50, 0,
             600 - 50, 1020);
     render_sidebar(0);
@@ -723,6 +732,91 @@ void fs_emu_menu_render(double transition)
     }
 
     glPopMatrix();
+}
+
+static int top_item_at(int x)
+{
+    for (int i = 0; i < g_top_menu->count; i++) {
+        if (x >= top_item_left(i)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int sidebar_item_at(fs_emu_menu *menu, int y)
+{
+    int item_y = SIDEBAR_START_Y;
+    for (int i = 0; i < menu->count; i++) {
+        if (menu->items[i]->type == FS_EMU_MENU_ITEM_TYPE_HEADING && i > 0) {
+            item_y -= GROUP_SPACING;
+        }
+        int center = item_y + ITEM_CENTER_OFFSET;
+        if (y >= center - ITEM_SPACING / 2 && y < center + ITEM_SPACING / 2) {
+            return i;
+        }
+        item_y -= ITEM_SPACING;
+    }
+    return -1;
+}
+
+static int select_item_at(int x, int y)
+{
+    if (g_menu == NULL || fs_emu_dialog_get_current()) {
+        return ACTION_MENU_NONE;
+    }
+    if (y >= 1080 - TOP_BAR_HEIGHT) {
+        int index = top_item_at(x);
+        if (index < 0 || g_top_menu->items[index]->activate == NULL) {
+            return ACTION_MENU_NONE;
+        }
+        g_top_menu_focus = 1;
+        g_top_menu->index = index;
+        return ACTION_MENU_PRIMARY;
+    }
+    if (x < SIDEBAR_LEFT) {
+        return ACTION_MENU_START;
+    }
+    if (x < ITEM_BACKGROUND_LEFT) {
+        return ACTION_MENU_NONE;
+    }
+    int index = sidebar_item_at(g_menu, y);
+    if (index < 0
+            || g_menu->items[index]->type == FS_EMU_MENU_ITEM_TYPE_HEADING) {
+        return ACTION_MENU_NONE;
+    }
+    g_top_menu_focus = 0;
+    g_menu->index = index;
+    return ACTION_MENU_PRIMARY;
+}
+
+static int left_click_action(int window_x, int window_y)
+{
+    int width = fs_ml_video_width();
+    int height = fs_ml_video_height();
+    if (width <= 0 || height <= 0) {
+        return ACTION_MENU_NONE;
+    }
+    fs_emu_acquire_gui_lock();
+    int action = select_item_at(window_x * 1920 / width,
+            1080 - window_y * 1080 / height);
+    fs_emu_release_gui_lock();
+    return action;
+}
+
+int fs_emu_menu_click(int button, int window_x, int window_y)
+{
+    int action = ACTION_MENU_NONE;
+    if (button == FS_ML_BUTTON_LEFT) {
+        action = left_click_action(window_x, window_y);
+    } else if (button == FS_ML_BUTTON_RIGHT) {
+        action = ACTION_MENU_BACK;
+    }
+    if (action == ACTION_MENU_NONE) {
+        return 0;
+    }
+    fs_emu_menu_function(action, 1);
+    return 1;
 }
 
 static bool did_have_input_grab_before_menu;

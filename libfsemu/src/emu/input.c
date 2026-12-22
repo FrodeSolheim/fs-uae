@@ -1805,6 +1805,10 @@ static int input_function(fs_ml_event *event)
                 }
             } else if (fs_emu_menu_mode()) {
                     /* Mouse is always ungrabbed in menu mode. */
+                if (fs_emu_menu_click(event->button.button,
+                        event->button.x, event->button.y)) {
+                    return 1;
+                }
             } else {
                 if (g_middle_click_ungrab
                         && event->button.button == FS_ML_BUTTON_MIDDLE) {

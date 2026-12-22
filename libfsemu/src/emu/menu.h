@@ -20,6 +20,7 @@ void fs_emu_menu_init_opengl(void);
 
 void fs_emu_menu_render(double transition);
 void fs_emu_menu_function(int action, int state);
+int fs_emu_menu_click(int button, int window_x, int window_y);
 
 extern int g_fs_emu_menu_mode;
 extern const char* g_fs_emu_key_names[];

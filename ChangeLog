@@ -1,5 +1,7 @@
 Version 3.2.36:
 
+* Mouse support in the menu: a click activates an item or a top bar button
+  (the X quits), a right click goes back, a click on the game closes the menu.
 * Allow autoswitching between mouse and cd32 mode for joystick port 1 also.
 * Better handling of (weird) joystick devices with newlines in name.
 

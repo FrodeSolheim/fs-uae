@@ -1103,6 +1103,8 @@ int fs_ml_event_loop(void)
             new_event->type = FS_ML_MOUSEBUTTONDOWN;
             new_event->button.device = g_fs_ml_first_mouse_index;
             new_event->button.button = event.button.button;
+            new_event->button.x = event.button.x;
+            new_event->button.y = event.button.y;
 #ifdef MACOSX
             if (fs_emu_full_keyboard_emulation() == false) {
                 if (new_event->button.button == 1) {
@@ -1123,6 +1125,8 @@ int fs_ml_event_loop(void)
             new_event->type = FS_ML_MOUSEBUTTONUP;
             new_event->button.device = g_fs_ml_first_mouse_index;
             new_event->button.button = event.button.button;
+            new_event->button.x = event.button.x;
+            new_event->button.y = event.button.y;
 #ifdef MACOSX
             if (new_event->button.button == 1) {
                 int mod = SDL_GetModState();

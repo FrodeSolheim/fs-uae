@@ -3112,11 +3112,6 @@ EXTRA_DIST += \
 	od-fs/Resources/svg-custom
 
 EXTRA_DIST += \
-	od-fs/Resources/Fonts/other/AdwaitaSans-Regular.ttf \
-	od-fs/Resources/Fonts/other/SairaCondensed-Bold.ttf \
-	od-fs/Resources/Fonts/other/SairaCondensed-Medium.ttf \
-	od-fs/Resources/Fonts/other/SairaCondensed-Regular.ttf \
-	od-fs/Resources/Fonts/other/SairaCondensed-SemiBold.ttf \
 	od-fs/Resources/Images/Widgets/button_disabled.9p.png \
 	od-fs/Resources/Images/Widgets/check.svg \
 	od-fs/Resources/Images/Widgets/button-pressed.9p.png \

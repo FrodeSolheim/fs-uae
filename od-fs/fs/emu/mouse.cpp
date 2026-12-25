@@ -19,8 +19,6 @@ int fsemu_mouse_log_level = SDL_LOG_PRIORITY_ERROR;
 static struct fsemu_mouse {
     // True if the mouse cursor is (or will be) captured.
     bool captured;
-    // True if emulation should grab the mouse on startup
-    bool initial_grab;
     // True if emulation should grab the mouse on mouse click
     bool automatic_grab;
     // True if middle clicking should grab/ungrab input
@@ -43,6 +41,20 @@ static void fsemu_mouse_add_system_device(void)
         return;
     }
     fsemu_mouse.system_mouse = device;
+}
+
+// Whether a session grabs the input when it starts (initial_input_grab): set by the UI thread
+// before the session, read by the main loop's frame hook.
+static SDL_AtomicInt fsemu_mouse_initial_grab = {1};
+
+void fsemu_mouse_set_initial_grab(bool initial_grab)
+{
+    SDL_SetAtomicInt(&fsemu_mouse_initial_grab, initial_grab ? 1 : 0);
+}
+
+bool fsemu_mouse_get_initial_grab(void)
+{
+    return SDL_GetAtomicInt(&fsemu_mouse_initial_grab) != 0;
 }
 
 // ----------------------------------------------------------------------------
@@ -217,24 +229,15 @@ void fsemu_mouse_init_module(void)
     // fsemu_config_read_bool_default(
     //     FSEMU_OPTION_AUTOMATIC_INPUT_GRAB, &fsemu_mouse.automatic_grab,
     //     true);
-    // fsemu_config_read_bool_default(FSEMU_OPTION_INITIAL_INPUT_GRAB,
-    //                                &fsemu_mouse.initial_grab,
-    //                                fsemu_mouse.automatic_grab);
-
-    // FIXME: For now, inital grab is always off. TODO: Default to true when
-    // emulator needs the mouse. Perhaps have tri-state option:
-    // on / off / on-demand.
-    fsemu_mouse.initial_grab = false;
+    // The initial grab (initial_input_grab) is set by FS-UAE for each session
+    // (fsemu_mouse_set_initial_grab), and the main loop asks fsapp for it when the session starts.
 
     // fsemu_config_read_bool_default(FSEMU_OPTION_MIDDLE_CLICK_UNGRAB,
     //                                &fsemu_mouse.middle_click_ungrab,
     //                                true);
 
-    fsemu_mouse_log("Initial grab:        %d\n", fsemu_mouse.initial_grab);
     fsemu_mouse_log("Automatic grab:      %d\n", fsemu_mouse.automatic_grab);
     fsemu_mouse_log("Middle-click ungrab: %d\n", fsemu_mouse.middle_click_ungrab);
 
-    // Set the desired state of mouse capture (to be handled by window update
-    // or creation function
-    fsemu_mouse.captured = fsemu_mouse.initial_grab;
+    fsemu_mouse.captured = false;
 }

@@ -73,6 +73,11 @@ void fsemu_inputmode_set_title(fsemu_inputmode_t *mode, const char *title)
     mode->title = strdup(title);
 }
 
+void fsemu_inputmode_clear(fsemu_inputmode_t *mode)
+{
+    memset(mode->mapping, 0, sizeof(mode->mapping));
+}
+
 bool fsemu_inputmode_map(fsemu_inputmode_t *mode, int input, int action)
 {
     fsemu_input_log_debug("Port map %d -> %d\n", input, action);

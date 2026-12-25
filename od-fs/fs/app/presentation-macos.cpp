@@ -4,10 +4,15 @@
  *
  * macOS reports no presentation for OpenGL: neither NSOpenGLContext nor CGL says when a swap was
  * shown (only Metal's drawables do). What it reports is the display's refreshes. A display link
- * calls back once per refresh, on a thread of its own, with the time of the refresh (the hardware's
- * vertical blank, in host time: mach_absolute_time's units), the refresh period, and when it
- * expects a frame drawn now to be shown (its output time). This backend reports those refreshes,
- * not presentations.
+ * calls back once per refresh, on a thread of its own, with the current time ("now", in host time:
+ * mach_absolute_time's units), the refresh period, and when it expects a frame drawn now to be
+ * shown (its output time). This backend reports refreshes, not presentations.
+ *
+ * "Now" is not the refresh: it is when programs are to draw the next frame, about 9 ms after a
+ * refresh in the trace it was measured in (60 Hz), and it varies by a millisecond. The refreshes
+ * are taken from the output times, which are steady: the output time less whole periods.
+ * REVIEW: Measured on one Mac only, and the output time is CoreVideo's prediction
+ * (od-fs/Docs/Development/macOS rendering notes.md).
  *
  * SDL's cocoa driver makes the swap interval with a display link of its own: the swap waits for
  * that link's next callback, then flushes. SDL sets its link to the display of the GL context's
@@ -110,9 +115,10 @@ static bool fsapp_presentation_macos_load(void)
 // How many refreshes can wait for poll; the oldest is dropped when more come.
 #define FSAPP_PRESENTATION_MACOS_QUEUE_COUNT 32
 
-// A refresh as the callback queues it: host times (0 when not valid) and the period.
+// A callback as it is queued: host times (0 when not valid), of the call ("now") and the output,
+// and the period.
 typedef struct fsapp_presentation_macos_refresh {
-    uint64_t refresh_host;
+    uint64_t called_host;
     uint64_t output_host;
     int64_t period_ns;
 } fsapp_presentation_macos_refresh_t;
@@ -143,7 +149,7 @@ static CVReturn fsapp_presentation_macos_callback(fsapp_cv_display_link_t link,
         return kCVReturnSuccess;
     }
     fsapp_presentation_macos_refresh_t refresh = {};
-    refresh.refresh_host = now->hostTime;
+    refresh.called_host = now->hostTime;
     if ((output_time->flags & kCVTimeStampHostTimeValid) != 0) {
         refresh.output_host = output_time->hostTime;
     }
@@ -297,9 +303,11 @@ static void fsapp_presentation_macos_poll(void)
     SDL_UnlockMutex(queue.mutex);
     for (int i = 0; i < count; i++) {
         fsapp_frame_display_refresh_t refresh = {};
-        refresh.refresh_ns = fsapp_presentation_macos_to_sdl_clock(refreshes[i].refresh_host);
+        refresh.called_ns = fsapp_presentation_macos_to_sdl_clock(refreshes[i].called_host);
         refresh.output_ns = fsapp_presentation_macos_to_sdl_clock(refreshes[i].output_host);
         refresh.period_ns = refreshes[i].period_ns;
+        refresh.refresh_ns = fsapp_presentation_get_last_refresh_ns(
+            refresh.called_ns, refresh.output_ns, refresh.period_ns);
         if (refresh.refresh_ns != 0) {
             fsapp_presentation_add_display_refresh(&refresh);
         }

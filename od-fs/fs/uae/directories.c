@@ -1354,8 +1354,9 @@ static bool find_portable_dir(resolver_t *r, char *out)
 }
 
 // Finds the folder Paths.ini is in by the lookup order, with a relative chosen data directory
-// made absolute against the working directory. The per-user locations are looked up only in the
-// last step, so that a chosen or portable run never touches the user's profile.
+// made absolute against the working directory: a chosen data directory, else the default data
+// directory, which is the portable directory in portable mode. The per-user locations are looked
+// up only in the last step, so that a chosen or portable run never touches the user's profile.
 static bool find_folder(resolver_t *r)
 {
     const fsuae_directories_input_t *input = r->input;
@@ -1390,13 +1391,14 @@ static bool find_folder(resolver_t *r)
     return use_folder(r, FSUAE_DIRECTORIES_LOOKUP_DEFAULT_DATA_DIR, r->locations.default_data_dir);
 }
 
-// FS-UAE 5's resolve: the default data directory's Paths.ini is read when it exists, and a chosen
-// or portable directory is the data directory, whatever Paths.ini it has.
+// FS-UAE 5's resolve: the default data directory's Paths.ini (the portable directory's in
+// portable mode) is read when it exists, and a chosen data directory is the data directory,
+// whatever Paths.ini it has.
 static bool resolve_without_detection(resolver_t *r)
 {
     fsuae_directories_result_t *result = r->result;
     result->paths_ini_status = FSUAE_DIRECTORIES_PATHS_INI_NONE;
-    if (result->lookup != FSUAE_DIRECTORIES_LOOKUP_DEFAULT_DATA_DIR) {
+    if (result->lookup == FSUAE_DIRECTORIES_LOOKUP_CHOSEN) {
         return resolve_values(r);
     }
     if (!join(r, result->paths_ini, r->folder, PATHS_INI_NAME)) {
@@ -1415,7 +1417,7 @@ static bool resolve(resolver_t *r)
     if (!find_folder(r)) {
         return false;
     }
-    if (result->lookup == FSUAE_DIRECTORIES_LOOKUP_DEFAULT_DATA_DIR) {
+    if (result->lookup != FSUAE_DIRECTORIES_LOOKUP_CHOSEN) {
         copy_string(result->default_data_dir, FSUAE_DIRECTORIES_PATH_MAX, r->folder);
     }
     if (!input->detect) {

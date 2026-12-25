@@ -1,4 +1,4 @@
-from fsapp.surfaceapi.v1 import Band, Role
+from fsapp.api.surface.v1 import Band, Role
 
 from .types import Borders, PaddingParam, SizeParam
 from .window import Window

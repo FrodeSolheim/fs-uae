@@ -27,6 +27,12 @@ bool fsemu_mouse_captured(void);
  * actual capture/release if needed.
  */
 void fsemu_mouse_set_captured(bool captured);
+
+// Whether an emulation session grabs the input when it starts (initial_input_grab): on until set.
+// The main loop asks fsapp for the grab (fsapp_input_request_grab) when a session starts running,
+// which fsapp ignores while the host window does not have the focus. Any thread.
+void fsemu_mouse_set_initial_grab(bool initial_grab);
+bool fsemu_mouse_get_initial_grab(void);
 void fsemu_mouse_toggle_captured(void);
 
 void fsemu_mouse_add_devices(void);

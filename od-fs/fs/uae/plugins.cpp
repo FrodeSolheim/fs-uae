@@ -288,6 +288,18 @@ static char *lookup_plugin_in_dir(const char *name, const std::string &module_na
     return NULL;
 }
 
+char *fsuae_plugins_find_module(const char *name)
+{
+    // lookup_plugin's result is made with strdup, for UAE, which never frees it.
+    char *path = (char *)lookup_plugin(name);
+    if (path == NULL) {
+        return NULL;
+    }
+    char *result = SDL_strdup(path);
+    free(path);
+    return result;
+}
+
 #ifndef NEW_PLUGINS
 static void load_plugin_provides(const char *path, GKeyFile *key_file, const char *group_name,
                                  int scan)

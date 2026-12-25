@@ -2,25 +2,25 @@
 
 The surface API is the public, versioned Python API of fsapp's surfaces: creating surfaces in the host window, receiving their input events, drawing on them, and the timers and UI frames that drive a UI. It is the first part of FS-UAE's [plugin API](Plugin%20API.md), the part of its Python API promised to stay stable for plugins (FS-UAE loads only the emulation halves of Python plugins so far, which do not use it). FS-UAE's own UI toolkit, fsgui, is built on it and uses nothing else of fsapp, so the API is exercised by FS-UAE's own windows all the time, and a client can ship its own copy of fsgui (see [fsgui on the surface API](#fsgui-on-the-surface-api)).
 
-This page describes version 1, in `Python/fsapp/surfaceapi` (paths on this page are relative to `od-fs`). Version 1 is **provisional**: it may still change until it is declared stable (see [What version 1 will promise](#what-version-1-will-promise)). The docstrings in `Python/fsapp/surfaceapi/v1.py` are the reference for each call. How fsapp routes input and draws the surfaces is in [Main loop](Main%20loop.md) and [Rendering](Rendering.md).
+This page describes version 1, in `Python/fsapp/api/surface` (paths on this page are relative to `od-fs`). Version 1 is **provisional**: it may still change until it is declared stable (see [What version 1 will promise](#what-version-1-will-promise)). The docstrings in `Python/fsapp/api/surface/v1.py` are the reference for each call. How fsapp routes input and draws the surfaces is in [Main loop](Main%20loop.md) and [Rendering](Rendering.md).
 
 ## What is public
 
-The surface API is what `fsapp.surfaceapi` and its version modules (`fsapp.surfaceapi.v1`) export in their `__all__`. Everything else in fsapp is private and may change in any release: its other modules (such as `fsapp.surfaceevent`), the modules in the package that start with an underscore, the `_fsapp*` C extension modules and the `sdl3` package. There is no stable C API. One module in the package is public but unstable, outside version 1: `fsapp.surfaceapi.automation`, through which a client describes its surfaces for the automation channel's UI tree and hit test (see [Automation channel](Automation%20channel.md)); it may change with the channel's commands.
+The surface API is what `fsapp.api.surface` and its version modules (`fsapp.api.surface.v1`) export in their `__all__`. Everything else in fsapp is private and may change in any release: its other modules (such as `fsapp.surfaceevent`), the modules in the package that start with an underscore, the `_fsapp*` C extension modules and the `sdl3` package. There is no stable C API. One module in the package is public but unstable, outside version 1: `fsapp.api.surface.automation`, through which a client describes its surfaces for the automation channel's UI tree and hit test (see [Automation channel](Automation%20channel.md)); it may change with the channel's commands.
 
 The API is a contract, not a security boundary. A client runs in FS-UAE's process, on the UI thread, and can import anything; code that uses anything outside the surface API is on its own when that changes.
 
 ## Getting the API object
 
 ```python
-from fsapp.surfaceapi import surface_api
+from fsapp.api.surface import surface_api
 
 api = surface_api(1)
 ```
 
-`surface_api(version)` returns a new **API object** of that version (`v1.SurfaceAPI`), and raises `ValueError` for a version that does not exist. Each client gets its own and keeps it. A plugin gets its API object from its plugin object instead, `plugin.surface_api(1)`, bound to the plugin: what it makes is the plugin's, and an exception in its callbacks is logged with the plugin's name (see [Plugin API](Plugin%20API.md)). The version is chosen here, once: every surface the API object creates, and every child and popup of those, has its version, so a surface tree never mixes versions. The interfaces, enums and events of the version are imported from its module, `fsapp.surfaceapi.v1`.
+`surface_api(version)` returns a new **API object** of that version (`v1.SurfaceAPI`), and raises `ValueError` for a version that does not exist. Each client gets its own and keeps it. A plugin gets its API object from its plugin object instead, `plugin.surface_api(1)`, bound to the plugin: what it makes is the plugin's, and an exception in its callbacks is logged with the plugin's name (see [Plugin API](Plugin%20API.md)). The version is chosen here, once: every surface the API object creates, and every child and popup of those, has its version, so a surface tree never mixes versions. The interfaces, enums and events of the version are imported from its module, `fsapp.api.surface.v1`.
 
-What FS-UAE implements is an interface (a `typing.Protocol`): the API object (`SurfaceAPI`) and what it gives, `Surface`, `Adornment`, `Canvas`, `Font`, `Image`, `Timer` and `Registration`. A client gets these from FS-UAE and never constructs them; the implementation is private. What a client makes or receives is concrete: the events, the enums, and `Path` and `Shadow`, which it constructs. `fsapp.surfaceapi` and `fsapp.surfaceapi.v1` import in plain Python, without FS-UAE's native modules, so a client's logic can be tested outside FS-UAE with the real public types and fakes of the interfaces.
+What FS-UAE implements is an interface (a `typing.Protocol`): the API object (`SurfaceAPI`) and what it gives, `Surface`, `Adornment`, `Canvas`, `Font`, `Image`, `Timer` and `Registration`. A client gets these from FS-UAE and never constructs them; the implementation is private. What a client makes or receives is concrete: the events, the enums, and `Path` and `Shadow`, which it constructs. `fsapp.api.surface` and `fsapp.api.surface.v1` import in plain Python, without FS-UAE's native modules, so a client's logic can be tested outside FS-UAE with the real public types and fakes of the interfaces.
 
 The API object creates surfaces (`create_surface`), loads fonts and images (`load_font`, `load_image`, `load_image_data`, `load_svg`), gives timers (`call_later`), UI frames (`request_ui_frame`, `on_ui_frame`) and the display scale (`display_scale`), and puts text on the clipboard (`set_clipboard_text`).
 
@@ -68,7 +68,7 @@ That scale is the surface's **surface scale**, and the surface works only in its
 
 ## Events
 
-A surface's handler (given when it is created) gets the events as frozen dataclasses of `fsapp.surfaceapi.v1`, in the UI frame. A handler matches on the event's class and lets the classes it does not know fall through, since a later FS-UAE may add more within version 1:
+A surface's handler (given when it is created) gets the events as frozen dataclasses of `fsapp.api.surface.v1`, in the UI frame. A handler matches on the event's class and lets the classes it does not know fall through, since a later FS-UAE may add more within version 1:
 
 ```python
 def handler(event: SurfaceEvent) -> None:
@@ -131,8 +131,8 @@ An overlay that shows a line of text in the top right corner of the host window:
 ```python
 import os
 
-from fsapp.surfaceapi import surface_api
-from fsapp.surfaceapi.v1 import Configure, Role, SurfaceEvent
+from fsapp.api.surface import surface_api
+from fsapp.api.surface.v1 import Configure, Role, SurfaceEvent
 
 api = surface_api(1)
 font = api.load_font(os.path.join(os.path.dirname(__file__), "font.ttf"), 16)
@@ -157,7 +157,7 @@ surface.show()
 
 ## fsgui on the surface API
 
-fsgui (`Python/fsgui`, described in its [README](../../Python/fsgui/README.md)) is a client of version 1 like any other. It uses the API object `fsgui_init(api)` is given, else gets its own, sets its UI frame callback, creates every window's surface with the scale support "any" and follows the scale of its surfaces' configures. Its modules import each other relatively and, from outside fsgui, only the standard library and `fsapp.surfaceapi`, so a copy of fsgui can be put inside another package (`plugin/_vendor/fsgui`) and works alongside FS-UAE's own, with its own windows and scale, and with the plugin's API object when it is given it. The host window's title bar, borders and file dialog are FS-UAE's own, outside fsgui.
+fsgui (`Python/fsgui`, described in its [README](../../Python/fsgui/README.md)) is a client of version 1 like any other. It uses the API object `fsgui_init(api)` is given, else gets its own, sets its UI frame callback, creates every window's surface with the scale support "any" and follows the scale of its surfaces' configures. Its modules import each other relatively and, from outside fsgui, only the standard library and `fsapp.api.surface`, so a copy of fsgui can be put inside another package (`plugin/_vendor/fsgui`) and works alongside FS-UAE's own, with its own windows and scale, and with the plugin's API object when it is given it. The host window's title bar, borders and file dialog are FS-UAE's own, outside fsgui.
 
 ## What version 1 will promise
 
@@ -165,7 +165,7 @@ Version 1 is provisional, so these rules do not apply yet: until it is declared 
 
 - **Within version 1, only additions:** new functions, methods, event types and optional arguments or fields. Nothing in version 1 is removed or changes its meaning, so a client written for it keeps working with every later FS-UAE that has version 1. A client ignores event types it does not know (`case _:`).
 - **The values are frozen:** the enums keep their names and values, SDL3's for keys, modifiers and mouse buttons, even if SDL changes them.
-- **A change that would break a client makes a new version**, in a module of its own (`fsapp.surfaceapi.v2`, returned by `surface_api(2)`), and version 1 keeps working beside it for at least one release. API objects of different versions can be used at the same time, such as FS-UAE's fsgui on one version and a client's own copy on another.
+- **A change that would break a client makes a new version**, in a module of its own (`fsapp.api.surface.v2`, returned by `surface_api(2)`), and version 1 keeps working beside it for at least one release. API objects of different versions can be used at the same time, such as FS-UAE's fsgui on one version and a client's own copy on another.
 
 A test guards it, already now: `tests/fsapp/test_surface_api.py` writes version 1's public surface (every public name, the signatures of the classes' methods and properties, the events' fields and the enums' values) and compares it with `tests/fsapp/surface_api_v1.txt`, so any change to it fails until the file is updated with it (`test_surface_api.py --update`), which makes every change deliberate; `tests/fsapp/test_surface_constants.py` checks that the values it writes for roles, bands, scale supports, filters and pointer shapes are the C side's, and `test_surface_api.py` that the public modules import in plain Python. `tests/fsgui/test_imports.py` checks that fsgui uses only the public side of the surface API and itself. See [Automated tests](Automated%20tests.md).
 
@@ -173,11 +173,11 @@ A test guards it, already now: `tests/fsapp/test_surface_api.py` writes version 
 
 | Topic | File |
 |---|---|
-| `surface_api` | `Python/fsapp/surfaceapi/__init__.py` |
-| Version 1: the interfaces (the API object, surfaces, adornments, the canvas, fonts, images, timers, UI frame registrations), roles, bands, scale support, pointer shapes, filters, `Path` and `Shadow` | `Python/fsapp/surfaceapi/v1.py` |
-| FS-UAE's implementation of version 1 (private), which checks that `v1`'s enum values are the C side's | `Python/fsapp/surfaceapi/_impl_v1.py` |
-| The UI frame registrations | `Python/fsapp/surfaceapi/_uiframe.py` |
-| The events | `Python/fsapp/surfaceapi/_events_v1.py`, exported by `v1` |
-| The key, modifier, mouse button and navigation enums, generated by `tools/gen_surface_enums.py` | `Python/fsapp/surfaceapi/_enums_v1.py`, exported by `v1` |
+| `surface_api` | `Python/fsapp/api/surface/__init__.py` |
+| Version 1: the interfaces (the API object, surfaces, adornments, the canvas, fonts, images, timers, UI frame registrations), roles, bands, scale support, pointer shapes, filters, `Path` and `Shadow` | `Python/fsapp/api/surface/v1.py` |
+| FS-UAE's implementation of version 1 (private), which checks that `v1`'s enum values are the C side's | `Python/fsapp/api/surface/_impl_v1.py` |
+| The UI frame registrations | `Python/fsapp/api/surface/_uiframe.py` |
+| The events | `Python/fsapp/api/surface/_events_v1.py`, exported by `v1` |
+| The key, modifier, mouse button and navigation enums, generated by `tools/gen_surface_enums.py` | `Python/fsapp/api/surface/_enums_v1.py`, exported by `v1` |
 | The events' routing and delivery | `Python/fsapp/surfaceevent.py`, `fsapp/fsapp-input.h` |
 | The UI frame's work | `Python/fsapp/_frame.py` |

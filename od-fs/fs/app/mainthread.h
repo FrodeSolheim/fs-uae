@@ -180,9 +180,10 @@ void fsapp_mainthread_add_drawing_hook(fsapp_mainthread_drawing_hook_t hook);
 // Called on the host window side when the host window exists (before the first frame hooks) and
 // whenever the host refresh rate or the video driver's swap behaviour changes (the window moved to
 // another display, a mode change). refresh_rate_hz is 60 when SDL cannot tell (as with the
-// offscreen driver). every_swap_waits is true when every swap waits for a host vertical blank,
-// whatever the swap interval (SDL's KMSDRM driver).
-typedef void (*fsapp_mainthread_display_hook_t)(double refresh_rate_hz, bool every_swap_waits);
+// offscreen driver), and refresh_rate_known is then false. every_swap_waits is true when every swap
+// waits for a host vertical blank, whatever the swap interval (SDL's KMSDRM driver).
+typedef void (*fsapp_mainthread_display_hook_t)(double refresh_rate_hz, bool refresh_rate_known,
+                                                bool every_swap_waits);
 
 void fsapp_mainthread_add_display_hook(fsapp_mainthread_display_hook_t hook);
 

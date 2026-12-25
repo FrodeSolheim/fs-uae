@@ -22,8 +22,8 @@ from typing import Final
 def create(size: tuple[int, int], special: int, /, scale_support: int = ...) -> object:
     """Creates a surface of the size, without a buffer when special is not 0 (its content then
     comes from elsewhere, or there is none). Its scale support (SCALE_ONE, the default, or
-    SCALE_ANY; fsapp.surfaceapi.v1.ScaleSupport) is what its client can draw at, which its Configure
-    follows; it is set here only.
+    SCALE_ANY; fsapp.api.surface.v1.ScaleSupport) is what its client can draw at, which its
+    Configure follows; it is set here only.
 
     Raises:
         ValueError: If scale_support is not one of the SCALE_ constants.
@@ -52,7 +52,7 @@ def set_position(surface: object, position: tuple[int, int], /) -> None:
     popup's too: they do not follow their parent)."""
 
 def set_role(surface: object, role: int, parent: object | None = None, /) -> None:
-    """Sets the surface's role (one of the ROLE_ constants, fsapp.surfaceapi.v1.Role) and, for a
+    """Sets the surface's role (one of the ROLE_ constants, fsapp.api.surface.v1.Role) and, for a
     child or popup, its parent, which decide its place in the stacking order. A top-level by
     default. A child or popup takes a parent and a top-level or an overlay none: a call that breaks
     this, or names the surface itself, one of its descendants or a destroyed surface as the parent,
@@ -63,7 +63,7 @@ def set_role(surface: object, role: int, parent: object | None = None, /) -> Non
     """
 
 def set_band(surface: object, band: int, /) -> None:
-    """Sets a top-level's band (one of the BAND_ constants, fsapp.surfaceapi.v1.Band), normal by
+    """Sets a top-level's band (one of the BAND_ constants, fsapp.api.surface.v1.Band), normal by
     default."""
 
 def set_key_target(top_level: object, surface: object | None, /) -> None:
@@ -176,7 +176,7 @@ def set_text_input_area(
 
 def set_pointer_shape(surface: object, shape: int, /) -> None:
     """Sets the pointer's shape while the surface has pointer focus (one of the POINTER_SHAPE_
-    constants, fsapp.surfaceapi.v1.PointerShape; the default by default). Goes with the UI frame's
+    constants, fsapp.api.surface.v1.PointerShape; the default by default). Goes with the UI frame's
     record.
 
     Raises:
@@ -195,7 +195,7 @@ def request_focus(surface: object, /) -> None:
     and is applied after the record's other changes, in order with the UI frame's other requests;
     it is ignored if the tree's top-level is not focusable or not visible then. It does not change
     the tree's key target. The surfaces that stop and start being the key target get FocusOut and
-    FocusIn (fsapp.surfaceapi.v1)."""
+    FocusIn (fsapp.api.surface.v1)."""
 
 def set_handler(surface: object, handler: Callable[..., object] | None, /) -> None:
     """Sets the callable that gets the surface's events (fsapp.surfaceevent.set_handler wraps it),
@@ -368,7 +368,7 @@ def take_events() -> list[tuple[Callable[..., object], int, int, tuple]]:
     (handler, surface id, kind, fields), kind one of the EVENT_ constants and surface id 0 for the
     host window's handler. The fields: (scancode, keycode, modifiers, repeat) for EVENT_KEY_DOWN,
     (scancode, keycode, modifiers) for EVENT_KEY_UP, (value, device kind, device id, repeat) for
-    EVENT_NAVIGATION (the value an fsapp.surfaceapi.v1.Navigation, the kind one of the DEVICE_
+    EVENT_NAVIGATION (the value an fsapp.api.surface.v1.Navigation, the kind one of the DEVICE_
     constants, the id an SDL instance ID, 0 for the keyboard), (x, y) for EVENT_POINTER_ENTER,
     (x, y, modifiers) for EVENT_POINTER_MOTION, (x, y, button, down, clicks, modifiers) for
     EVENT_POINTER_BUTTON, (x, y, dx, dy, modifiers) for EVENT_POINTER_WHEEL (positions in the

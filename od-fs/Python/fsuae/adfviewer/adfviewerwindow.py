@@ -13,7 +13,7 @@ import os
 from collections.abc import Callable, Sequence
 
 from app.filedialog import FileDialog
-from fsapp.surfaceapi.v1 import Keycode, KeyDown
+from fsapp.api.surface.v1 import Keycode, KeyDown
 from fsgui.button import Button
 from fsgui.heading import Heading
 from fsgui.keys import is_command

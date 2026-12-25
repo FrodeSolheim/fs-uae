@@ -9,7 +9,8 @@ Kickstart hint (app/kickstarthint.py)."""
 from collections.abc import Sequence
 
 import _fsapp
-from fsapp.surfaceapi.v1 import Keycode
+from fsapp.api.surface.v1 import Keycode
+from fsgui.signal import Signal
 from fsgui.window import Window
 from fsgui.windowmanager import WindowManager, set_reserved_bottom
 from fsuae.alertservice import Alert, AlertService, Severity
@@ -17,7 +18,9 @@ from fsuae.configwindow import ConfigurationWindow, new_configuration, open_conf
 from fsuae.gui.alertspanel import AlertsPanel, PanelAnchor
 from fsuae.gui.alertswindow import AlertsWindow
 from fsuae.roms.rommanagerwindow import ROMManagerWindow
+from fsuae.services.settingsservice import SettingsService
 from fsuae.settingswindow import SettingsWindow
+from fsuae.workspace import DOCK_SETTING, dock_shown
 
 from app.dock import DOCK_HEIGHT, TILE_SIZE, Dock, DockItem, DockTile
 from app.dock import PADDING as DOCK_PADDING
@@ -184,25 +187,44 @@ def setup_dock(ui: UIWindows, alerts: AlertService) -> Dock:
     ui.f12_panel = alerts_tile
     global _alerts_tile
     _alerts_tile = alerts_tile
-    dock.set_visible(ui.is_shown())
-    ui.shown_changed.connect(lambda: dock.set_visible(ui.is_shown()))
+    settings = SettingsService.instance()
+    # The dock's part of the client area's bottom, which zoomed windows and the drop panel keep
+    # clear, while the Workspace menu's Show dock is on.
+    shown_changed = Signal[[]]()
+
+    def follow() -> None:
+        on = dock_shown(settings)
+        dock.set_visible(ui.is_shown() and on)
+        set_reserved_bottom(DOCK_HEIGHT if on else 0)
+        ui.session_window_margin = DOCK_HEIGHT if on else 0
+        if not on:
+            alerts_tile.close()
+        shown_changed.emit()
+
+    def setting_changed(key: str) -> None:
+        if key == DOCK_SETTING:
+            follow()
+
+    ui.shown_changed.connect(follow)
+    settings.changed.connect(setting_changed)
     global _kickstart_hint
     # Not while the UI is to hide when the start zoom ends: the pill would be in front of the zoom.
     _kickstart_hint = KickstartHint(
         dock,
         dock.tile("ROMs"),
-        lambda: ui.is_shown() and not ui.hides_after_zoom(),
-        ui.shown_changed,
+        lambda: ui.is_shown() and not ui.hides_after_zoom() and dock_shown(settings),
+        shown_changed,
         show_rom_manager,
     )
-    set_reserved_bottom(DOCK_HEIGHT)
-    ui.session_window_margin = DOCK_HEIGHT
+    follow()
 
     def dock_shortcut() -> None:
         """Mod+D: gives the dock the keyboard focus (showing the UI if it is hidden), or from the
-        dock, gives it back."""
+        dock, gives it back; nothing while the dock is turned off."""
         if dock.focused:
             dock.leave_keyboard()
+            return
+        if not dock_shown(settings):
             return
         if not ui.is_shown():
             ui.show()

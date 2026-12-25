@@ -12,17 +12,17 @@ extern "C" {
 // emulation entry point) that runs on the emulation thread at the frame boundary, in a Python
 // interpreter of its own with its own GIL, so that it never waits for the UI thread (nor the UI
 // thread for it). The interpreter is created at a session's first frame boundary and ended with
-// the session. The plugins' API is the emulation API (od-fs/Python/fsuae_plugin/emulation),
-// implemented in fsuae_plugin._host on top of the _fsuae_plugin extension module here.
+// the session. The plugins' API is the emulation API (od-fs/Python/fsuae/api/emulation),
+// implemented in fsuae.api.plugin._host on top of the _fsuae_plugin extension module here.
 // FSUAE_PYTHON_PLUGINS=0 turns them off, and the plugins' UI halves too (loaded in the main
-// interpreter by fsuae_plugin._uihost, which gets the plugin folders from the module, chooses the
+// interpreter by fsuae.api.plugin._uihost, which gets the plugin folders from the module, chooses the
 // plugins once a run and hands those with an emulation half to every session through it).
 
 // Registers the _fsuae_plugin extension module; before Python is initialised.
 void fsuae_pythonplugins_init(void);
 
 // At the frame boundary, after the frame has been handed to fsemu, on the emulation thread, with
-// the frame that has just ended (fsuae_plugin.emulation.v1.Frame): its frame number, the emulated
+// the frame that has just ended (fsuae.api.emulation.v1.Frame): its frame number, the emulated
 // frame's nominal length, whether the emulation is warping, and whether a savestate has been
 // restored since the last call (fsuae_pythonplugins_on_state_restored) in the session.
 void fsuae_pythonplugins_on_frame_end(int64_t number, double duration_ms, bool warp);

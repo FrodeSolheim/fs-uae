@@ -4,7 +4,9 @@ from typing import Any
 import _fsemu_input  # type: ignore
 import _fsemu_inputport  # type: ignore
 import fsemu
+from fsemu.emulatorplugins import EmulatorPlugin
 from fsemu.inputport import InputPort
+from fsemu.mednafenfiles import Console
 from fsuae.servicecontainer import ServiceContainer
 from uae.inputevent import InputEvent
 
@@ -25,7 +27,9 @@ joystick_port_3: Any = None
 joystick_port_3_none: Any = None
 
 
-def map_ports(services: ServiceContainer):
+def map_ports(services: ServiceContainer) -> None:
+    """Creates the input ports and their modes, once, and maps them and the keyboard to the Amiga's
+    input events (apply_mapping)."""
     # import uae
 
     # import fsuae
@@ -112,6 +116,66 @@ def map_ports(services: ServiceContainer):
     # fsemu_c.inputmode_set_name(joystick_port_0_mouse, "Mouse")
     # fsemu_inputport.add_mode(joystick_port_0, joystick_port_0_mouse)
 
+    apply_mapping(None)
+
+
+# The mapping applied: the emulator plugin's name, or "" for the Amiga's, and Mednafen's console;
+# None before the first.
+_applied: tuple[str, Console | None] | None = None
+
+
+def apply_mapping(plugin: EmulatorPlugin | None, console: Console | None = None) -> None:
+    """Maps the input ports' modes and the keyboard to the Amiga's input events, or, with an
+    emulator plugin's session (fsemu.emulatorplugins), to the plugin's actions: the joystick modes
+    to its joysticks, the keyboard to its keys (for Mednafen, to the buttons of the console that
+    runs), and the mouse modes to nothing. Each start applies its own (app/launch.py); nothing of
+    the other remains, since the plugins' actions share numbers with the Amiga's. Nothing
+    before the ports are created (map_ports)."""
+    global _applied
+    if joystick_port_1 is None:
+        return
+    name = plugin.name if plugin is not None else ""
+    if (name, console) == _applied:
+        return
+    _applied = (name, console)
+    logger.info(
+        "Input mapping: %s%s",
+        f"the {plugin.title} plugin's" if plugin else "the Amiga's",
+        f" ({console.value})" if console else "",
+    )
+    for mode in (
+        joystick_port_1_none,
+        joystick_port_1_joystick,
+        joystick_port_1_mouse,
+        joystick_port_0_none,
+        joystick_port_0_joystick,
+        joystick_port_0_mouse,
+        joystick_port_2_none,
+        joystick_port_3_none,
+    ):
+        mode.clear()
+    if plugin is not None:
+        _map_plugin(plugin, console)
+    else:
+        _map_amiga()
+
+
+def _map_plugin(plugin: EmulatorPlugin, console: Console | None) -> None:
+    # The Amiga's joystick port 0 is the plugin's joystick port 0, and its port 1 (the
+    # keyboard's joystick when there is no gamepad) the plugin's port 1.
+    for trigger, direction in plugin.joystick_triggers:
+        joystick_port_0_joystick.map(trigger, plugin.joystick_action(0, direction))
+        joystick_port_1_joystick.map(trigger, plugin.joystick_action(1, direction))
+    # The modes are the Amiga's: the device robot (fsuae.input.devicerobotservice) puts a
+    # mouse in port 0 (whose mouse mode does nothing here) and a gamepad or the keyboard in
+    # port 1.
+    # REVIEW: The plugin's port 0 is only used if port 0 is put in joystick mode.
+    _fsemu_inputport.set_mode_by_index(joystick_port_1._port, 1)  # type: ignore
+    _fsemu_inputport.set_mode_by_index(joystick_port_0._port, 2)  # type: ignore
+    _fsemu_input.map_keyboard(list(plugin.keyboard_mapping_for(console)))  # type: ignore
+
+
+def _map_amiga() -> None:
     for trigger, action in [
         (fsemu.INPUTDEVICE_MOUSEYNEG, InputEvent.JOYPORT0_MOUSEYNEG),
         (fsemu.INPUTDEVICE_MOUSEXPOS, InputEvent.JOYPORT0_MOUSEXPOS),

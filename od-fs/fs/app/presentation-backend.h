@@ -57,6 +57,12 @@ void fsapp_presentation_add_display_refresh(const fsapp_frame_display_refresh_t 
 // a little in the past, so that the clocks' drift does not matter.
 int64_t fsapp_presentation_to_sdl_clock(int clock_id, int64_t time_ns);
 
+// The last refresh at or before called_ns, from when the windowing system expects a frame drawn
+// then to be shown (output_ns, a refresh to come) and the refresh period: output_ns less whole
+// periods. called_ns itself when one of them is not known.
+int64_t fsapp_presentation_get_last_refresh_ns(int64_t called_ns, int64_t output_ns,
+                                               int64_t period_ns);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

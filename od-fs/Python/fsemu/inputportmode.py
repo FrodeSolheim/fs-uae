@@ -13,3 +13,7 @@ class InputPortMode:
 
     def map(self, trigger: int, action: int) -> None:
         fsemu_c.inputmode_map(self._mode, trigger, action)
+
+    def clear(self) -> None:
+        """Maps every trigger to nothing."""
+        fsemu_c.inputmode_clear(self._mode)

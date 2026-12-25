@@ -78,7 +78,6 @@ PYTHON_PACKAGES: dict[str, str | None] = {
     "fsgui": "fsgui",
     "fsemu": "fsemu",
     "fsuae": TOP,
-    "fsuae_plugin": TOP,
     "uae": TOP,
     "app": TOP,
     "sdl3": None,
@@ -305,6 +304,10 @@ def python_violations(project_dir: Path) -> tuple[list[Violation], list[str]]:
         return violations, errors
     for package_dir in sorted(python_dir.iterdir()):
         if not package_dir.is_dir() or package_dir.name[0] in "_.":
+            continue
+        # A folder without Python files is no package: a package moved away leaves its ignored
+        # __pycache__ folders behind in a working tree.
+        if not any(package_dir.rglob("*.py")):
             continue
         if package_dir.name not in PYTHON_PACKAGES:
             errors.append(

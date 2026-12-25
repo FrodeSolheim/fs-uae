@@ -13,7 +13,7 @@ Cancel named cancel, for the automation channel's UI tree. Sizes are design unit
 
 from collections.abc import Callable
 
-from fsapp.surfaceapi.v1 import Band
+from fsapp.api.surface.v1 import Band
 from fsgui.borderlesswindow import BorderlessWindow
 from fsgui.button import Button
 from fsgui.font import Font

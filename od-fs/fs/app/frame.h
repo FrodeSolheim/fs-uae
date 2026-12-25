@@ -97,6 +97,9 @@ typedef struct fsapp_frame_presented {
 typedef struct fsapp_frame_display_refresh {
     // When the display refreshed (converted to SDL's clock).
     int64_t refresh_ns;
+    // When the windowing system called about it (0 when not known): not at the refresh itself
+    // (CoreVideo calls programs when they should draw the next frame).
+    int64_t called_ns;
     // The refresh period the display reported (0 when not known).
     int64_t period_ns;
     // When the windowing system expected a frame drawn at this refresh to be shown (CoreVideo's

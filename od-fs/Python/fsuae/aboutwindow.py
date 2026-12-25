@@ -3,7 +3,7 @@ import os
 from typing import Self
 
 from fsapp import fsapp
-from fsapp.surfaceapi.v1 import Keycode, KeyDown
+from fsapp.api.surface.v1 import Keycode, KeyDown
 from fsgui.font import Font, FontWeight
 from fsgui.image import Image
 from fsgui.label import Label

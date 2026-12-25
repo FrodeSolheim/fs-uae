@@ -11,13 +11,14 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from fsgui.button import BaseButton
-from fsgui.font import Font
+from fsgui.font import UI_FONT_SIZE, Font
 from fsgui.image import Image
 from fsgui.layout import VerticalLayout
 from fsgui.path import Path
 from fsgui.resources import get_images_dirs
 from fsgui.scale import get_scale
 from fsgui.signal import Signal
+from fsgui.theme import CONTROL_RADIUS
 from fsgui.types import TColour
 from fsgui.widget import Widget
 
@@ -32,14 +33,15 @@ ITEM_PADDING = 12
 # An item with a status line: its label and the status under it.
 STATUS_ITEM_HEIGHT = 48
 STATUS_ITEM_PADDING = 8
-ITEM_RADIUS = 2
+ITEM_RADIUS = CONTROL_RADIUS
 ICON_SIZE = 18
 ICON_GAP = 8
 FOCUS_RING_WIDTH = 2
 # The explicit mark: a dot at the item's right (a page with explicit settings).
 MARK_RADIUS = 3
 
-LABEL_FONT = Font("UI", 13, Font.SEMI_BOLD)
+# The label at the widgets' text size (fsgui/font.py), the status line smaller.
+LABEL_FONT = Font("UI", UI_FONT_SIZE, Font.SEMI_BOLD)
 STATUS_FONT = Font("UI", 12)
 
 

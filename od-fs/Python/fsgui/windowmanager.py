@@ -3,7 +3,7 @@ import weakref
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from fsapp.surfaceapi.v1 import Keymod, MouseButton, PointerShape
+from fsapp.api.surface.v1 import Keymod, MouseButton, PointerShape
 
 from .scale import get_scale, position_from_pixels, set_scale
 from .signal import Signal

@@ -1,5 +1,5 @@
-from fsapp.surfaceapi.v1 import Canvas, PointerShape, Shadow
-from fsapp.surfaceapi.v1 import Surface as SurfaceHandle
+from fsapp.api.surface.v1 import Canvas, PointerShape, Shadow
+from fsapp.api.surface.v1 import Surface as SurfaceHandle
 
 from ..types import Size
 from .id import get_next_id

@@ -55,6 +55,7 @@ from uae.config.settings import (
     HardDrive,
     MidiDefaults,
     MidiOutput,
+    SharedVolume,
     SoundBoards,
     SwapList,
     UAEOption,
@@ -65,6 +66,7 @@ from uae.config.settings import (
     whdload_archive_edit,
     whdload_preload,
 )
+from uae.config.volumes import SHARED_VOLUME, has_volume
 
 from fsuae.adfviewer.adfviewerwindow import open_file as open_in_adf_viewer
 from fsuae.alertservice import Alert
@@ -752,6 +754,44 @@ class WHDLoadRow(SettingRow):
         self.field.set_enabled(has_drive)
         self.detect_button.set_enabled(has_drive)
         self.preload_label.set_hidden(not adds_preload(arguments, whdload_preload(self.settings)))
+
+
+class SharedVolumeRow(SettingRow):
+    """Whether the configuration mounts the Shared folder as the volume Shared: when it starts,
+    after its other hard drives (shared_volume = 1, SharedVolume). A configuration that mounts a
+    volume called Shared of its own keeps it: the row says so while the box is checked."""
+
+    display_keys = KeySet.of(
+        options=("filesystem", "filesystem2", "hardfile", "hardfile2"),
+        option_prefixes=("uaehf",),
+    )
+
+    def __init__(self, config: Configuration, window: RowWindow) -> None:
+        self.shared_volume = SharedVolume()
+        super().__init__(config, self.shared_volume, window, "Shared volume:")
+
+    def create_controls(self) -> None:
+        self.check_box = CheckBox("Mount the Shared folder as Shared:", controlled=True)
+        self.on(self.check_box.toggled, self._toggled)
+
+    def row_controls(self) -> list[Widget]:
+        return [self.check_box]
+
+    def _toggled(self) -> None:
+        on = not self.shared_volume.get(self.config)
+        self.apply_edit(self.shared_volume.edit(self.config, on))
+
+    def has_own_shared_volume(self) -> bool:
+        return has_volume(self.config.explicit_options, SHARED_VOLUME)
+
+    def refresh_controls(self) -> None:
+        self.check_box.set_checked(self.shared_volume.get(self.config))
+
+    def status_text(self, reason: str | None) -> str:
+        text = super().status_text(reason)
+        if not text and self.shared_volume.get(self.config) and self.has_own_shared_volume():
+            return "This configuration has a Shared volume of its own, which it keeps"
+        return text
 
 
 class FollowedSettings(Protocol):

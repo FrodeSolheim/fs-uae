@@ -23,20 +23,8 @@ DEFAULT_HOLD = 1.0
 # How long the decorations take to fade out after the motion, in seconds.
 DECORATIONS_FADE = 0.5
 
-# The fixed crop's size (video_fs.cpp), and its pixel aspect ratio there (a pixel's width divided
-# by its height), which shows it at exactly 4:3.
+# The crop at the default monitor knobs (fsuae.monitorknobs), before a launch has chosen its own.
 PAL_CROP = (692, 540)
-NTSC_CROP = (672, 432)
-PAL_PIXEL_ASPECT_RATIO = 720 / 692
-NTSC_PIXEL_ASPECT_RATIO = 6 / 7
-
-
-def crop_size(ntsc: bool) -> tuple[int, int]:
-    return NTSC_CROP if ntsc else PAL_CROP
-
-
-def pixel_aspect_ratio(ntsc: bool) -> float:
-    return NTSC_PIXEL_ASPECT_RATIO if ntsc else PAL_PIXEL_ASPECT_RATIO
 
 
 def duration_from_environment(value: str | None, default: float = DEFAULT_DURATION) -> float:

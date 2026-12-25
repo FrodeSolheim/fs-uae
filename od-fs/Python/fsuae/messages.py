@@ -29,6 +29,8 @@ FSUAE_MESSAGES_WRITE_PROTECT = 10017
 # Stops the launch's session (<launch>); the core then waits for the next start, and sends the
 # session's stopped event once the shutdown is complete.
 FSUAE_MESSAGES_STOP = 10018
+# Runs an emulator plugin's session as a launch: <launch>\n<plugin>\n<module>\n<file>.
+FSUAE_MESSAGES_START_PLUGIN = 10019
 
 _channel = None
 

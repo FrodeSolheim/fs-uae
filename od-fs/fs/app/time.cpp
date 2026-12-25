@@ -47,7 +47,7 @@ int64_t fsapp_time_sleep_until_with_current_time_ns(int64_t until_ns, int64_t no
     }
 #endif
     while (now_ns < until_ns) {
-        fsapp_time_mm_pause();
+        SDL_CPUPauseInstruction();
         now_ns = (int64_t)SDL_GetTicksNS();
     }
 
@@ -78,7 +78,7 @@ int64_t fsapp_time_wait_until_ns(int64_t until_ns)
     }
     while (now_ns < until_ns) {
         // FIXME: busy looping right now
-        fsapp_time_mm_pause();
+        SDL_CPUPauseInstruction();
         now_ns = (int64_t)SDL_GetTicksNS();
     }
     if (now_ns - until_ns > (int64_t)SDL_MS_TO_NS(1)) {

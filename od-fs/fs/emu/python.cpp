@@ -9,8 +9,11 @@
 #include "fs/emu/input.h"
 #include "fs/emu/layout.h"
 #include "fs/emu/mainloop.h"
+#include "fs/emu/mouse.h"
+#include "fs/emu/frame.h"
 #include "fs/emu/perfgui.h"
 #include "fs/emu/screenshot.h"
+#include "fs/emu/sdlinput.h"
 #include "fs/emu/video.h"
 
 // ----------------------
@@ -30,8 +33,19 @@ static PyObject *fsemu_python_post(PyObject *self, PyObject *args)
     Py_RETURN_NONE;
 }
 
-// Sets the performance graph's mode from a performance_gui value (off, sidebars, detailed, or the
-// old values 1 and 2), as given in a config. Returns False for another value (which is logged).
+// Sets how the emulation keeps time without vsync from a pacing value (match, exact or asap).
+static PyObject *fsemu_python_set_pacing(PyObject *self, PyObject *args)
+{
+    const char *value;
+    if (!PyArg_ParseTuple(args, "s:set_pacing", &value)) {
+        return NULL;
+    }
+    return PyBool_FromLong(fsemu_frame_set_pacing_from_string(value));
+}
+
+// Sets the performance graph's mode from a performance_gui value (off, simple, detailed, sidebars,
+// or the old values 1 and 2), as given in a config. Returns False for another value (which is
+// logged).
 static PyObject *fsemu_python_set_performance_gui(PyObject *self, PyObject *args)
 {
     const char *value;
@@ -49,6 +63,41 @@ static PyObject *fsemu_python_set_screenshots_output_dir(PyObject *self, PyObjec
     }
     fsemu_screenshot_set_output_dir(dir);
     Py_RETURN_NONE;
+}
+
+// set_initial_input_grab(on): whether the next session grabs the input when it starts.
+static PyObject *fsemu_python_set_initial_input_grab(PyObject *self, PyObject *args)
+{
+    int on;
+    if (!PyArg_ParseTuple(args, "p:set_initial_input_grab", &on)) {
+        return NULL;
+    }
+    fsemu_mouse_set_initial_grab(on != 0);
+    Py_RETURN_NONE;
+}
+
+// set_controllers_in_background(in_background): True, False or None for the default.
+static PyObject *fsemu_python_set_controllers_in_background(PyObject *self, PyObject *args)
+{
+    PyObject *in_background;
+    if (!PyArg_ParseTuple(args, "O:set_controllers_in_background", &in_background)) {
+        return NULL;
+    }
+    fsemu_sdlinput_background_t value = FSEMU_SDLINPUT_BACKGROUND_DEFAULT;
+    if (in_background != Py_None) {
+        int on = PyObject_IsTrue(in_background);
+        if (on < 0) {
+            return NULL;
+        }
+        value = on ? FSEMU_SDLINPUT_BACKGROUND_ON : FSEMU_SDLINPUT_BACKGROUND_OFF;
+    }
+    fsemu_sdlinput_set_controllers_in_background(value);
+    Py_RETURN_NONE;
+}
+
+static PyObject *fsemu_python_get_default_controllers_in_background(PyObject *self, PyObject *args)
+{
+    return PyBool_FromLong(fsemu_sdlinput_get_default_controllers_in_background());
 }
 
 static PyObject *fsemu_python_get_screenshots_dir(PyObject *self, PyObject *args)
@@ -183,6 +232,21 @@ static PyObject *fsemu_python_inputmode_map(PyObject *self, PyObject *args)
     Py_RETURN_NONE;
 }
 
+static PyObject *fsemu_python_inputmode_clear(PyObject *self, PyObject *args)
+{
+    PyObject *capsule;
+    if (!PyArg_ParseTuple(args, "O:inputmode_clear", &capsule)) {
+        return NULL;
+    }
+    fsemu_inputmode_t *mode =
+        (fsemu_inputmode_t *)PyCapsule_GetPointer(capsule, "fsemu_inputmode_t");
+    if (mode == NULL) {
+        return NULL;
+    }
+    fsemu_inputmode_clear(mode);
+    Py_RETURN_NONE;
+}
+
 // ----------------------
 
 // Hands the emulation surface (created by fsemu) over to the program's emulator window. Unstable:
@@ -205,7 +269,8 @@ static PyObject *fsemu_python_emulation_surface(PyObject *self, PyObject *args)
 }
 
 // The picture rectangle fsemu's layout gives for a source size in an emulation surface at a
-// rectangle (pixels), under the current picture policies:
+// rectangle (pixels), under the current picture policies, with half steps (the Amiga's own screens,
+// not RTG):
 // fit_picture(area, source_size, pixel_aspect_ratio).
 static PyObject *fsemu_python_fit_picture(PyObject *self, PyObject *args)
 {
@@ -217,7 +282,8 @@ static PyObject *fsemu_python_fit_picture(PyObject *self, PyObject *args)
         return NULL;
     }
     fsemu_rect_t picture;
-    fsemu_layout_fit_picture(&area, source_width, source_height, pixel_aspect_ratio, &picture);
+    fsemu_layout_fit_picture(&area, source_width, source_height, pixel_aspect_ratio, true,
+                             &picture);
     return Py_BuildValue("(iiii)", picture.x, picture.y, picture.w, picture.h);
 }
 
@@ -231,6 +297,90 @@ static PyObject *fsemu_python_set_filled_while_empty(PyObject *self, PyObject *a
     }
     fsemu_mainloop_set_filled_while_empty(filled != 0);
     Py_RETURN_NONE;
+}
+
+// Sets the monitor knobs (fs/emu/layout.h): set_monitor_knobs(h_position, v_position, pal_h_size,
+// pal_v_size, ntsc_h_size, ntsc_v_size).
+static PyObject *fsemu_python_set_monitor_knobs(PyObject *self, PyObject *args)
+{
+    int h_position, v_position, pal_h_size, pal_v_size, ntsc_h_size, ntsc_v_size;
+    if (!PyArg_ParseTuple(args, "iiiiii:set_monitor_knobs", &h_position, &v_position, &pal_h_size,
+                          &pal_v_size, &ntsc_h_size, &ntsc_v_size)) {
+        return NULL;
+    }
+    fsemu_layout_set_monitor_position(h_position, v_position);
+    fsemu_layout_set_monitor_size(FSEMU_LAYOUT_VIDEO_STANDARD_PAL, pal_h_size, pal_v_size);
+    fsemu_layout_set_monitor_size(FSEMU_LAYOUT_VIDEO_STANDARD_NTSC, ntsc_h_size, ntsc_v_size);
+    Py_RETURN_NONE;
+}
+
+// Shows the picture with square pixels (the square pixels stretch mode), or with the source's own
+// pixel aspect ratio (the correct aspect stretch mode): set_square_pixels(on).
+static PyObject *fsemu_python_set_square_pixels(PyObject *self, PyObject *args)
+{
+    int on;
+    if (!PyArg_ParseTuple(args, "p:set_square_pixels", &on)) {
+        return NULL;
+    }
+    // REVIEW: The stretch mode is a plain int, set here on the UI thread and read on the drawing
+    // side, as FSEMU_STRETCH_MODE's was only at start-up so far.
+    fsemu_layout_set_stretch_mode(on ? FSEMU_STRETCH_MODE_SQUARE_PIXELS
+                                     : FSEMU_STRETCH_MODE_CORRECT_ASPECT);
+    Py_RETURN_NONE;
+}
+
+// Parses an area picture: None (no picture), or (x, y, w, h, pixel_aspect_ratio).
+static bool fsemu_python_parse_area_picture(PyObject *object, fsemu_layout_area_picture_t *picture)
+{
+    *picture = {};
+    if (object == Py_None) {
+        return true;
+    }
+    if (!PyArg_ParseTuple(object, "iiiid:set_area_pictures", &picture->x, &picture->y, &picture->w,
+                          &picture->h, &picture->pixel_aspect_ratio)) {
+        return false;
+    }
+    if (picture->w <= 0 || picture->h <= 0) {
+        PyErr_SetString(PyExc_ValueError, "an area must have a width and a height");
+        return false;
+    }
+    picture->set = true;
+    return true;
+}
+
+// Sets the area fit's pictures (fs/emu/layout.h) for PAL and NTSC, each None or
+// (x, y, w, h, pixel_aspect_ratio): set_area_pictures(pal, ntsc). With both None, the area fit is
+// off.
+static PyObject *fsemu_python_set_area_pictures(PyObject *self, PyObject *args)
+{
+    PyObject *pal_object, *ntsc_object;
+    if (!PyArg_ParseTuple(args, "OO:set_area_pictures", &pal_object, &ntsc_object)) {
+        return NULL;
+    }
+    fsemu_layout_area_picture_t pal, ntsc;
+    if (!fsemu_python_parse_area_picture(pal_object, &pal) ||
+        !fsemu_python_parse_area_picture(ntsc_object, &ntsc)) {
+        return NULL;
+    }
+    fsemu_layout_set_area_pictures(&pal, &ntsc);
+    Py_RETURN_NONE;
+}
+
+// Sets whether the area fit shows the area in whole steps: set_integer_scaling(on).
+static PyObject *fsemu_python_set_integer_scaling(PyObject *self, PyObject *args)
+{
+    int on;
+    if (!PyArg_ParseTuple(args, "p:set_integer_scaling", &on)) {
+        return NULL;
+    }
+    fsemu_layout_set_integer_scaling(on != 0);
+    Py_RETURN_NONE;
+}
+
+// Whether the picture is shown with square pixels (the square pixels stretch mode).
+static PyObject *fsemu_python_get_square_pixels(PyObject *self, PyObject *args)
+{
+    return PyBool_FromLong(fsemu_layout_stretch_mode() == FSEMU_STRETCH_MODE_SQUARE_PIXELS);
 }
 
 // The emulation surface's rectangle and its picture rectangle, or None with no picture:
@@ -256,8 +406,19 @@ static PyMethodDef fsemu_python_methods[] = {
     {"post", fsemu_python_post, METH_VARARGS, "..."},
     {"set_paused", fsemu_python_set_paused, METH_VARARGS, "..."},
     {"is_paused", fsemu_python_is_paused, METH_VARARGS, "..."},
+    {"set_pacing", fsemu_python_set_pacing, METH_VARARGS, "..."},
+    {"set_monitor_knobs", fsemu_python_set_monitor_knobs, METH_VARARGS, "..."},
+    {"set_square_pixels", fsemu_python_set_square_pixels, METH_VARARGS, "..."},
+    {"get_square_pixels", fsemu_python_get_square_pixels, METH_NOARGS, "..."},
+    {"set_area_pictures", fsemu_python_set_area_pictures, METH_VARARGS, "..."},
+    {"set_integer_scaling", fsemu_python_set_integer_scaling, METH_VARARGS, "..."},
     {"set_performance_gui", fsemu_python_set_performance_gui, METH_VARARGS, "..."},
     {"set_screenshots_output_dir", fsemu_python_set_screenshots_output_dir, METH_VARARGS, "..."},
+    {"set_controllers_in_background", fsemu_python_set_controllers_in_background, METH_VARARGS,
+     "..."},
+    {"set_initial_input_grab", fsemu_python_set_initial_input_grab, METH_VARARGS, "..."},
+    {"get_default_controllers_in_background", fsemu_python_get_default_controllers_in_background,
+     METH_NOARGS, "..."},
     {"get_screenshots_dir", fsemu_python_get_screenshots_dir, METH_VARARGS,
      "The directory screenshots go to, which may not exist yet, or \"\" when there is none."},
 #if 0
@@ -278,6 +439,7 @@ static PyMethodDef fsemu_python_methods[] = {
     //  METH_VARARGS,
     //  "..."},
     {"inputmode_map", fsemu_python_inputmode_map, METH_VARARGS, "..."},
+    {"inputmode_clear", fsemu_python_inputmode_clear, METH_VARARGS, "..."},
 
     {NULL, NULL, 0, NULL}};
 

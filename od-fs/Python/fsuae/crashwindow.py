@@ -18,8 +18,8 @@ import time
 from pathlib import Path
 
 import _fsapp
-from fsapp.surfaceapi import surface_api
-from fsapp.surfaceapi.v1 import Keycode, KeyDown
+from fsapp.api.surface import surface_api
+from fsapp.api.surface.v1 import Keycode, KeyDown
 from fsgui.button import Button
 from fsgui.checkbox import CheckBox
 from fsgui.label import Label
@@ -42,6 +42,7 @@ from fsuae.crashreportsettings import (
     set_include_memory_dump,
 )
 from fsuae.crashupload import SendChoices, UploadResult
+from fsuae.gui.description import Description
 from fsuae.gui.theme import secondary_text
 from fsuae.gui.workspacewindow import WorkspaceWindow
 from fsuae.services.reportservice import ReportService
@@ -154,17 +155,17 @@ class CrashWindow(WorkspaceWindow):
         ).fill()
         count = self._count_text()
         if count:
-            Label(count, wrap=True, text_color=secondary_text).fill()
+            Description(count).fill()
         Spacer(height=4)
         self.include_log = CheckBox(INCLUDE_LOG_TEXT)
         self.include_log.set_checked(settings is not None and get_include_log(settings))
-        Label(INCLUDE_LOG_NOTE, wrap=True, text_color=secondary_text).fill()
+        Description(INCLUDE_LOG_NOTE).fill()
         Spacer(height=4)
         self.include_memory_dump = CheckBox(INCLUDE_MEMORY_DUMP_TEXT)
         self.include_memory_dump.set_checked(
             settings is not None and get_include_memory_dump(settings)
         )
-        Label(INCLUDE_MEMORY_DUMP_NOTE, wrap=True, text_color=secondary_text).fill()
+        Description(INCLUDE_MEMORY_DUMP_NOTE).fill()
         Spacer(height=4)
         with HorizontalLayout(gap=8):
             self.show_report_button = Button("Show report").on_activate(self.show_report)

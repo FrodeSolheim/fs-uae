@@ -697,7 +697,7 @@ void fsapp_compositor_draw_below(const fsapp_snapshot_t *snapshot)
 // rectangle as they are after the wait (with a commit made in it, the new content), both cut to
 // what was uploaded and placed where the surface is drawn with the frame plan's arithmetic (its
 // rectangle, mapped onto its drawn rectangle and clipped), at the surface's depth with the
-// streamed-content program and the content's filter; with a pass chain (fs/app/chain-runner.h), its
+// streamed-content program of the content's filter; with a pass chain (fs/app/chain-runner.h), its
 // output in place of the front texture, as a source rectangle of its size, with nearest filtering,
 // after running the chain when it must. Only the picture: what step 1 and 2 drew behind it shows in
 // the bars. With no content after the wait while it is filled while empty and step 1 did not fill
@@ -723,6 +723,7 @@ static void draw_streamed_content(const fsapp_snapshot_t *snapshot,
     int texture_width = content.texture_width;
     int texture_height = content.texture_height;
     GLint filter = content.filter == FSAPP_SURFACE_STREAM_FILTER_NEAREST ? GL_NEAREST : GL_LINEAR;
+    bool sharp = content.filter == FSAPP_SURFACE_STREAM_FILTER_SHARP;
     if (has_picture) {
         // REVIEW: The chain's output has the picture rectangle's size in the surface's buffer
         // pixels, and is stretched (nearest filtering) where step 4 draws the picture at another
@@ -748,6 +749,7 @@ static void draw_streamed_content(const fsapp_snapshot_t *snapshot,
             texture_height = picture.height;
             source = {0.0, 0.0, (double)picture.width, (double)picture.height};
             filter = GL_NEAREST;
+            sharp = false;
         }
     }
     bool draws_picture =
@@ -773,8 +775,14 @@ static void draw_streamed_content(const fsapp_snapshot_t *snapshot,
         fsapp_gldraw_end_program();
     }
     if (draws_picture) {
-        fsapp_gldraw_begin_program(FSAPP_GLDRAW_PROGRAM_STREAMED, snapshot->window.pixel_width,
-                                   snapshot->window.pixel_height);
+        fsapp_gldraw_begin_program(sharp ? FSAPP_GLDRAW_PROGRAM_STREAMED_SHARP
+                                         : FSAPP_GLDRAW_PROGRAM_STREAMED,
+                                   snapshot->window.pixel_width, snapshot->window.pixel_height);
+        if (sharp) {
+            fsapp_gldraw_set_texture_scale(texture_width, texture_height,
+                                           (float)(clipped_picture.width / clipped_source.width),
+                                           (float)(clipped_picture.height / clipped_source.height));
+        }
         glBindTexture(GL_TEXTURE_2D, texture);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);

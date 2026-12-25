@@ -72,6 +72,11 @@ void fsuae_report_add_change(int launch, const char *key, const char *value, con
 void fsuae_report_add_warning(int launch, const char *id, const char *title, const char *body,
                               const char *path);
 
+// Adds the session's failed event: an emulator plugin's session could not be started, or stopped
+// with an error, and why, as a text for the user ("" when it is not known). Before the stopped
+// event. Emulation thread only.
+void fsuae_report_add_failed(int launch, const char *reason);
+
 // Adds the session's stopped event: the launch's session has stopped on the stop command, and its
 // shutdown is complete. Sent outside a frame, with fsuae_report_send_events. Emulation thread only.
 void fsuae_report_add_stopped(int launch);
@@ -99,8 +104,8 @@ void fsuae_report_send_events(void);
 // take_report_and_events() -> (report, events): the newest report not taken as (launch, text), or
 // None, and the events not taken, in session order, each ("outcome", launch, request, key, kind,
 // value, reason), ("change", launch, key, value, cause), ("warning", launch, id, title,
-// body, path) or ("stopped", launch), the kind being "applied", "rejected", "superseded" or
-// "processed". Empties the slot.
+// body, path), ("failed", launch, reason) or ("stopped", launch), the kind being "applied",
+// "rejected", "superseded" or "processed". Empties the slot.
 PyObject *fsuae_report_python_take(PyObject *self, PyObject *args);
 
 #ifdef __cplusplus

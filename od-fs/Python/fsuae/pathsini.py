@@ -8,6 +8,8 @@ import os
 import tempfile
 from dataclasses import dataclass
 
+from fsuae.cleanpath import clean_path
+
 PATHS_INI_NAME = "Paths.ini"
 PATHS_SECTION = "paths"
 BASE_DIR_KEY = "base_dir"
@@ -190,13 +192,14 @@ def next_base_dir(default_data_dir: str) -> str:
     """The data directory the next start uses with the default data directory's Paths.ini as it is
     now (when no data directory is chosen for the run): base_dir as the resolver makes it absolute
     (~ is the home directory, a relative path is in the default data directory), else the default
-    data directory. PathsIniError when Paths.ini is not valid."""
+    data directory, cleaned up as FS-UAE 5 cleans up the resolver's paths (clean_path), so that it
+    is the folder the next start shows and uses. PathsIniError when Paths.ini is not valid."""
     value = read_base_dir(paths_ini_file(default_data_dir)) or "."
     if value == "~" or value.startswith("~" + os.sep) or value.startswith("~/"):
         path = os.path.join(os.path.expanduser("~"), value[2:])
     else:
         path = os.path.join(default_data_dir, value) if value != "." else default_data_dir
-    return _strip_trailing_separators(path)
+    return clean_path(_strip_trailing_separators(path))
 
 
 def _strip_trailing_separators(path: str) -> str:

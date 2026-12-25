@@ -20,7 +20,7 @@ import logging
 from typing import Protocol
 
 import _fsapp
-from fsapp.surfaceapi.v1 import Band, Keycode, Keymod, Role
+from fsapp.api.surface.v1 import Band, Keycode, Keymod, Role
 from fsemu.pause import Pause
 from fsgui.signal import Signal
 from fsgui.window import Window
@@ -28,6 +28,7 @@ from fsgui.windowmanager import WindowManager
 from fsuae import launches
 from fsuae.configwindow import ConfigurationWindow
 
+from app import startzoom
 from app.dock import Dock
 from app.launch import (
     add_start_failure_listener,
@@ -170,11 +171,12 @@ class UIWindows:
     def _on_start(self) -> None:
         """A configuration has been started: Start in the default front end zooms the emulator
         window in over the UI, which hides when the zoom ends unless F12 or Mod+B has shown it
-        since, and the Amiga has the focus at once; other starts hide the UI at once."""
+        since, and the Amiga has the focus at once; other starts, and all starts while the zoom is
+        disabled (startzoom.enabled), hide the UI at once."""
         zoom = self._start_zoom
         if zoom is None:
             self.hide()
-        elif started_from_front_end():
+        elif started_from_front_end() and startzoom.enabled():
             self._hide_after_zoom = True
             zoom.start(on_end=self._on_zoom_end)
             self._amiga_window.focus()
@@ -185,15 +187,20 @@ class UIWindows:
 
     def _on_start_failed(self) -> None:
         """A Start has failed, which leaves no session (also when one ran before it, since a Start
-        stops it first): the UI shows, so that the error and the configurations can be seen."""
+        stops it first): the UI shows, so that the error and the configurations can be seen, and the
+        input grab is let go, as when a launch has stopped."""
+        _fsapp.release_input_grab()
         if not self._shown or self._hide_after_zoom:
             self.show()
 
     def _on_stopped(self, launch: launches.Launch) -> None:
-        """Stop has ended the launch, with no Start after it: back to the workspace. The session
-        window hides, the UI shows if it is hidden, and the window of the configuration that ran
-        gets the focus, else the UI window that had it last; with neither, the workspace is empty
-        (the drop panel shows) and the focus stays with the emulator window."""
+        """The launch has ended, by Stop or by itself (an emulator plugin's program has ended), with
+        no Start after it: back to the workspace. The input grab is let go, since the focus may stay
+        with the emulator window, where it would stay applied. The session window hides, the UI
+        shows if it is hidden, and the window of the configuration that ran gets the focus, else the
+        UI window that had it last; with neither, the workspace is empty (the drop panel shows) and
+        the focus stays with the emulator window."""
+        _fsapp.release_input_grab()
         if self._session_window is not None:
             self._session_window.set_visible(False)
         self._session_window_focused_last = False
@@ -253,7 +260,7 @@ class UIWindows:
             if not window.is_destroyed():
                 window.set_visible(True)
         session_window = None
-        if launches.current() is not None:
+        if launches.current_launch() is not None:
             session_window = self._show_session_window()
         self._shown = True
         target = self._focus_target()
@@ -271,7 +278,7 @@ class UIWindows:
         """Mod+B: with no session, nothing; with the UI hidden, shows it with the session window
         focused; from the session window, gives the focus back; else (a UI window or the Amiga
         focused) focuses the session window."""
-        if launches.current() is None:
+        if launches.current_launch() is None:
             return
         if not self._shown or self._hide_after_zoom:
             self.show(focus_session_window=True)
@@ -339,10 +346,12 @@ class UIWindows:
     def _focus_target(self) -> Window | None:
         """The first time in a launch, the live configuration's window; later, the window that had
         the focus last, else the live configuration's window if it is shown, else the last UI window
-        shown, else none."""
-        live = launches.current()
-        if live is not None and live.launch != self._focused_launch:
-            self._focused_launch = live.launch
+        shown, else the session window if it is shown (a launch with no configuration, an emulator
+        plugin's, may have no other window: focusing it takes the focus, and so the input grab, from
+        the emulator), else none."""
+        current = launches.current_launch()
+        if current is not None and current.number != self._focused_launch:
+            self._focused_launch = current.number
             window = self.live_window()
             if window is not None:
                 return window
@@ -361,7 +370,12 @@ class UIWindows:
             for w in WindowManager.get().get_windows()
             if is_ui_window(w) and w.visible and not w.is_destroyed()
         ]
-        return shown[-1] if shown else None
+        if shown:
+            return shown[-1]
+        session_window = self._session_window
+        if session_window is not None and session_window.visible:
+            return session_window
+        return None
 
     def _on_window_focused(self, window: Window) -> None:
         if is_ui_window(window):

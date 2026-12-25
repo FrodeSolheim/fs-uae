@@ -1,9 +1,17 @@
 #define FSEMU_INTERNAL
 #include "fs/emu/mainloop.h"
 
+#include <stdint.h>
+#include <string.h>
+
+#include <algorithm>
+#include <atomic>
+
+#include "fs/app/events.h"
 #include "fs/app/input.h"
 #include "fs/app/main.h"
 #include "fs/app/mainthread.h"
+#include "fs/app/shortcuts.h"
 #include "fs/app/snapshot.h"
 #include "fs/app/surface.h"
 #include "fs/app/time.h"
@@ -27,22 +35,55 @@ static fsapp_surface_t *fsemu_mainloop_surface;
 // Set on the drawing side once the video is initialised (fsemu_mainloop_video_initialized).
 static SDL_AtomicInt fsemu_mainloop_video_initialized_flag;
 
-// Mod+S: the integer fit policy on, or back to the fit policy it replaced (fit, or stretch with the
-// FILL_SCREEN stretch mode).
-static void fsemu_mainloop_toggle_integer_fit(void)
+// Mod+S: the next of the fit, lines and integer policies (from stretch, the FILL_SCREEN stretch
+// mode, to lines, and back to stretch instead of fit).
+static void fsemu_mainloop_cycle_fit_policy(void)
 {
+    static const char *const names[] = {"fit", "lines", "integer", "stretch"};
     // Only the event hook (the host window side) uses this.
-    static fsemu_layout_fit_policy_t policy_before_integer = FSEMU_LAYOUT_FIT_POLICY_FIT;
+    static fsemu_layout_fit_policy_t policy_before_steps = FSEMU_LAYOUT_FIT_POLICY_FIT;
     fsemu_layout_fit_policy_t policy = fsemu_layout_get_fit_policy();
-    if (policy == FSEMU_LAYOUT_FIT_POLICY_INTEGER) {
-        fsemu_layout_set_fit_policy(policy_before_integer);
+    if (policy == FSEMU_LAYOUT_FIT_POLICY_LINES) {
+        policy = FSEMU_LAYOUT_FIT_POLICY_INTEGER;
+    } else if (policy == FSEMU_LAYOUT_FIT_POLICY_INTEGER) {
+        policy = policy_before_steps;
     } else {
-        policy_before_integer = policy;
-        fsemu_layout_set_fit_policy(FSEMU_LAYOUT_FIT_POLICY_INTEGER);
+        policy_before_steps = policy;
+        policy = FSEMU_LAYOUT_FIT_POLICY_LINES;
     }
+    fsemu_layout_set_fit_policy(policy);
+    SDL_Log("Fit policy: %s", names[policy]);
+    fsapp_events_push_string(FSEMU_LAYOUT_FIT_POLICY_EVENT, names[policy]);
 }
 
-// Mod+K: the auto crop policy on or off (not Mod+C, which macOS's Cmd+C, copy, needs).
+// Mod+I: the next filter (linear, sharp, nearest).
+// REVIEW: Temporary, to compare the filters until there is a setting.
+static void fsemu_mainloop_cycle_filter(void)
+{
+    fsemu_layout_filter_t filter;
+    const char *name;
+    switch (fsemu_layout_get_filter()) {
+    case FSEMU_LAYOUT_FILTER_LINEAR:
+        filter = FSEMU_LAYOUT_FILTER_SHARP;
+        name = "sharp";
+        break;
+    case FSEMU_LAYOUT_FILTER_SHARP:
+        filter = FSEMU_LAYOUT_FILTER_NEAREST;
+        name = "nearest";
+        break;
+    default:
+        filter = FSEMU_LAYOUT_FILTER_LINEAR;
+        name = "linear";
+        break;
+    }
+    fsemu_layout_set_filter(filter);
+    SDL_Log("Filter: %s", name);
+    fsapp_events_push_string(FSEMU_LAYOUT_FILTER_EVENT, name);
+}
+
+// Mod+Z: the auto crop policy on or off (not Mod+C, which macOS's Cmd+C, copy, needs; Mod+K, which
+// was it until 2026-12-20, is full keyboard emulation, as in FS-UAE 3). Only while the emulation
+// has the input, so that Cmd+Z (undo) reaches a text field otherwise.
 static void fsemu_mainloop_toggle_auto_crop(void)
 {
     if (fsemu_layout_get_crop_policy() == FSEMU_LAYOUT_CROP_POLICY_AUTO) {
@@ -52,12 +93,55 @@ static void fsemu_mainloop_toggle_auto_crop(void)
     }
 }
 
+// Mod+arrows move the picture on the monitor's glass, and Mod+Shift+arrows make it larger or
+// smaller (fs/emu/layout.h, the monitor knobs): one step per press and repeat. The sizes changed
+// are those of the video standard shown last.
+typedef enum {
+    FSEMU_MAINLOOP_KNOB_LEFT,
+    FSEMU_MAINLOOP_KNOB_RIGHT,
+    FSEMU_MAINLOOP_KNOB_UP,
+    FSEMU_MAINLOOP_KNOB_DOWN,
+    FSEMU_MAINLOOP_KNOB_NARROWER,
+    FSEMU_MAINLOOP_KNOB_WIDER,
+    FSEMU_MAINLOOP_KNOB_SHORTER,
+    FSEMU_MAINLOOP_KNOB_TALLER,
+} fsemu_mainloop_knob_turn_t;
+
+static void fsemu_mainloop_turn_monitor_knob(fsemu_mainloop_knob_turn_t turn)
+{
+    fsemu_layout_video_standard_t standard = fsemu_layout_get_monitor_standard();
+    fsemu_layout_monitor_knobs_t knobs;
+    fsemu_layout_get_monitor_knobs(standard, &knobs);
+    char text[64];
+    if (turn <= FSEMU_MAINLOOP_KNOB_DOWN) {
+        int h = knobs.h_position + (turn == FSEMU_MAINLOOP_KNOB_RIGHT) -
+                (turn == FSEMU_MAINLOOP_KNOB_LEFT);
+        int v = knobs.v_position + (turn == FSEMU_MAINLOOP_KNOB_DOWN) -
+                (turn == FSEMU_MAINLOOP_KNOB_UP);
+        fsemu_layout_set_monitor_position(h, v);
+        fsemu_layout_get_monitor_knobs(standard, &knobs);
+        SDL_snprintf(text, sizeof(text), "position %d %d", knobs.h_position, knobs.v_position);
+    } else {
+        int h = knobs.h_size + (turn == FSEMU_MAINLOOP_KNOB_WIDER) -
+                (turn == FSEMU_MAINLOOP_KNOB_NARROWER);
+        int v = knobs.v_size + (turn == FSEMU_MAINLOOP_KNOB_TALLER) -
+                (turn == FSEMU_MAINLOOP_KNOB_SHORTER);
+        fsemu_layout_set_monitor_size(standard, h, v);
+        fsemu_layout_get_monitor_knobs(standard, &knobs);
+        SDL_snprintf(text, sizeof(text), "size %s %d %d",
+                     standard == FSEMU_LAYOUT_VIDEO_STANDARD_NTSC ? "ntsc" : "pal", knobs.h_size,
+                     knobs.v_size);
+    }
+    fsapp_events_push_string(FSEMU_LAYOUT_MONITOR_EVENT, text);
+}
+
 void fsemu_mainloop_handle_event(SDL_Event *event)
 {
     fsemu_sdlinput_handle_event(event);
 }
 
-// fsemu's shortcuts (Mod+P, Mod+S, Mod+K and Mod+O), called on the host window side.
+// fsemu's shortcuts (Mod+P, Mod+S, Mod+I, Mod+Z, Mod+J, Mod+O, and Mod+arrows and Mod+Shift+arrows
+// for the monitor knobs), called on the host window side.
 
 static void fsemu_mainloop_toggle_paused_shortcut(void *data)
 {
@@ -65,9 +149,14 @@ static void fsemu_mainloop_toggle_paused_shortcut(void *data)
     fsemu_control_toggle_paused();
 }
 
-static void fsemu_mainloop_toggle_integer_fit_shortcut(void *data)
+static void fsemu_mainloop_cycle_fit_policy_shortcut(void *data)
 {
-    fsemu_mainloop_toggle_integer_fit();
+    fsemu_mainloop_cycle_fit_policy();
+}
+
+static void fsemu_mainloop_cycle_filter_shortcut(void *data)
+{
+    fsemu_mainloop_cycle_filter();
 }
 
 static void fsemu_mainloop_toggle_auto_crop_shortcut(void *data)
@@ -80,17 +169,59 @@ static void fsemu_mainloop_toggle_perfgui_mode_shortcut(void *data)
     fsemu_perfgui_toggle_mode();
 }
 
+static void fsemu_mainloop_toggle_pacing_shortcut(void *data)
+{
+    fsemu_frame_toggle_pacing();
+}
+
+static void fsemu_mainloop_turn_monitor_knob_shortcut(void *data)
+{
+    fsemu_mainloop_turn_monitor_knob((fsemu_mainloop_knob_turn_t)(intptr_t)data);
+}
+
+// Registers a monitor knob's shortcut: it repeats, and is only a shortcut while the emulation has
+// the input, so that a text field gets Cmd+Left and Cmd+Shift+Left on macOS.
+static void fsemu_mainloop_register_knob_shortcut(SDL_Keycode key, SDL_Keymod modifiers,
+                                                  fsemu_mainloop_knob_turn_t turn)
+{
+    int id = fsapp_main_register_shortcut(key, modifiers, fsemu_mainloop_turn_monitor_knob_shortcut,
+                                          (void *)(intptr_t)turn);
+    if (id != 0) {
+        fsapp_main_set_shortcut_flags(id,
+                                      FSAPP_SHORTCUTS_REPEATS | FSAPP_SHORTCUTS_EMULATION_INPUT);
+    }
+}
+
 static void fsemu_mainloop_register_shortcuts(void)
 {
     SDL_Keymod mod = fsapp_main_get_shortcut_mod();
     fsapp_main_register_shortcut(SDLK_P, mod, fsemu_mainloop_toggle_paused_shortcut, NULL);
-    fsapp_main_register_shortcut(SDLK_S, mod, fsemu_mainloop_toggle_integer_fit_shortcut, NULL);
-    fsapp_main_register_shortcut(SDLK_K, mod, fsemu_mainloop_toggle_auto_crop_shortcut, NULL);
+    fsapp_main_register_shortcut(SDLK_S, mod, fsemu_mainloop_cycle_fit_policy_shortcut, NULL);
+    fsapp_main_register_shortcut(SDLK_I, mod, fsemu_mainloop_cycle_filter_shortcut, NULL);
+    int auto_crop =
+        fsapp_main_register_shortcut(SDLK_Z, mod, fsemu_mainloop_toggle_auto_crop_shortcut, NULL);
+    fsapp_main_set_shortcut_flags(auto_crop, FSAPP_SHORTCUTS_EMULATION_INPUT);
+    fsapp_main_register_shortcut(SDLK_J, mod, fsemu_mainloop_toggle_pacing_shortcut, NULL);
     fsapp_main_register_shortcut(SDLK_O, mod, fsemu_mainloop_toggle_perfgui_mode_shortcut, NULL);
+    fsemu_mainloop_register_knob_shortcut(SDLK_LEFT, mod, FSEMU_MAINLOOP_KNOB_LEFT);
+    fsemu_mainloop_register_knob_shortcut(SDLK_RIGHT, mod, FSEMU_MAINLOOP_KNOB_RIGHT);
+    fsemu_mainloop_register_knob_shortcut(SDLK_UP, mod, FSEMU_MAINLOOP_KNOB_UP);
+    fsemu_mainloop_register_knob_shortcut(SDLK_DOWN, mod, FSEMU_MAINLOOP_KNOB_DOWN);
+    // Either Shift key (the registry matches modifier bits, not SDL_KMOD_SHIFT's either).
+    for (SDL_Keymod shift : {SDL_KMOD_LSHIFT, SDL_KMOD_RSHIFT}) {
+        SDL_Keymod with_shift = (SDL_Keymod)(mod | shift);
+        fsemu_mainloop_register_knob_shortcut(SDLK_LEFT, with_shift, FSEMU_MAINLOOP_KNOB_NARROWER);
+        fsemu_mainloop_register_knob_shortcut(SDLK_RIGHT, with_shift, FSEMU_MAINLOOP_KNOB_WIDER);
+        fsemu_mainloop_register_knob_shortcut(SDLK_UP, with_shift, FSEMU_MAINLOOP_KNOB_TALLER);
+        fsemu_mainloop_register_knob_shortcut(SDLK_DOWN, with_shift, FSEMU_MAINLOOP_KNOB_SHORTER);
+    }
 }
 
 // Mouse input for the emulation: only while the mouse is in relative mode (the input grab). The
-// middle button is fsapp's (it lets go of the input grab).
+// middle button is fsapp's (it lets go of the input grab). The wheel is not passed on yet; when it
+// is, the emulated mouse gets the physical direction, as a real one would: SDL's amounts times -1
+// when they are SDL_MOUSEWHEEL_FLIPPED (natural scrolling), unlike the UI's surfaces, which get
+// them as SDL gives them (fs/app/input.cpp).
 static void fsemu_mainloop_handle_mouse_event(SDL_Event *event)
 {
     fsemu_mouse_event_t mouse_event;
@@ -168,6 +299,9 @@ static struct {
     SDL_AtomicInt restart;
     // Whether the pacer is set with fsapp (host window side).
     bool set;
+    // Whether the frame hook last saw the session running (host window side), for the automatic
+    // input grab at each session's start.
+    bool seen_running;
     // The drawing side's: when the wait hook last returned, whether with new content, and whether
     // the pacer was still wanted then (not paused or ended), and whether any new content was
     // returned since the pacer was set.
@@ -526,7 +660,8 @@ static void fsemu_mainloop_predict_vertical_blank(const fsapp_frame_record_t *re
         const fsapp_frame_presented_t *presented = &record->presented[i];
         if (fsemu_mainloop_is_presentation_shown(presented)) {
             fsemu_verticalblank_add_presentation(prediction, presented->presented_ns,
-                                                 presented->refresh_ns);
+                                                 presented->refresh_ns *
+                                                     fsemu_frame_get_followed_refreshes());
         }
     }
     int64_t observed_ns = record->host_vertical_blank_ns;
@@ -615,9 +750,132 @@ static int64_t fsemu_mainloop_get_settled_prediction_near(int64_t vsync_ns)
     return predicted_ns != 0 ? predicted_ns - lead_ns : 0;
 }
 
+// The display's own refresh rate (fsemu_mainloop_get_display_refresh_rate_hz): its mode's (0: not
+// known), and the intervals between its last refreshes reported (drawing side) with the rate
+// measured from them (0: none reported), behind the lock.
+#define FSEMU_MAINLOOP_DISPLAY_INTERVALS 31
+static struct {
+    SDL_SpinLock lock;
+    double mode_hz;
+    double measured_hz;
+    int64_t last_refresh_ns;
+    int64_t intervals_ns[FSEMU_MAINLOOP_DISPLAY_INTERVALS];
+    int interval_count;
+    // The refreshes, or the presentations, for the free-running pacer (behind the lock).
+    fsemu_displayclock_t clock;
+} fsemu_mainloop_display;
+
+double fsemu_mainloop_get_display_refresh_rate_hz(void)
+{
+    SDL_LockSpinlock(&fsemu_mainloop_display.lock);
+    double hz = fsemu_mainloop_display.measured_hz > 0.0 ? fsemu_mainloop_display.measured_hz
+                                                         : fsemu_mainloop_display.mode_hz;
+    SDL_UnlockSpinlock(&fsemu_mainloop_display.lock);
+    return hz;
+}
+
+bool fsemu_mainloop_get_display_grid(int64_t now_ns, fsemu_displayclock_grid_t *grid)
+{
+    SDL_LockSpinlock(&fsemu_mainloop_display.lock);
+    fsemu_displayclock_t clock = fsemu_mainloop_display.clock;
+    double mode_hz = fsemu_mainloop_display.mode_hz;
+    SDL_UnlockSpinlock(&fsemu_mainloop_display.lock);
+    return fsemu_displayclock_get_grid(
+        &clock, now_ns, mode_hz > 0.0 ? (double)SDL_NS_PER_SECOND / mode_hz : 0.0, grid);
+}
+
+// The swap offset (drawing side), and what the emulation thread reads of it. Started afresh with
+// the slot timing (a session start, and on resuming).
+static fsemu_swapoffset_t fsemu_mainloop_swap_offset;
+static int fsemu_mainloop_swap_offset_restarted;
+static std::atomic<int64_t> fsemu_mainloop_swap_offset_ns{0};
+
+int64_t fsemu_mainloop_get_swap_offset_ns(void)
+{
+    return fsemu_mainloop_swap_offset_ns.load(std::memory_order_relaxed);
+}
+
+// Takes in how long after its planned start the frame was ready to be swapped.
+static void fsemu_mainloop_measure_swap_offset(int frame, const fsapp_frame_record_t *record)
+{
+    int restarts = SDL_GetAtomicInt(&fsemu_mainloop_vertical_blank.restarts);
+    if (restarts != fsemu_mainloop_swap_offset_restarted) {
+        fsemu_mainloop_swap_offset_restarted = restarts;
+        fsemu_swapoffset_init(&fsemu_mainloop_swap_offset);
+        fsemu_mainloop_swap_offset_ns.store(0, std::memory_order_relaxed);
+    }
+    const fsemu_frameinfo_t *info = &FSEMU_FRAMEINFO(frame);
+    if (info->frame_warp || info->planned_start_ns == 0 || record->rendering_finished_ns == 0) {
+        return;
+    }
+    int64_t before_ns = fsemu_mainloop_swap_offset.offset_ns;
+    int64_t offset_ns = fsemu_swapoffset_add(
+        &fsemu_mainloop_swap_offset, record->rendering_finished_ns - info->planned_start_ns);
+    if (offset_ns != before_ns) {
+        fsemu_video_log("The swaps are planned %0.1f ms after the frames' planned starts\n",
+                        (double)offset_ns / (double)SDL_NS_PER_MS);
+        fsemu_mainloop_swap_offset_ns.store(offset_ns, std::memory_order_relaxed);
+    }
+}
+
+// The pacer's planned swap (drawing side): the new frame's, 0 for at once. A plan that is far off
+// (the timeline moved) is not waited for.
+static int64_t fsemu_mainloop_pacer_get_swap_time_ns(void)
+{
+    if (!fsemu_mainloop_pacer.last_new_content || !fsemu_mainloop_pacer.last_wanted ||
+        fsemu_video_vsync()) {
+        return 0;
+    }
+    int64_t swap_ns = FSEMU_FRAMEINFO(fsemu_frame_number_rendering).planned_swap_ns;
+    return swap_ns < (int64_t)SDL_GetTicksNS() + fsemu_mainloop_frame_period_ns() ? swap_ns : 0;
+}
+
+// Takes in the refreshes reported with the record: the rate is by the median of the intervals
+// between the last ones (some are missing after a pause or a late swap).
+static void fsemu_mainloop_measure_display(const fsapp_frame_record_t *record)
+{
+    SDL_LockSpinlock(&fsemu_mainloop_display.lock);
+    for (int i = 0; i < record->display_refresh_count; i++) {
+        fsemu_displayclock_on_refresh(&fsemu_mainloop_display.clock,
+                                      record->display_refreshes[i].refresh_ns,
+                                      record->display_refreshes[i].period_ns);
+    }
+    for (int i = 0; i < record->presented_count; i++) {
+        if (fsemu_mainloop_is_presentation_shown(&record->presented[i])) {
+            fsemu_displayclock_on_refresh(&fsemu_mainloop_display.clock,
+                                          record->presented[i].presented_ns,
+                                          record->presented[i].refresh_ns);
+        }
+    }
+    SDL_UnlockSpinlock(&fsemu_mainloop_display.lock);
+    if (record->display_refresh_count == 0) {
+        return;
+    }
+    for (int i = 0; i < record->display_refresh_count; i++) {
+        int64_t refresh_ns = record->display_refreshes[i].refresh_ns;
+        int64_t interval_ns = refresh_ns - fsemu_mainloop_display.last_refresh_ns;
+        if (fsemu_mainloop_display.last_refresh_ns != 0 && interval_ns > 0) {
+            fsemu_mainloop_display.intervals_ns[fsemu_mainloop_display.interval_count++ %
+                                                FSEMU_MAINLOOP_DISPLAY_INTERVALS] = interval_ns;
+        }
+        fsemu_mainloop_display.last_refresh_ns = refresh_ns;
+    }
+    if (fsemu_mainloop_display.interval_count < FSEMU_MAINLOOP_DISPLAY_INTERVALS) {
+        return;
+    }
+    int64_t sorted_ns[FSEMU_MAINLOOP_DISPLAY_INTERVALS];
+    memcpy(sorted_ns, fsemu_mainloop_display.intervals_ns, sizeof(sorted_ns));
+    std::sort(sorted_ns, sorted_ns + FSEMU_MAINLOOP_DISPLAY_INTERVALS);
+    double hz = (double)SDL_NS_PER_SECOND / (double)sorted_ns[FSEMU_MAINLOOP_DISPLAY_INTERVALS / 2];
+    SDL_LockSpinlock(&fsemu_mainloop_display.lock);
+    fsemu_mainloop_display.measured_hz = hz;
+    SDL_UnlockSpinlock(&fsemu_mainloop_display.lock);
+}
+
 // The swapped hook (drawing side).
 static void fsemu_mainloop_pacer_swapped(const fsapp_frame_record_t *record)
 {
+    fsemu_mainloop_measure_display(record);
     // First, so that the frame's predicted host vertical blank below has this swap in it.
     fsemu_mainloop_predict_vertical_blank(record);
     if (fsemu_mainloop_pacer.last_new_content && fsemu_video_vsync()) {
@@ -642,6 +900,7 @@ static void fsemu_mainloop_pacer_swapped(const fsapp_frame_record_t *record)
         // The swap that first presented the frame.
         fsemu_video_set_frame_rendered(fsemu_frame_number_rendering, record->rendering_finished_ns);
         fsemu_video_set_frame_swapped(fsemu_frame_number_rendering, record->swap_ns);
+        fsemu_mainloop_measure_swap_offset(fsemu_frame_number_rendering, record);
         if (fsemu_video_vsync() &&
             record->host_vertical_blank != FSAPP_FRAME_HOST_VERTICAL_BLANK_UNKNOWN) {
             fsemu_mainloop_measure_slot_margin(
@@ -665,12 +924,14 @@ static void fsemu_mainloop_pacer_swapped(const fsapp_frame_record_t *record)
     fsemu_perfgui_on_swapped(record, presented ? fsemu_frame_number_rendering : -1);
 }
 
-// The swap interval fsemu wants (1 with vsync on, else 0), and whether it then follows the host
-// vertical blank (with interval 1, as the emulation last decided).
+// The swap interval fsemu wants (with vsync on 1, or the refreshes per frame while it follows a
+// display at a multiple of the emulated rate; else 0), and whether it then follows the host
+// vertical blank (as the emulation last decided).
 static void fsemu_mainloop_pacer_swap_interval(int *swap_interval, bool *follows)
 {
-    *swap_interval = fsemu_video_initialized() && fsemu_video_vsync() > 0 ? 1 : 0;
-    *follows = *swap_interval == 1 && fsemu_frame_is_following_host_vertical_blank();
+    bool vsync = fsemu_video_initialized() && fsemu_video_vsync() > 0;
+    *follows = vsync && fsemu_frame_is_following_host_vertical_blank();
+    *swap_interval = *follows ? fsemu_frame_get_followed_refreshes() : vsync ? 1 : 0;
 }
 
 void fsemu_mainloop_on_following_changed(void)
@@ -691,6 +952,7 @@ static void fsemu_mainloop_update_pacer(void)
     if (wanted) {
         fsapp_pacer_t pacer = {};
         pacer.wait = fsemu_mainloop_pacer_wait;
+        pacer.get_swap_time_ns = fsemu_mainloop_pacer_get_swap_time_ns;
         pacer.swapped = fsemu_mainloop_pacer_swapped;
         pacer.surface = fsemu_mainloop_surface;
         fsemu_mainloop_pacer_swap_interval(&pacer.swap_interval,
@@ -720,6 +982,8 @@ void fsemu_mainloop_set_session(bool running)
     }
     SDL_SetAtomicInt(&fsemu_mainloop_pacer.session,
                      running ? FSEMU_MAINLOOP_SESSION_RUNNING : FSEMU_MAINLOOP_SESSION_ENDED);
+    // Full keyboard emulation is only on while a session runs.
+    fsapp_main_set_session_running(running);
     // The wait hook looks again, and the frame hook sets or clears the pacer.
     fsapp_frame_wake();
 }
@@ -763,8 +1027,16 @@ static void fsemu_mainloop_frame_hook(void)
     // Click-to-grab is enabled only while a session runs: from its first emulated frame to its
     // end, paused or not.
     // REVIEW: Whether "a session runs" is the right signal for enabling click-to-grab.
-    fsapp_input_set_click_grabs(SDL_GetAtomicInt(&fsemu_mainloop_pacer.session) ==
-                                FSEMU_MAINLOOP_SESSION_RUNNING);
+    bool running =
+        SDL_GetAtomicInt(&fsemu_mainloop_pacer.session) == FSEMU_MAINLOOP_SESSION_RUNNING;
+    fsapp_input_set_click_grabs(running);
+    // The automatic input grab, when each session starts running (initial_input_grab); fsapp
+    // ignores it while the host window does not have the focus.
+    if (running && !fsemu_mainloop_pacer.seen_running && fsemu_mouse_get_initial_grab()) {
+        fsemu_video_log("Session started: asking for the input grab\n");
+        fsapp_input_request_grab();
+    }
+    fsemu_mainloop_pacer.seen_running = running;
     fsemu_testactions_run_due();
     // The performance graph is shown while a session is starting or running, and stays (standing
     // still, with no swapped hook to feed it) while paused; it goes when the session stops. The
@@ -796,11 +1068,15 @@ static void fsemu_mainloop_drawing_hook(const fsapp_snapshot_window_t *window)
 }
 
 // The display hook (host window side).
-static void fsemu_mainloop_display_hook(double refresh_rate_hz, bool every_swap_waits)
+static void fsemu_mainloop_display_hook(double refresh_rate_hz, bool refresh_rate_known,
+                                        bool every_swap_waits)
 {
-    // TODO: fsemu's frame timing does not follow the host refresh rate yet; it is only logged.
+    SDL_LockSpinlock(&fsemu_mainloop_display.lock);
+    fsemu_mainloop_display.mode_hz = refresh_rate_known ? refresh_rate_hz : 0.0;
+    SDL_UnlockSpinlock(&fsemu_mainloop_display.lock);
     fsemu_video_log("Host refresh rate %0.3f Hz, every swap waits for vertical blank: %s\n",
                     refresh_rate_hz, every_swap_waits ? "yes" : "no");
+    fsemu_perfgui_set_refresh_rate(refresh_rate_hz);
 }
 
 static void fsemu_mainloop_event_hook(SDL_Event *event)

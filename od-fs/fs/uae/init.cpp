@@ -115,6 +115,42 @@ static void log_directories(const fsuae_directories_result_t *result)
     SDL_Log("Directories: settings_file = %s", result->settings_file);
 }
 
+// Cleans up one of the result's paths in place (FS_CleanPath, which is never longer): each `..`
+// taken out where that names the same folder. The resolver keeps them, as its rules are shared
+// with FS-UAE 3 and FS-UAE Launcher, which use the paths as it gives them.
+static void clean_directory(char *path)
+{
+    char *clean = FS_CleanPath(path);
+    if (clean == NULL) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not clean up %s: %s", path,
+                    SDL_GetError());
+        return;
+    }
+    SDL_strlcpy(path, clean, FSUAE_DIRECTORIES_PATH_MAX);
+    SDL_free(clean);
+}
+
+// Cleans up every path in the result, so that FS-UAE uses, logs and shows the folders without the
+// `..` of a relative base_dir in Paths.ini (`<portable>/../../Amiga`). Logs base_dir as the
+// resolver gave it when it changes.
+static void clean_directories(fsuae_directories_result_t *result)
+{
+    std::string given = result->base_dir;
+    clean_directory(result->paths_ini);
+    clean_directory(result->default_data_dir);
+    clean_directory(result->base_dir);
+    for (int i = 0; i < FSUAE_DIRECTORIES_KNOWN_DIR_COUNT; i++) {
+        clean_directory(result->known_dirs[i]);
+    }
+    for (int i = 0; i < result->rom_dir_count; i++) {
+        clean_directory(result->rom_dirs[i]);
+    }
+    clean_directory(result->settings_file);
+    if (given != result->base_dir) {
+        SDL_Log("Directories: base_dir as resolved: %s", given.c_str());
+    }
+}
+
 // The value of --base-dir=PATH or --base-dir PATH on the command line (the last one given), or NULL
 // when it is not given or empty. app/commandline.py skips the same arguments.
 static const char *find_base_dir_option(int argc, char *argv[])
@@ -144,9 +180,9 @@ static const char *get_base_dir_source(const fsuae_directories_input_t *input)
     return fsuae_directories_get_lookup_name(g_directories.lookup);
 }
 
-// The default data directory, for SDL_free. The resolver finds it only when the lookup order comes
-// to it; in a chosen or portable run it is looked up here without SDL_GetPrefPath, which would
-// create it. "" when it is not found.
+// The default data directory, for SDL_free: the resolver's, which is the portable directory in
+// portable mode; in a chosen run it is looked up here without SDL_GetPrefPath, which would create
+// it. "" when it is not found.
 static char *get_default_data_dir(void)
 {
     if (g_directories.default_data_dir[0]) {
@@ -160,9 +196,10 @@ static char *get_default_data_dir(void)
 }
 
 // Finds the data directory by the lookup order (a chosen data directory from --base-dir or
-// FS_UAE_BASE_DIR, the portable directory, the default data directory and its Paths.ini), and
-// resolves the known directories. Also sets FSAPP_DEFAULT_DATA_DIR (the default data directory,
-// which a chosen or portable run does not create) and FSAPP_CACHE_DIR, for fsapp's Python side.
+// FS_UAE_BASE_DIR, else the default data directory, or the portable directory in its place, and its
+// Paths.ini), and resolves the known directories, cleaned up (clean_directories). Also sets
+// FSAPP_DEFAULT_DATA_DIR (the default data directory, which a chosen run does not create) and
+// FSAPP_CACHE_DIR, for fsapp's Python side.
 static bool resolve_directories(int argc, char *argv[])
 {
     fsuae_directories_input_t input;
@@ -182,6 +219,7 @@ static bool resolve_directories(int argc, char *argv[])
         }
         return false;
     }
+    clean_directories(&g_directories);
     log_directories(&g_directories);
     g_directories_resolved = true;
     g_base_dir_source = get_base_dir_source(&input);
@@ -199,10 +237,10 @@ static void show_create_error(const fsuae_directories_error_t *error)
     char *hint = NULL;
     if (g_directories.lookup == FSUAE_DIRECTORIES_LOOKUP_CHOSEN) {
         SDL_asprintf(&hint, "The data folder %s was chosen for this run.", g_directories.base_dir);
-    } else if (g_directories.lookup == FSUAE_DIRECTORIES_LOOKUP_PORTABLE) {
-        SDL_asprintf(&hint, "The data folder is the portable folder %s.", g_directories.base_dir);
     } else if (g_directories.paths_ini_status == FSUAE_DIRECTORIES_PATHS_INI_READ) {
         SDL_asprintf(&hint, "The folders are set in %s.", g_directories.paths_ini);
+    } else if (g_directories.lookup == FSUAE_DIRECTORIES_LOOKUP_PORTABLE) {
+        SDL_asprintf(&hint, "The data folder is the portable folder %s.", g_directories.base_dir);
     } else {
         SDL_asprintf(&hint, "The data folder is the default data folder %s.",
                      g_directories.base_dir);

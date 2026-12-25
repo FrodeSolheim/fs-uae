@@ -3,7 +3,7 @@ shortcut, and the command modifier (Ctrl, or Cmd on macOS)."""
 
 import sys
 
-from fsapp.surfaceapi.v1 import Keycode, KeyDown, Keymod
+from fsapp.api.surface.v1 import Keycode, KeyDown, Keymod
 
 MACOS = sys.platform == "darwin"
 

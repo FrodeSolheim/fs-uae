@@ -5,8 +5,8 @@ from .button import BaseButton
 from .image import Image
 from .resources import get_images_dirs
 from .scale import get_scale
-from .theme import FlatStyle
-from .types import TColour
+from .theme import CONTROL_RADIUS, FlatStyle
+from .types import Position, Size, TColour
 from .widget import Widget
 
 # The icon's size in design units.
@@ -38,6 +38,13 @@ class IconButton(BaseButton):
         # The rendered icon, per pixel size and colour.
         self._images: dict[tuple[int, TColour], Image] = {}
 
+    def accepts_focus(self) -> bool:
+        return self.enabled
+
+    def focus_ring_rect(self) -> tuple[Position, Size, float] | None:
+        radius = self._flat.radius if self._flat is not None else CONTROL_RADIUS
+        return (0, 0), self.size, radius
+
     def calculate_min_width(self) -> float:
         return self._flat.height if self._flat is not None else self.theme.control_height
 
@@ -59,7 +66,14 @@ class IconButton(BaseButton):
             )
             colour = theme.flat_text_colour(self._flat, self.enabled)
         else:
-            theme.paint_button(dc, (0, 0), self.size, enabled=self.enabled, pressed=self.pressed)
+            theme.paint_button(
+                dc,
+                (0, 0),
+                self.size,
+                enabled=self.enabled,
+                pressed=self.pressed,
+                hover=self.is_mouse_hovering(),
+            )
             colour = theme.text if self.enabled else theme.disabled_text
         scale = get_scale()
         image = self._image(round(ICON_SIZE * scale), colour)

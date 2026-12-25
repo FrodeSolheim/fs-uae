@@ -393,7 +393,8 @@ for name in Icons WHDLoad UAE src svg-custom; do
 done
 
 mkdir "$BASE_DIR/Extras"
-cp "$PROJECT_DIR/od-fs/Portable.ini" "$BASE_DIR/Extras/Portable.ini"
+# The Portable.ini a user copies to make a portable folder (FS-UAE.txt); any content will do.
+echo "# FS-UAE" > "$BASE_DIR/Extras/Portable.ini"
 
 cp "$PROJECT_DIR/od-fs/build/dist/FS-UAE.txt" "$BASE_DIR/FS-UAE.txt"
 unix2dos $BASE_DIR/FS-UAE.txt

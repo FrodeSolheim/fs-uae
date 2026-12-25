@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from fsapp import fsapp
-from fsapp.surfaceapi.v1 import Band
+from fsapp.api.surface.v1 import Band
 from fsgui.borderlesswindow import BorderlessWindow
 from fsgui.drawingcontext import DrawingContext
 from fsgui.font import Font, FontWeight

@@ -15,6 +15,20 @@ Raises:
     RuntimeError: If the operation fails at runtime (implementation-dependent).
 """
 
+def set_full_keyboard(on: bool, /) -> None: ...
+
+"""Ask the host window side to turn full keyboard emulation on or off (fs/app/main.h): every key
+goes to the Amiga, Mod is no longer a shortcut modifier (F12 is the only one, F12+K turns the mode
+off), the keyboard is grabbed, and Cmd+Q or Alt+F4 does not quit. Only while an emulation session
+runs: asked for before, it is on from the session's first frame. Any thread; it takes effect
+shortly after. A change pushes the app event FSAPP_FULL_KEYBOARD (intdata 1 when on, 0 when off,
+-1 when off because the session ended).
+"""
+
+def get_full_keyboard() -> bool: ...
+
+"""Whether full keyboard emulation is on."""
+
 def get_mouse_grab() -> bool: ...
 
 """Get whether the user wants the input grab (the click on the Amiga, Mod+G; the middle button
@@ -27,6 +41,11 @@ Returns:
 When it changes, fsapp pushes the app event FSAPP_MOUSE_GRAB (intdata 1 when wanted, 0 when not),
 so the UI need not poll this.
 """
+
+def release_input_grab() -> None: ...
+
+"""Let go of the input grab, soon, also while it is suspended, so that it does not come back when
+the emulation surface gets the keyboard focus."""
 
 def get_monotonic_us() -> int: ...
 
@@ -50,7 +69,7 @@ def get_display_scale() -> float: ...
 """Get the display scale: how many pixels the UI is to draw per design unit.
 
 Returns:
-    The display scale of the last configure (fsapp.surfaceapi.v1.Configure), which is SDL's window
+    The display scale of the last configure (fsapp.api.surface.v1.Configure), which is SDL's window
     display scale; before the host window exists, the scale it is predicted to have (the primary
     display's content scale times its pixel density), for the first window size.
 """
@@ -68,7 +87,9 @@ TITLE_BAR_HEIGHT: Final[int]
 """The height of the host window's title bar in design units, which the borderless host window's
 hit test takes as its title bar's (FSAPP_PIXELS_TITLE_BAR_HEIGHT)."""
 
-def create_window(title: str, size: tuple[int, int], fullscreen: bool, /) -> object: ...
+def create_window(
+    title: str, size: tuple[int, int], fullscreen: bool, native_decorations: bool = False, /
+) -> object: ...
 
 """Create the host window (unstable, for the top), on the main thread when it handles the request.
 
@@ -76,6 +97,9 @@ Args:
     title: The window's title.
     size: The window's size in pixels.
     fullscreen: Whether it starts full screen.
+    native_decorations: Whether it has the desktop's title bar and borders (and size is its client
+        area's), instead of being borderless, with FS-UAE's title bar and borders drawn by the UI
+        and the hit test moving and resizing it.
 
 Returns:
     The window, for set_window_background_color.
@@ -104,6 +128,11 @@ def open_url(url: str, /) -> None: ...
 """Open a URL (a file:// URL opens a directory in the file manager) with the host's handler
 (SDL_OpenURL), on the main thread; returns at once."""
 
+def set_window_title(title: str, /) -> None: ...
+
+"""Sets the host window's title (the desktop's task bar or dock, and its title bar with native
+decorations), on the main thread; returns at once."""
+
 def minimize_window() -> None: ...
 
 """Request minimizing the host window."""
@@ -122,7 +151,7 @@ def close_window() -> None: ...
 
 SHORTCUT_MOD: Final[int]
 
-"""Mod, the modifier of FS-UAE's shortcuts, as SDL's modifier bits (Keymod in fsapp.surfaceapi.v1):
+"""Mod, the modifier of FS-UAE's shortcuts, as SDL's modifier bits (Keymod in fsapp.api.surface.v1):
 Left Alt, or Left GUI (Cmd) on macOS."""
 
 def register_shortcut(key: int, modifiers: int, callback: Callable[[], object], /) -> int: ...
@@ -137,7 +166,7 @@ An exception from the callback is logged. A shortcut matches when all its modifi
 unregistered.
 
 Args:
-    key: The key, an SDL keycode (Keycode in fsapp.surfaceapi.v1).
+    key: The key, an SDL keycode (Keycode in fsapp.api.surface.v1).
     modifiers: The modifiers that must be down, SDL's modifier bits (Keymod.NONE for none,
         SHORTCUT_MOD for Mod).
     callback: Called with no arguments when the shortcut is pressed.
@@ -208,7 +237,10 @@ Raises:
 
 __all__: Final = [
     "set_fullscreen",
+    "set_full_keyboard",
+    "get_full_keyboard",
     "get_mouse_grab",
+    "release_input_grab",
     "get_monotonic_us",
     "request_ui_frame",
     "SHORTCUT_MOD",

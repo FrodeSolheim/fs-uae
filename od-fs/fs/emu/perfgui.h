@@ -16,21 +16,30 @@ extern "C" {
 
 // The performance graph, drawn by fsapp as adornments (fs/app/adornment.h) that fsemu fills, as two
 // strips from one 480 x 360 image: video on the left (its rows, fs/emu/graphrows.h: one row per
-// emulated frame), audio on the right (each frame's audio in the same row). The sidebars are opaque
-// grey strips attached in front of the emulation surface, each filling the bar beside the picture
-// (shown only when its bar is at least 240 pixels wide). The detailed graph is translucent colour
-// strips in front of everything at the window's left and right edges, 240 pixels wide scaled by
-// whole steps. Both are filtered linearly. Its mode can be changed from any thread.
+// emulated frame), audio on the right (each frame's audio in the same row). The simple view has
+// only what takes time on the left, how each frame was shown on the right (fs/emu/smoothness.h),
+// and numbers above them. The sidebars are opaque grey strips attached in front of the emulation
+// surface, each filling the bar beside the picture (shown only when its bar is at least 240 pixels
+// wide). The simple view and the detailed graph are strips attached in front of it too, at its left
+// and right edges (the window's client area, below the title bar), as wide as the bars beside the
+// picture, or without such bars over the picture, 240 pixels wide scaled by whole steps. All are
+// behind the title bar, the dock and the UI's windows. They are filtered linearly. Its mode can be
+// changed from any thread.
 
 // Reads the performance_gui option (the environment's FSEMU_PERFORMANCE_GUI). Called at fsemu's
 // init, on the main thread.
 void fsemu_perfgui_init(void);
 
-// Sets the mode from a performance_gui value: off (or 0), sidebars (or 1) or detailed (or 2).
+// Sets the mode from a performance_gui value: off (or 0), sidebars (or 1), detailed (or 2) or
+// simple (or 3).
 // Returns false, and leaves the mode as it was, for another value. Any thread.
 bool fsemu_perfgui_set_mode_from_string(const char *value);
 
-// Alt+O: toggles the mode between off and detailed (from sidebars, turns it off). Any thread.
+// The app event (fs/app/events.h) pushed for the UI thread when fsemu_perfgui_toggle_mode has
+// changed the mode, with the new mode's performance_gui value (off, simple or detailed) as strdata.
+#define FSEMU_PERFGUI_TOGGLED_EVENT "FSEMU_PERFORMANCE_GUI"
+
+// Alt+O: from off to simple, to detailed, and to off again (from sidebars, to off). Any thread.
 int fsemu_perfgui_toggle_mode(void);
 
 #ifdef FSEMU_INTERNAL
@@ -40,10 +49,15 @@ typedef enum {
     // The sidebars (performance_gui=sidebars or 1).
     FSEMU_PERFGUI_MODE_SIDEBARS,
     // The detailed graph (performance_gui=detailed or 2).
-    FSEMU_PERFGUI_MODE_DETAILED
+    FSEMU_PERFGUI_MODE_DETAILED,
+    // The simple view (performance_gui=simple or 3).
+    FSEMU_PERFGUI_MODE_SIMPLE
 } fsemu_perfgui_mode_t;
 
 fsemu_perfgui_mode_t fsemu_perfgui_mode(void);
+
+// The display's refresh rate, as its mode has it (from fsemu's display hook, host window side).
+void fsemu_perfgui_set_refresh_rate(double refresh_rate_hz);
 
 // From fsemu's frame hook (host window side): creates the graph's adornments when it is on and a
 // session is running (or starting), places them in the window, and destroys them otherwise (once

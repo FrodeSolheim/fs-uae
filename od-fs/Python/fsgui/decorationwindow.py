@@ -1,4 +1,4 @@
-from fsapp.surfaceapi.v1 import Band, Configure, Role, SurfaceEvent
+from fsapp.api.surface.v1 import Band, Configure, Role, SurfaceEvent
 
 from .scale import get_scale, rect_to_pixels, to_pixels
 from .theme import BoxShadow

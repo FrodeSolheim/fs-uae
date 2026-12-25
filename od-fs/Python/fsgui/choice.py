@@ -2,14 +2,14 @@ import logging
 from collections.abc import Callable
 from typing import Any, Sequence, Union
 
-from fsapp.surfaceapi.v1 import Navigation, NavigationEvent, Role
+from fsapp.api.surface.v1 import Keycode, KeyDown, Navigation, NavigationEvent, Role
 
 from .borderlesswindow import BorderlessWindow
 from .font import Font
 from .item import Item
-from .scrollarea import THUMB_MARGIN, THUMB_MIN_HEIGHT, THUMB_WIDTH
+from .scrollarea import THUMB_MARGIN, THUMB_MIN_HEIGHT, paint_thumb
 from .signal import Signal
-from .theme import BoxShadow, FlatStyle, MenuStyle
+from .theme import CONTROL_RADIUS, BoxShadow, FlatStyle, MenuStyle
 from .types import Position, Size
 from .widget import Widget
 from .window import Window
@@ -147,6 +147,27 @@ class Choice(Widget):
             return
         self._open_dropdown()
 
+    def accepts_focus(self) -> bool:
+        return self.enabled
+
+    def focus_ring_rect(self) -> tuple[Position, Size, float] | None:
+        radius = self._flat.radius if self._flat is not None else CONTROL_RADIUS
+        return (0, 0), self.size, radius
+
+    def on_key_press(self, event: KeyDown) -> bool:
+        """With focus: Space, Return or the up and down arrows open the menu."""
+        if event.keycode not in (
+            Keycode.SPACE,
+            Keycode.RETURN,
+            Keycode.KP_ENTER,
+            Keycode.UP,
+            Keycode.DOWN,
+        ):
+            return False
+        if self.enabled and (self._menu is None or self._menu.is_destroyed()):
+            self._open_dropdown()
+        return True
+
     def on_paint(self) -> None:
         if self._flat is not None:
             self._paint_flat(self._flat)
@@ -159,20 +180,16 @@ class Choice(Widget):
 
         # FIXME: Pressed state
 
-        # A bit inefficient to draw the box behind the button. Oh well.
+        # The field's box, and the arrow's part at its right after a divider (a line of the
+        # outline's colour between the outline's top and bottom).
         theme.paint_box(dc, (0, 0), self.size, enabled=enabled)
-        theme.paint_button(dc, button_pos, self.button_size, enabled=enabled, pressed=self.pressed)
-        theme.paint_menu_arrow(dc, button_pos, self.button_size, enabled=enabled)
-
-        dc.set_pen_colour(theme.field_outline_colour(enabled))
-        # Overriding button corner
         button_x, button_y, _, button_height = dc.rect_to_view_pixels(button_pos, self.button_size)
         unit = dc.design_line_to_pixels(1)
-        dc.set_fill_colour(dc.pen_colour)
-        pixels = dc.pixel_view
-        pixels.draw_filled_rectangle((button_x, button_y), (unit, unit))
-        pixels.draw_filled_rectangle((button_x, button_y + button_height - unit), (unit, unit))
-        # dc.draw_line((button_pos), (button_pos[0], 0))
+        dc.set_fill_colour(theme.field_outline_colour(enabled))
+        dc.pixel_view.draw_filled_rectangle(
+            (button_x, button_y + unit), (unit, button_height - 2 * unit)
+        )
+        theme.paint_menu_arrow(dc, button_pos, self.button_size, enabled=enabled)
 
         # FIXME: can self.index be none?
         if len(self.items) > 0 and self.index is not None:
@@ -314,6 +331,8 @@ class ChoiceMenu(BorderlessWindow):
         self._wheel_rest = 0.0
         # While the scroll bar's thumb is dragged: where it was pressed, from the thumb's top.
         self._thumb_grab: float | None = None
+        # Whether the pointer is over the scroll bar (the thumb is then active).
+        self._bar_hover = False
 
         width = 1
         self.resize((width, self._height_for(self._count)))
@@ -403,6 +422,7 @@ class ChoiceMenu(BorderlessWindow):
             top, height = self._thumb()
             if top <= y < top + height:
                 self._thumb_grab = y - top
+                self.refresh()
             else:
                 page = self._count if y >= top else -self._count
                 self._scroll_to(self._first + page)
@@ -412,6 +432,7 @@ class ChoiceMenu(BorderlessWindow):
     def on_left_release(self) -> None:
         if self._thumb_grab is not None:
             self._thumb_grab = None
+            self.refresh()
             return
         x, y = self.get_mouse_position()
         if self._in_scroll_bar(x):
@@ -424,6 +445,10 @@ class ChoiceMenu(BorderlessWindow):
             self.close()
 
     def on_mouse_motion(self):
+        bar_hover = self._in_scroll_bar(self.get_mouse_position()[0])
+        if bar_hover != self._bar_hover:
+            self._bar_hover = bar_hover
+            self.refresh()
         if self._thumb_grab is not None:
             self._drag_thumb(self.get_mouse_position()[1])
             return
@@ -519,9 +544,19 @@ class ChoiceMenu(BorderlessWindow):
         theme.paint_items(dc, shown, self.size, self.padding, highlighted)
         if self.has_scroll_bar():
             top, height = self._thumb()
-            dc.set_fill_colour(theme.scroll_thumb)
-            x = self.width - THUMB_MARGIN - THUMB_WIDTH
-            dc.draw_filled_rectangle((x, top), (THUMB_WIDTH, height))
+            # The scroll bar is inside the menu's padding (its outline).
+            top_padding, right_padding, bottom_padding, _ = self.padding
+            paint_thumb(
+                dc,
+                theme,
+                self.width - right_padding,
+                self.height - top_padding - bottom_padding,
+                top,
+                height,
+                hover=self._bar_hover,
+                pressed=self._thumb_grab is not None,
+                area_top=top_padding,
+            )
 
     def set_index(self, index: int) -> None:
         if index == self.index:

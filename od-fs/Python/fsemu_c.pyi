@@ -25,11 +25,50 @@ def set_paused(paused: bool) -> None:
     FSEMU_PAUSED."""
 
 def is_paused() -> bool: ...
+def set_monitor_knobs(
+    h_position: int,
+    v_position: int,
+    pal_h_size: int,
+    pal_v_size: int,
+    ntsc_h_size: int,
+    ntsc_v_size: int,
+    /,
+) -> None:
+    """Sets the monitor knobs (fsemu.set_monitor_knobs)."""
+
+def set_square_pixels(on: bool, /) -> None:
+    """Shows the picture with square pixels, or not (fsemu.set_square_pixels)."""
+
+def set_area_pictures(
+    pal: tuple[int, int, int, int, float] | None,
+    ntsc: tuple[int, int, int, int, float] | None,
+    /,
+) -> None:
+    """Sets the area fit's pictures (fsemu.set_area_pictures)."""
+
+def set_integer_scaling(on: bool, /) -> None:
+    """Sets whether the area fit shows the area in whole steps (fsemu.set_integer_scaling)."""
+
+def get_square_pixels() -> bool:
+    """Whether the picture is shown with square pixels (fsemu.get_square_pixels)."""
+
+def set_pacing(value: str) -> bool:
+    """Sets how the emulation keeps time without vsync (fsemu.set_pacing)."""
+
 def set_performance_gui(value: str) -> bool:
     """Sets the performance graph's mode from a performance_gui value; False for another value."""
 
 def set_screenshots_output_dir(path: str) -> None:
     """Sets where screenshots go ("" for the default screenshots directory)."""
+
+def set_initial_input_grab(on: bool) -> None:
+    """Sets whether the next session grabs the input at its start (fsemu.set_initial_input_grab)."""
+
+def set_controllers_in_background(in_background: bool | None) -> None:
+    """Sets whether controllers work without window focus (fsemu.set_controllers_in_background)."""
+
+def get_default_controllers_in_background() -> bool:
+    """Whether they do by default (fsemu.get_default_controllers_in_background)."""
 
 def get_screenshots_dir() -> str:
     """The directory screenshots go to (FSEMU_SCREENSHOTS_DIR, the output directory set, or the
@@ -38,3 +77,4 @@ def get_screenshots_dir() -> str:
 def inputmode_new() -> object: ...
 def inputmode_set_name(mode: object, name: str) -> None: ...
 def inputmode_map(mode: object, input: int, action: int) -> None: ...
+def inputmode_clear(mode: object) -> None: ...

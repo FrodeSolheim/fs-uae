@@ -46,11 +46,12 @@ enum session_event_type {
     SESSION_EVENT_OUTCOME,
     SESSION_EVENT_CHANGE,
     SESSION_EVENT_WARNING,
+    SESSION_EVENT_FAILED,
     SESSION_EVENT_STOPPED,
 };
 
-// An outcome of a request, a change made in the session, a warning or the session's stopped event;
-// each sets only its own fields.
+// An outcome of a request, a change made in the session, a warning, the session's failed event or
+// its stopped event; each sets only its own fields.
 struct session_event {
     session_event_type type;
     int launch;
@@ -65,7 +66,7 @@ struct session_event {
     std::string reason = {};
     // A change's.
     std::string cause = {};
-    // A warning's.
+    // A warning's; a failed event has only a body.
     std::string id = {};
     std::string title = {};
     std::string body = {};
@@ -115,6 +116,11 @@ static void fsuae_report_log_event(const session_event &event)
     if (event.type == SESSION_EVENT_STOPPED) {
         SDL_Log("Session event: frame %d, launch %d, session stopped", fsemu_frame_get_number(),
                 event.launch);
+        return;
+    }
+    if (event.type == SESSION_EVENT_FAILED) {
+        SDL_Log("Session event: frame %d, launch %d, session failed: %s", fsemu_frame_get_number(),
+                event.launch, event.body.c_str());
         return;
     }
     if (event.type == SESSION_EVENT_WARNING) {
@@ -210,6 +216,12 @@ void fsuae_report_add_warning(int launch, const char *id, const char *title, con
                                          .title = title ? title : "",
                                          .body = body ? body : "",
                                          .path = path ? path : ""});
+}
+
+void fsuae_report_add_failed(int launch, const char *reason)
+{
+    fsuae_report_add_event(
+        session_event{.type = SESSION_EVENT_FAILED, .launch = launch, .body = reason});
 }
 
 void fsuae_report_add_stopped(int launch)
@@ -351,6 +363,10 @@ static PyObject *fsuae_report_python_event(const session_event &event)
 {
     if (event.type == SESSION_EVENT_STOPPED) {
         return Py_BuildValue("(si)", "stopped", event.launch);
+    }
+    if (event.type == SESSION_EVENT_FAILED) {
+        PyObject *reason = fsuae_report_python_text(event.body);
+        return reason == NULL ? NULL : Py_BuildValue("(siN)", "failed", event.launch, reason);
     }
     if (event.type == SESSION_EVENT_WARNING) {
         return fsuae_report_python_warning(event);

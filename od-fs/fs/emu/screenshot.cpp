@@ -280,6 +280,18 @@ void fsemu_screenshot_capture_video_frame(fsemu_video_frame_t *frame)
     SDL_Surface *src = fsemu_video_surface_from_frame(frame);
     SDL_Rect rect = {0, 0, frame->width, frame->height};
     SDL_BlitSurface(src, &rect, dst, &rect);
+    if (frame->patch && frame->depth == 32) {
+        // The frame's patch over the picture, as uploaded (fs/emu/video.h). XRGB: its alpha is
+        // not used, as the frame's is set to full above.
+        SDL_Surface *patch =
+            SDL_CreateSurfaceFrom(frame->patch_rect.w, frame->patch_rect.h,
+                                  SDL_PIXELFORMAT_XRGB8888, frame->patch, frame->patch_stride);
+        if (patch) {
+            SDL_Rect patch_rect = frame->patch_rect;
+            SDL_BlitSurface(patch, NULL, dst, &patch_rect);
+            SDL_DestroySurface(patch);
+        }
+    }
 
     const char *path = fsemu_screenshot_path_for_type("Full");
     if (path != NULL) {

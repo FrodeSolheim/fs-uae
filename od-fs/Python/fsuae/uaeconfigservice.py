@@ -14,6 +14,7 @@ from uae.config.session import (
     Outcome,
     ReportValues,
     SessionChange,
+    SessionFailed,
     SessionStopped,
     SessionWarning,
 )
@@ -21,6 +22,7 @@ from uae.config.session import Event as SessionEvent
 
 from fsuae import capsimgwarning, launches, mt32warning
 from fsuae.alertservice import Alert, AlertAction, AlertService, Scope, Severity
+from fsuae.gui.errorrequester import ErrorReports
 from fsuae.portdevices import PortDevices
 
 logger = logging.getLogger(__name__)
@@ -71,14 +73,21 @@ class UAEConfigService:
         service, as session alerts of the warning severity; drops the events and the report of any
         other launch (made before a new launch started). A stopped event goes to the launch
         lifecycle (launches.session_stopped) last, once the stopped session's events and report have
-        been taken: the next launch may start then."""
+        been taken: the next launch may start then. A failed event (an emulator plugin's, before its
+        stopped event) is reported after that, as an error in answer to the user's Start."""
         live = launches.current()
-        current = "none" if live is None else str(live.launch)
+        # With or without a configuration (an emulator plugin's launch has no LiveState).
+        current_launch = launches.current_launch()
+        current = "none" if current_launch is None else str(current_launch.number)
         kept: list[LiveEvent] = []
         stopped: list[int] = []
+        failed: list[Alert] = []
         for launch, item in events:
-            if isinstance(item, SessionStopped):
-                if live is not None and launch == live.launch:
+            if isinstance(item, SessionFailed):
+                if current_launch is not None and launch == current_launch.number:
+                    failed.append(failed_alert(current_launch, item))
+            elif isinstance(item, SessionStopped):
+                if current_launch is not None and launch == current_launch.number:
                     logger.info("Session stopped: launch %d", launch)
                 else:
                     logger.info(
@@ -123,6 +132,8 @@ class UAEConfigService:
             self._take(live, values, kept)
         for launch in stopped:
             launches.session_stopped(launch)
+        for alert in failed:
+            ErrorReports.instance().report(alert)
 
     def _take(self, live: LiveState, values: ReportValues | None, kept: list[LiveEvent]) -> None:
         changed = live.take_report(values, kept)
@@ -134,6 +145,17 @@ class UAEConfigService:
                 logger.debug("-----> %r <- %r", key, values[key])
             else:
                 logger.debug('-rem-> %r <- ""', key)
+
+
+def failed_alert(launch: launches.Launch, event: SessionFailed) -> Alert:
+    """The error of an emulator plugin's session that could not be started, or failed."""
+    return Alert(
+        f"failed:{launch.number}",
+        Severity.ERROR,
+        f"Cannot play {launch.name}",
+        event.reason or "The emulator could not run it. See the log file.",
+        Scope.GENERAL,
+    )
 
 
 def session_event(raw: tuple[object, ...]) -> tuple[int, SessionEvent] | None:
@@ -148,6 +170,8 @@ def session_event(raw: tuple[object, ...]) -> tuple[int, SessionEvent] | None:
             return launch, SessionChange(key, value, cause)
         case ("warning", int(launch), str(id), str(title), str(body), str(path)):
             return launch, SessionWarning(id, title, body, path)
+        case ("failed", int(launch), str(reason)):
+            return launch, SessionFailed(reason)
         case ("stopped", int(launch)):
             return launch, SessionStopped()
     logger.warning("Not a session event, left out: %r", raw)
@@ -164,6 +188,8 @@ def describe(event: SessionEvent) -> str:
         )
     if isinstance(event, SessionWarning):
         return f"warning {event.id}: {event.title!r}, {event.body!r}, {event.path!r}"
+    if isinstance(event, SessionFailed):
+        return f"session failed: {event.reason!r}"
     if isinstance(event, SessionStopped):
         return "session stopped"
     return f"change made in the session ({event.cause}): {event.key} = {event.value!r}"

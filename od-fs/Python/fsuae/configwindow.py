@@ -13,11 +13,13 @@ from app.launch import (
     ConfigurationFile,
     StartError,
     missing_rom,
-    show_error_notification,
+    show_start_error,
     start_configuration,
+    start_emulator_plugin,
     start_problem,
 )
-from fsapp.surfaceapi.v1 import Keycode, KeyDown, Navigation, NavigationEvent
+from fsapp.api.surface.v1 import Keycode, KeyDown, Navigation, NavigationEvent
+from fsemu.emulatorplugins import EMULATOR_PLUGINS, emulator_plugin_for_file
 from fsemu.inputdeviceservice import InputDeviceService
 from fsgameutil.whdloadsupport import listed_versions
 from fsgui.heading import Heading
@@ -56,6 +58,7 @@ from fsuae.configrows import (
     MidiDevices,
     MidiRow,
     SettingRow,
+    SharedVolumeRow,
     SoundBoardEntry,
     SoundBoardsRow,
     WHDLoadRow,
@@ -76,13 +79,23 @@ from fsuae.services.pathservice import PathService
 from fsuae.services.settingsservice import SettingsService
 from fsuae.startfolders import FileKind, remember, save_folder, start_folder
 from fsuae.summarypage import CDCard, FloppyCard, PortRow
+from fsuae.unplayable import is_cd_image, report_unplayable
 
 logger = logging.getLogger(__name__)
 
-# What the open dialog offers (one filter: the file dialog takes one).
-# What the dock's Open offers: configuration files and the playable kinds, named by their
-# extensions (".fs-uae, .uae, .lha, ...": the kinds' names are too long for a file type).
-OPEN_EXTENSIONS = [e[1:] for kind in (CONFIGURATION_FILE, *PLAYABLE) for e in kind.extensions]
+# What the dock's Open offers (one filter: the file dialog takes one): configuration files, the
+# playable kinds and the files the emulator plugins run, named by their extensions (".fs-uae, .uae,
+# .lha, ...": the kinds' names are too long for a file type).
+OPEN_EXTENSIONS = list(
+    dict.fromkeys(
+        e[1:]
+        for extensions in (
+            *(kind.extensions for kind in (CONFIGURATION_FILE, *PLAYABLE)),
+            *(plugin.file_extensions for plugin in EMULATOR_PLUGINS),
+        )
+        for e in extensions
+    )
+)
 CONFIGURATION_FILE_TYPE = (", ".join("." + e for e in OPEN_EXTENSIONS), ";".join(OPEN_EXTENSIONS))
 
 # High enough for the machine bar and the Floppies page with the live window's reason line (wrapped)
@@ -191,6 +204,7 @@ class HardDrivesPage(Page):
                 SettingsService.instance(),
             )
         )
+        self.add_row(SharedVolumeRow(self.config, self.window))
 
 
 class FloppiesPage(Page):
@@ -521,7 +535,7 @@ class ConfigurationWindow(WorkspaceWindow):
 
     def start(self) -> None:
         """Starts the window's configuration (with a session running, once it has stopped); an
-        error is shown in the window, or as an error notification if it has been closed since."""
+        error is shown in the window, or reported (show_start_error) if it has been closed since."""
         start_configuration(
             self.config,
             self.file.path,
@@ -532,7 +546,7 @@ class ConfigurationWindow(WorkspaceWindow):
 
     def _start_failed(self, error: StartError) -> None:
         if self.is_destroyed():
-            show_error_notification(error)
+            show_start_error(error)
             return
         self.show_message(error.description)
 
@@ -662,6 +676,7 @@ FS_SETTING_NAMES = {
     "hard_drive_0": "the WHDLoad archive",
     "whdload_args": "the WHDLoad arguments",
     "whdload_version": "the WHDLoad version",
+    "shared_volume": "the Shared volume",
 }
 
 
@@ -677,17 +692,19 @@ def new_configuration() -> None:
     ConfigurationWindow.new().show()
 
 
-def open_configuration_dialog(parent: Widget, alerts: AlertService) -> None:
-    """Asks for files, .fs-uae or .uae files or playable ones (PLAYABLE), and opens them in new
-    configuration windows: the floppy images chosen together in one (open_floppy_images), and each
-    other file in its own, as a drop does; a refused package is an error alert
-    (rp9_title_configuration)."""
+def open_configuration_dialog(parent: Widget | None, alerts: AlertService) -> None:
+    """Asks for files, .fs-uae or .uae files, playable ones (PLAYABLE) or files an emulator plugin
+    runs (fsemu.emulatorplugins), and opens them in new configuration windows: the floppy images
+    chosen together in one (open_floppy_images), and each other file in its own, as a drop does; a
+    refused package is an error alert (rp9_title_configuration). A file an emulator plugin runs
+    starts in it at once, as a drop does (only the first such file: one session runs at a time)."""
 
     def on_accept(dialog: FileDialog) -> None:
         paths = dialog.get_files()
         if paths:
             remember(FileKind.OPEN, paths[0])
         floppies = [path for path in paths if FLOPPY.matches(path)]
+        plugin_started = False
         for path in paths:
             if FLOPPY.matches(path):
                 continue
@@ -697,6 +714,17 @@ def open_configuration_dialog(parent: Widget, alerts: AlertService) -> None:
                     open_new_configuration(*opened)
             elif WHDLOAD.matches(path):
                 open_whdload_archive(path)
+            elif (plugin := emulator_plugin_for_file(path)) is not None:
+                if plugin_started:
+                    logger.warning("Not started: %s (one emulator plugin file at a time)", path)
+                    continue
+                # Started at once, as a drop starts it (a session running stops first).
+                logger.info("Opened %s: starts in the %s plugin", path, plugin.title)
+                start_emulator_plugin(path, plugin)
+                plugin_started = True
+            elif is_cd_image(path):
+                # An Amiga disc, or one that is not recognised
+                report_unplayable(path)
             else:
                 try:
                     open_configuration_file(path)

@@ -6200,12 +6200,20 @@ static void get_line(int monid, int gfx_ypos, enum nln_how how, int lol_shift_pr
 				xlinebuffer_genlock += sizeof(uae_u8);
 			}
 		}
+#ifdef FSUAE
+		// WinUAE starts the line 8 lores pixels later here (OCS Denise, NTSC, cycle-exact), which
+		// moves the picture 16 hires pixels left, away from where get_custom_limits and the fixed
+		// crops have it, and leaves a black strip on the right. It seems to be there to hide the
+		// left edge, where every other line starts one lores pixel earlier. FS-UAE does not need
+		// that: the edge is outside the crop, and only shows with the full frame.
+#else
 		if (denise_strlong_seen && currprefs.gfx_overscanmode < OVERSCANMODE_EXTREME) {
 			if (!ecs_denise && !no_denise_lol) {
 				int size = currprefs.gfx_overscanmode <= OVERSCANMODE_OVERSCAN ? 2 : 1;
 				denise_pixtotal -= 4 * size;
 			}
 		}
+#endif
 	}
 
 	set_pixtotal_max();

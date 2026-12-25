@@ -14,11 +14,16 @@
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>
 #include <glib.h>
+#ifdef __APPLE__
+#include <dlfcn.h>
+// Darwin's dlfcn.h defines RTLD_DEFAULT only without _POSIX_C_SOURCE, which Python.h sets.
+#ifndef RTLD_DEFAULT
+#define RTLD_DEFAULT ((void *)-2)
+#endif
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-
-#include <signal.h>
 
 #include <vector>
 
@@ -68,6 +73,10 @@ enum {
     FSAPP_WINDOW_LEAVE_FULLSCREEN,
     FSAPP_WINDOW_RESTORE,
     FSAPP_WINDOW_CLOSE,
+    // data1: 1 to turn full keyboard emulation on, 0 to turn it off (_fsapp.set_full_keyboard).
+    FSAPP_WINDOW_FULL_KEYBOARD,
+    // data1: 1 when an emulation session runs, 0 when not (fsapp_main_set_session_running).
+    FSAPP_WINDOW_SESSION,
 };
 
 static struct {
@@ -325,6 +334,32 @@ static PyObject *fsapp_py_open_url(PyObject *self, PyObject *args)
     Py_RETURN_NONE;
 }
 
+static void set_window_title_in_main(void *userdata)
+{
+    char *title = (char *)userdata;
+    if (g_window != NULL) {
+        SDL_SetWindowTitle(g_window, title);
+    }
+    SDL_free(title);
+}
+
+// Sets the host window's title (what the desktop shows in its task bar or dock, and in its own
+// title bar with native decorations), on the main thread; returns at once.
+static PyObject *fsapp_py_set_window_title(PyObject *self, PyObject *args)
+{
+    const char *title;
+    if (!PyArg_ParseTuple(args, "s:set_window_title", &title)) {
+        return NULL;
+    }
+    char *copy = SDL_strdup(title);
+    if (copy == NULL || !SDL_RunOnMainThread(set_window_title_in_main, copy, false)) {
+        SDL_free(copy);
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not set the window title: %s",
+                    SDL_GetError());
+    }
+    Py_RETURN_NONE;
+}
+
 // -------------------------------------------------------------------------------------------------
 
 // FIXME: Could also use a single WINDOW_REQUEST variable here..
@@ -410,6 +445,32 @@ static PyObject *fsapp_py_set_fullscreen(PyObject *self, PyObject *args)
     Py_RETURN_NONE;
 }
 
+// _fsapp.set_full_keyboard(on): asks the host window side to turn full keyboard emulation on or
+// off (_fsapp.pyi).
+static PyObject *fsapp_py_set_full_keyboard(PyObject *self, PyObject *args)
+{
+    int on;
+    if (!PyArg_ParseTuple(args, "p:set_full_keyboard", &on)) {
+        return NULL;
+    }
+    SDL_Event event;
+    SDL_zero(event);
+    event.type = SDL_EVENT_FSAPP_WINDOW;
+    event.user.code = FSAPP_WINDOW_FULL_KEYBOARD;
+    event.user.data1 = (void *)(intptr_t)(on ? 1 : 0);
+    SDL_PushEvent(&event);
+    Py_RETURN_NONE;
+}
+
+// _fsapp.get_full_keyboard(): whether full keyboard emulation is on (_fsapp.pyi).
+static PyObject *fsapp_py_get_full_keyboard(PyObject *self, PyObject *args)
+{
+    if (!PyArg_ParseTuple(args, ":get_full_keyboard")) {
+        return NULL;
+    }
+    return PyBool_FromLong(fsapp_main_is_full_keyboard());
+}
+
 // -------------------------------------------------------------------------------------
 
 static void window_destructor(PyObject *image_capsule)
@@ -422,13 +483,15 @@ static void window_destructor(PyObject *image_capsule)
     // SDL_DestroySurface(image->surface);
 }
 
-fsapp_window_t *fsapp_main_create_window(const char *title, int width, int height, bool fullscreen)
+fsapp_window_t *fsapp_main_create_window(const char *title, int width, int height, bool fullscreen,
+                                         bool native_decorations)
 {
     fsapp_window_t *window = (fsapp_window_t *)g_malloc0(sizeof(fsapp_window_t));
     window->title = g_strdup(title);
     window->width = width;
     window->height = height;
     window->fullscreen = fullscreen;
+    window->native_decorations = native_decorations;
 
     // The window is created, and added to the list of windows (the main thread's), by the main
     // thread when it handles the event.
@@ -441,17 +504,20 @@ fsapp_window_t *fsapp_main_create_window(const char *title, int width, int heigh
     return window;
 }
 
-// create_window(title, (width, height), fullscreen), the size in pixels.
+// create_window(title, (width, height), fullscreen, native_decorations=False), the size in pixels.
 static PyObject *emb_create_window(PyObject *self, PyObject *args)
 {
     const char *title;
     int width, height;
     int fullscreen;
-    if (!PyArg_ParseTuple(args, "s(ii)p:create_window", &title, &width, &height, &fullscreen)) {
+    int native_decorations = 0;
+    if (!PyArg_ParseTuple(args, "s(ii)p|p:create_window", &title, &width, &height, &fullscreen,
+                          &native_decorations)) {
         return NULL;
     }
 
-    fsapp_window_t *window = fsapp_main_create_window(title, width, height, fullscreen);
+    fsapp_window_t *window =
+        fsapp_main_create_window(title, width, height, fullscreen, native_decorations);
 
     PyObject *capsule = PyCapsule_New(window, "fsapp_window", window_destructor);
     return capsule;
@@ -576,6 +642,15 @@ static PyObject *fsapp_main_python_get_mouse_grab(PyObject *self, PyObject *args
     } else {
         Py_RETURN_FALSE;
     }
+}
+
+static PyObject *fsapp_main_python_release_input_grab(PyObject *self, PyObject *args)
+{
+    if (!PyArg_ParseTuple(args, ":release_input_grab")) {
+        return NULL;
+    }
+    fsapp_input_release_grab();
+    Py_RETURN_NONE;
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -795,9 +870,14 @@ static PyMethodDef EmbMethods[] = {
      "or a list of them, the first chosen at the start; default_location is the folder it starts "
      "in; allow_many lets more than one be chosen."},
     {"open_url", fsapp_py_open_url, METH_VARARGS, "..."},
+    {"set_window_title", fsapp_py_set_window_title, METH_VARARGS,
+     "set_window_title(title): the host window's title, set on the main thread."},
     {"set_fullscreen", fsapp_py_set_fullscreen, METH_VARARGS, "..."},
+    {"set_full_keyboard", fsapp_py_set_full_keyboard, METH_VARARGS, "..."},
+    {"get_full_keyboard", fsapp_py_get_full_keyboard, METH_VARARGS, "..."},
     {"quit", fsapp_main_python_quit, METH_VARARGS, "..."},
     {"get_mouse_grab", fsapp_main_python_get_mouse_grab, METH_VARARGS, "..."},
+    {"release_input_grab", fsapp_main_python_release_input_grab, METH_VARARGS, "..."},
     {"get_events", fsapp_main_python_get_events, METH_VARARGS, "..."},
     {"get_event_pointer", fsapp_main_python_get_event_pointer, METH_VARARGS, "..."},
     {"get_main_channel", fsapp_main_python_get_main_channel, METH_VARARGS, "..."},
@@ -879,6 +959,20 @@ static SDL_HitTestResult SDLCALL hit_test_callback(SDL_Window *win, const SDL_Po
 {
     // FIXME: Not if maximized / fullscreen?
     // FIXME: Possibly get these rectangle areas via Python
+
+    // No special areas while a button other than the left is held, such as the right button that
+    // holds the workspace's menus open over the title bar: on macOS, SDL drops the pointer events
+    // over a draggable area (Cocoa's processHitTest, for right and middle presses, drags and
+    // releases too), so the menus would neither open nor follow the pointer there, nor see the
+    // release. Only the left button drags the window. SDL asks before it records a press or a
+    // release, so the buttons are the system's (with the button being pressed) and SDL's (with the
+    // button being released). The hit test comes from the system, never from the automation
+    // channel's pushed events, which change neither.
+    SDL_MouseButtonFlags buttons =
+        SDL_GetGlobalMouseState(NULL, NULL) | SDL_GetMouseState(NULL, NULL);
+    if ((buttons & ~SDL_BUTTON_LMASK) != 0) {
+        return SDL_HITTEST_NORMAL;
+    }
 
     // The point converted from window coordinates to pixels, and the zones scaled by the display
     // scale of the last configure, the one fsgui's title bar follows.
@@ -1166,6 +1260,15 @@ int fsapp_main_register_shortcut(SDL_Keycode key, SDL_Keymod modifiers,
     return register_shortcut(key, modifiers, callback, data, NULL);
 }
 
+bool fsapp_main_set_shortcut_flags(int id, unsigned flags)
+{
+    SDL_assert(fsapp_main_shortcuts.mutex != NULL);
+    SDL_LockMutex(fsapp_main_shortcuts.mutex);
+    bool found = fsapp_shortcuts_set_flags(fsapp_main_shortcuts.registry, id, flags);
+    SDL_UnlockMutex(fsapp_main_shortcuts.mutex);
+    return found;
+}
+
 // The shortcut's name for the log, such as "Mod+G" or "F12".
 static void get_shortcut_name(const shortcut *s, char *name, size_t size)
 {
@@ -1178,17 +1281,196 @@ static void get_shortcut_name(const shortcut *s, char *name, size_t size)
     SDL_snprintf(name, size, "%s%s", modifiers, SDL_GetKeyName(s->key));
 }
 
+// Full keyboard emulation (fs/app/main.h). The mode is written on the host window side and read on
+// any thread; the rest is the host window side's.
+static SDL_AtomicInt g_full_keyboard;
+// Applied: on, while the emulation has the input (fsapp_main_is_full_keyboard_applied).
+static SDL_AtomicInt g_full_keyboard_applied;
+static struct {
+    // Turned on (Mod+K, _fsapp.set_full_keyboard), and whether an emulation session runs: the
+    // mode is on while both are.
+    bool wanted;
+    bool session_running;
+    // The system's quit keys (Cmd+Q on macOS, Alt+F4 elsewhere) are down, as the key events handled
+    // so far say, so that the quit request they make comes while they are (SDL_EVENT_QUIT is queued
+    // after the key's press and before its release).
+    bool quit_keys_down;
+    // macOS: the system's hot keys are turned off (CGSSetGlobalHotKeyOperatingMode).
+    bool system_hot_keys_off;
+} g_full_keyboard_state;
+
+bool fsapp_main_is_full_keyboard(void)
+{
+    return SDL_GetAtomicInt(&g_full_keyboard) != 0;
+}
+
+bool fsapp_main_is_full_keyboard_applied(void)
+{
+    return SDL_GetAtomicInt(&g_full_keyboard_applied) != 0;
+}
+
+static void follow_quit_keys(const SDL_Event *event)
+{
+#ifdef FSAPP_OS_MACOS
+    SDL_Keycode quit_key = SDLK_Q;
+    SDL_Keymod quit_mod = SDL_KMOD_GUI;
+#else
+    SDL_Keycode quit_key = SDLK_F4;
+    SDL_Keymod quit_mod = SDL_KMOD_ALT;
+#endif
+    if (event->key.key == quit_key) {
+        g_full_keyboard_state.quit_keys_down = event->key.down && (event->key.mod & quit_mod) != 0;
+    }
+}
+
+#ifdef FSAPP_OS_MACOS
+// The private CoreGraphics call that SDL's keyboard grab makes on macOS only when SDL is built with
+// SDL_MAC_NO_SANDBOX (not by default), looked up at run time so that FS-UAE starts also where it is
+// missing. The mode belongs to the process's connection to the window server.
+typedef int (*cgs_default_connection_t)(void);
+typedef int (*cgs_set_hot_key_mode_t)(int connection, int mode);
+static const int CGS_GLOBAL_HOT_KEY_ENABLE = 0;
+static const int CGS_GLOBAL_HOT_KEY_DISABLE = 1;
+
+static bool set_system_hot_keys_off(bool off)
+{
+    static cgs_default_connection_t default_connection =
+        (cgs_default_connection_t)dlsym(RTLD_DEFAULT, "_CGSDefaultConnection");
+    static cgs_set_hot_key_mode_t set_mode =
+        (cgs_set_hot_key_mode_t)dlsym(RTLD_DEFAULT, "CGSSetGlobalHotKeyOperatingMode");
+    if (default_connection == NULL || set_mode == NULL) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Full keyboard emulation: the system's shortcuts cannot be turned off "
+                    "(CGSSetGlobalHotKeyOperatingMode not found)");
+        return false;
+    }
+    int error = set_mode(default_connection(),
+                         off ? CGS_GLOBAL_HOT_KEY_DISABLE : CGS_GLOBAL_HOT_KEY_ENABLE);
+    if (error != 0) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Full keyboard emulation: CGSSetGlobalHotKeyOperatingMode failed (%d)", error);
+        return false;
+    }
+    SDL_Log("Full keyboard emulation: the system's shortcuts %s", off ? "off" : "on again");
+    return true;
+}
+
+static void turn_system_hot_keys_on_at_exit(void)
+{
+    if (g_full_keyboard_state.system_hot_keys_off) {
+        set_system_hot_keys_off(false);
+        g_full_keyboard_state.system_hot_keys_off = false;
+    }
+}
+#endif
+
+// macOS: the system's hot keys are off while full keyboard emulation is on and the host window has
+// the keyboard focus (SDL's own keyboard grab follows the focus by itself).
+static void update_system_hot_keys(void)
+{
+#ifdef FSAPP_OS_MACOS
+    bool off = fsapp_main_is_full_keyboard_applied() && g_window != NULL &&
+               (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    if (off == g_full_keyboard_state.system_hot_keys_off) {
+        return;
+    }
+    static bool exit_handler_added;
+    if (off && !exit_handler_added) {
+        atexit(turn_system_hot_keys_on_at_exit);
+        exit_handler_added = true;
+    }
+    // REVIEW: When the call fails, it is not tried again until the mode or the focus changes.
+    if (set_system_hot_keys_off(off) || !off) {
+        g_full_keyboard_state.system_hot_keys_off = off;
+    }
+#endif
+}
+
+// Carries out the mode while the emulation has the input: Mod ignored by the shortcuts, the
+// keyboard grab, Alt+F4 on Windows and the system's hot keys on macOS. With force, also when it was
+// applied already (the host window made since).
+static void apply_full_keyboard(bool force)
+{
+    bool on = fsapp_main_is_full_keyboard() && fsapp_input_has_emulation_input();
+    if (on == fsapp_main_is_full_keyboard_applied() && !force) {
+        return;
+    }
+    SDL_SetAtomicInt(&g_full_keyboard_applied, on ? 1 : 0);
+    if (fsapp_main_is_full_keyboard()) {
+        SDL_Log("Full keyboard emulation %s",
+                on ? "applied (the keyboard grabbed)" : "suspended (a UI window has the keys)");
+    }
+    SDL_LockMutex(fsapp_main_shortcuts.mutex);
+    fsapp_shortcuts_set_ignored_modifiers(fsapp_main_shortcuts.registry,
+                                          on ? fsapp_main_get_shortcut_mod() : SDL_KMOD_NONE);
+    SDL_UnlockMutex(fsapp_main_shortcuts.mutex);
+    // Windows: Alt+F4 reaches the Amiga instead of closing the window.
+    SDL_SetHint(SDL_HINT_WINDOWS_CLOSE_ON_ALT_F4, on ? "0" : "1");
+    if (g_window != NULL && !SDL_SetWindowKeyboardGrab(g_window, on)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Full keyboard emulation: no keyboard grab: %s",
+                    SDL_GetError());
+    }
+    update_system_hot_keys();
+}
+
+// The mode follows what is wanted while a session runs, and is off without one.
+static void update_full_keyboard(void)
+{
+    bool on = g_full_keyboard_state.wanted && g_full_keyboard_state.session_running;
+    if (on == fsapp_main_is_full_keyboard()) {
+        return;
+    }
+    SDL_SetAtomicInt(&g_full_keyboard, on ? 1 : 0);
+    bool session_ended = !on && g_full_keyboard_state.wanted;
+    SDL_Log("Full keyboard emulation %s%s", on ? "on" : "off",
+            session_ended ? " (the session ended)" : "");
+    apply_full_keyboard(false);
+    // The UI hears of it from an app event (fsuae/gui/fullkeyboardnotification.py): 1 on, 0 off,
+    // -1 off because the session ended.
+    fsapp_events_push_int("FSAPP_FULL_KEYBOARD", on ? 1 : session_ended ? -1 : 0);
+}
+
+void fsapp_main_on_emulation_input_changed(void)
+{
+    FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE();
+    apply_full_keyboard(false);
+}
+
+void fsapp_main_set_full_keyboard(bool on)
+{
+    FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE();
+    g_full_keyboard_state.wanted = on;
+    update_full_keyboard();
+}
+
+void fsapp_main_set_session_running(bool running)
+{
+    SDL_Event event;
+    SDL_zero(event);
+    event.type = SDL_EVENT_FSAPP_WINDOW;
+    event.user.code = FSAPP_WINDOW_SESSION;
+    event.user.data1 = (void *)(intptr_t)(running ? 1 : 0);
+    SDL_PushEvent(&event);
+}
+
 bool fsapp_main_handle_shortcut_event(const SDL_Event *event)
 {
     FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE();
     if (event->type != SDL_EVENT_KEY_DOWN && event->type != SDL_EVENT_KEY_UP) {
         return false;
     }
+    follow_quit_keys(event);
     fsapp_shortcuts_hit_t hit;
     shortcut pressed = {};
+    // As routing decides it (fs/app/routing.h): the emulation has the input while its surface is
+    // the key target or the input grab is applied.
+    const void *emulation_surface = fsapp_input_get_emulation_surface();
+    bool emulation_input =
+        fsapp_input_is_grab_applied() ||
+        (emulation_surface != NULL && fsapp_input_get_key_target() == emulation_surface);
     SDL_LockMutex(fsapp_main_shortcuts.mutex);
     fsapp_shortcuts_handle_key(fsapp_main_shortcuts.registry, event->key.key, event->key.mod,
-                               event->key.down, event->key.repeat, &hit);
+                               event->key.down, event->key.repeat, emulation_input, &hit);
     if (hit.activated) {
         pressed = *(const shortcut *)hit.data;
         if (pressed.python_callback != NULL) {
@@ -1197,9 +1479,11 @@ bool fsapp_main_handle_shortcut_event(const SDL_Event *event)
     }
     SDL_UnlockMutex(fsapp_main_shortcuts.mutex);
     if (hit.activated) {
-        char name[64];
-        get_shortcut_name(&pressed, name, sizeof(name));
-        SDL_Log("Shortcut %s", name);
+        if (!event->key.repeat) {
+            char name[64];
+            get_shortcut_name(&pressed, name, sizeof(name));
+            SDL_Log("Shortcut %s", name);
+        }
         // The C callback runs outside the lock, so that it may register shortcuts.
         if (pressed.callback != NULL) {
             pressed.callback(pressed.data);
@@ -1226,14 +1510,31 @@ static void quit_shortcut(void *data)
     fsapp_main_quit();
 }
 
+static void toggle_full_keyboard_shortcut(void *data)
+{
+    if (!g_full_keyboard_state.session_running) {
+        SDL_Log("Full keyboard emulation: only while an emulation session runs");
+        return;
+    }
+    fsapp_main_set_full_keyboard(!fsapp_main_is_full_keyboard());
+}
+
 static void init_shortcuts(void)
 {
     fsapp_main_shortcuts.mutex = SDL_CreateMutex();
     fsapp_main_shortcuts.registry = fsapp_shortcuts_create();
     SDL_Keymod mod = fsapp_main_get_shortcut_mod();
+    // F12 is also a modifier key, the same as Mod: F12+G is Mod+G, and F12 alone (the workspace,
+    // registered by the top) is activated on its release.
+    fsapp_shortcuts_set_modifier_key(fsapp_main_shortcuts.registry, SDLK_F12, mod);
     fsapp_main_register_shortcut(SDLK_F11, SDL_KMOD_NONE, toggle_fullscreen_shortcut, NULL);
     fsapp_main_register_shortcut(SDLK_F, mod, toggle_fullscreen_shortcut, NULL);
     fsapp_main_register_shortcut(SDLK_G, mod, toggle_mouse_grab_shortcut, NULL);
+    // Mod+K (and F12+K) only while the emulation has the input: in the F12 workspace it does
+    // nothing, and the key goes to the focused window.
+    int full_keyboard =
+        fsapp_main_register_shortcut(SDLK_K, mod, toggle_full_keyboard_shortcut, NULL);
+    fsapp_main_set_shortcut_flags(full_keyboard, FSAPP_SHORTCUTS_EMULATION_INPUT);
     fsapp_main_register_shortcut(SDLK_Q, mod, quit_shortcut, NULL);
 }
 
@@ -1447,7 +1748,11 @@ static void update_window_state(const SDL_Event *event)
 static void create_window(fsapp_window_t *window)
 {
     int window_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    window_flags |= SDL_WINDOW_BORDERLESS;
+    // With native decorations, the desktop draws the title bar and borders, and moves and resizes
+    // the window itself (no hit test).
+    if (!window->native_decorations) {
+        window_flags |= SDL_WINDOW_BORDERLESS;
+    }
     if (window->fullscreen) {
         window_flags |= SDL_WINDOW_FULLSCREEN;
     }
@@ -1513,6 +1818,10 @@ static void create_window(fsapp_window_t *window)
     g_fsapp_window = window;
     g_window = window->window;
     fsapp_synthetic_set_host_window_id(SDL_GetWindowID(g_window));
+    // Full keyboard emulation turned on before the window was made gets its keyboard grab now.
+    if (fsapp_main_is_full_keyboard_applied()) {
+        apply_full_keyboard(true);
+    }
 
     SDL_GetWindowSize(window->window, &g_window_width, &g_window_height);
     window->width = g_window_width;
@@ -1522,7 +1831,11 @@ static void create_window(fsapp_window_t *window)
     SDL_Log("Host window: %dx%d, %dx%d pixels", g_window_width, g_window_height, pixel_width,
             pixel_height);
 
-    SDL_SetWindowHitTest(g_window, hit_test_callback, NULL);
+    if (window->native_decorations) {
+        SDL_Log("Host window: native decorations");
+    } else {
+        SDL_SetWindowHitTest(g_window, hit_test_callback, NULL);
+    }
 
     update_configure();
     SDL_WindowFlags flags = SDL_GetWindowFlags(g_window);
@@ -1554,7 +1867,19 @@ void fsapp_main_handle_event(SDL_Event *event, bool copy_for_ui)
         break;
 
     case SDL_EVENT_QUIT:
+        // In full keyboard emulation, the system's quit keys (Cmd+Q, Alt+F4) go to the Amiga, and
+        // F12+Q quits. Other quit requests (the Dock's Quit, logging out) still quit.
+        if (fsapp_main_is_full_keyboard_applied() && g_full_keyboard_state.quit_keys_down) {
+            SDL_Log("Quit request from the quit keys ignored (full keyboard emulation; F12+Q "
+                    "quits)");
+            break;
+        }
         fsapp_main_quit();
+        break;
+
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        update_system_hot_keys();
         break;
 
     case SDL_EVENT_SYSTEM_THEME_CHANGED:
@@ -1614,6 +1939,11 @@ void fsapp_main_handle_event(SDL_Event *event, bool copy_for_ui)
             } else if (event->user.code == FSAPP_WINDOW_LEAVE_FULLSCREEN) {
                 SDL_SetWindowFullscreen(window->window, false);
                 window->fullscreen = false;
+            } else if (event->user.code == FSAPP_WINDOW_FULL_KEYBOARD) {
+                fsapp_main_set_full_keyboard(event->user.data1 != NULL);
+            } else if (event->user.code == FSAPP_WINDOW_SESSION) {
+                g_full_keyboard_state.session_running = event->user.data1 != NULL;
+                update_full_keyboard();
             } else if (event->user.code == FSAPP_WINDOW_CLOSE) {
                 // SDL_RestoreWindow(window->window);
                 fsapp_main_quit();

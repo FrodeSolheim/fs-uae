@@ -2,8 +2,8 @@ import os
 
 import _fsapp
 from fsapp import fsapp
-from fsapp.surfaceapi._handover import CHROME_BAND, set_band
-from fsapp.surfaceapi.v1 import Band
+from fsapp.api.surface._handover import CHROME_BAND, set_band
+from fsapp.api.surface.v1 import Band
 from fsgui.borderlesswindow import BorderlessWindow
 from fsgui.button import CustomButton
 from fsgui.drawingcontext import DrawingContext
@@ -28,6 +28,8 @@ APP_ICON_X = 8
 APP_ICON_SIZE = 24
 APP_ICON_GAP = 8
 NAME_X = APP_ICON_X + APP_ICON_SIZE + APP_ICON_GAP
+# Without the icon, the name has a margin of its own from the left edge.
+NAME_X_WITHOUT_LOGO = 16
 VERSION_FONT = Font("JetBrainsMono/JetBrainsMono", 13)
 # The least space between the version and the name or the buttons; with less, it is hidden.
 VERSION_GAP = 16
@@ -74,11 +76,54 @@ class MainWindowTitleBar(BorderlessWindow):
             f"Early {prerelease} build \u2013 unfinished" if prerelease else ""
         )
         self.accessible_name = f"{title}, {prerelease} build" if prerelease else title
+        # Whether the app's icon (the logo) and the version are shown (the settings titlebar_logo
+        # and titlebar_version, fsuae/windowdecorations.py).
+        self._shows_logo = True
+        self._shows_version = True
         self._app_icon_path = os.path.join(fsapp.resources_dir, *APP_ICON_PATH)
         # The rendered icon, per pixel size.
         self._app_icons: dict[int, Image] = {}
 
         self.on_resize()
+
+    @property
+    def title(self) -> str:
+        return self._title
+
+    def set_title(self, title: str) -> None:
+        """Shows another name at the left (the prerelease pill moves with it)."""
+        if title != self._title:
+            self._title = title
+            self.accessible_name = (
+                f"{title}, {self._prerelease} build" if self._prerelease else title
+            )
+            self.refresh()
+
+    @property
+    def shows_logo(self) -> bool:
+        return self._shows_logo
+
+    @property
+    def shows_version(self) -> bool:
+        return self._shows_version
+
+    def set_shows_logo(self, shows: bool) -> None:
+        """Shows the app's icon at the left, or not; without it, the name (and the prerelease
+        pill after it) moves left, NAME_X_WITHOUT_LOGO from the edge."""
+        if shows != self._shows_logo:
+            self._shows_logo = shows
+            self.refresh()
+
+    def set_shows_version(self, shows: bool) -> None:
+        """Shows the version (when there is room for it), or not."""
+        if shows != self._shows_version:
+            self._shows_version = shows
+            self.refresh()
+
+    @property
+    def _name_x(self) -> int:
+        """Where the name starts, in design units."""
+        return NAME_X if self._shows_logo else NAME_X_WITHOUT_LOGO
 
     def on_paint(self) -> None:
         dc = self.create_dc()
@@ -88,16 +133,18 @@ class MainWindowTitleBar(BorderlessWindow):
         dc.set_fill_colour(theme.chrome_title_bar)
         dc.draw_filled_rectangle((0, 0), self.size)
 
-        self._paint_app_icon(dc)
+        if self._shows_logo:
+            self._paint_app_icon(dc)
+        name_x = self._name_x
         dc.set_font(NAME_FONT)
         dc.set_text_colour(theme.primary_text)
         name_width, _ = dc.measure_text(self._title)
-        dc.draw_text_centred(self._title, (NAME_X, 0), (width - NAME_X, TITLE_BAR_HEIGHT))
-        title_right = NAME_X + name_width
+        dc.draw_text_centred(self._title, (name_x, 0), (width - name_x, TITLE_BAR_HEIGHT))
+        title_right = name_x + name_width
         if self._prerelease:
             title_right = self._paint_prerelease_pill(dc, theme)
 
-        if self._version:
+        if self._version and self._shows_version:
             dc.set_font(VERSION_FONT)
             dc.set_text_colour(theme.chrome_version_text)
             version_width, _ = dc.measure_text(self._version)
@@ -128,7 +175,7 @@ class MainWindowTitleBar(BorderlessWindow):
             return None
         scale = get_scale()
         x, y, width, height = self._prerelease_pill_pixels(
-            to_pixels(NAME_X, scale), to_pixels(TITLE_BAR_HEIGHT, scale)
+            to_pixels(self._name_x, scale), to_pixels(TITLE_BAR_HEIGHT, scale)
         )
         return (x / scale, y / scale, width / scale, height / scale)
 
@@ -150,7 +197,7 @@ class MainWindowTitleBar(BorderlessWindow):
         pixels, its capitals centred as the name's are (draw_text_centred), so that the two line
         up at any scale. Returns its right edge in design units."""
         pixels = dc.pixel_view
-        name_x, _, _, bar_height = dc.rect_to_view_pixels((NAME_X, 0), (0, TITLE_BAR_HEIGHT))
+        name_x, _, _, bar_height = dc.rect_to_view_pixels((self._name_x, 0), (0, TITLE_BAR_HEIGHT))
         pill_x, pill_y, pill_width, pill_height = self._prerelease_pill_pixels(name_x, bar_height)
         padding_x = scaled(PILL_PADDING[1])
         pixels.set_fill_colour(theme.chrome_prerelease_pill)

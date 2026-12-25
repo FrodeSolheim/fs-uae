@@ -31,10 +31,24 @@ extern "C" {
 // switch it either.
 #define FSEMU_FOLLOW_FRAMES 10
 
+// The most refreshes a frame can be shown for while following.
+#define FSEMU_FOLLOW_MAX_REFRESHES 4
+
+// How many of the display's refreshes each frame is to be shown for, when the emulation follows a
+// display at refresh_rate_hz: the whole multiple of the emulated frame rate that the refresh rate
+// is within FSEMU_FOLLOW_TOLERANCE of (with the hysteresis for the multiple it has now, refreshes),
+// at most max_refreshes, or 0 when there is none. 1 when the refresh rate is not known (0 or less).
+// The rate is the display's own, not one measured from the emulation's swaps: those say 60 Hz on a
+// 120 Hz display as long as 60 frames a second are swapped.
+int fsemu_follow_get_refreshes(int refreshes, double refresh_rate_hz, double frame_rate_hz,
+                               int max_refreshes);
+
 // The decision whether the emulation follows the host vertical blank (the start gate, and a frame
 // period of the host refresh period). Otherwise the emulation keeps time on its own at the emulated
-// frame rate, and each emulated frame is shown at the next host vertical blank. Whole multiples (a
-// 50 Hz Amiga on 100 Hz) are not followed yet.
+// frame rate, and each emulated frame is shown at the next host vertical blank. On a display at a
+// whole multiple of the emulated rate (a 50 Hz Amiga on 100 Hz), it follows every second host
+// vertical blank, or third and so on (fsemu_follow_get_refreshes): the host refresh rate below is
+// then that of the ones it follows.
 typedef struct fsemu_follow_t {
     bool following;
     // The frames in a row whose rates said otherwise.

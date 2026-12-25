@@ -1,7 +1,7 @@
 """fsapp, FS-UAE's application layer in Python.
 
 Importing the package needs neither FS-UAE's native modules nor its environment, so that its public
-part, fsapp.surfaceapi.v1, imports in plain Python: fsapp_init imports the modules that need them,
+part, fsapp.api.surface.v1, imports in plain Python: fsapp_init imports the modules that need them,
 and FSApp reads the environment when it is asked.
 """
 

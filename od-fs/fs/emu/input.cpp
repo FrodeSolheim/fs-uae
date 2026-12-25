@@ -292,6 +292,16 @@ void fsemu_input_work(int timeout)
 
 // ----------------------------------------------------------------------------
 
+void fsemu_input_replace_keyboard(fsemu_input_configure_keyboard_t mapping[])
+{
+    // REVIEW: Written on the UI thread while the main thread may read it (as the mapping always
+    // was), between sessions: a key pressed at that moment may be dropped.
+    for (keyboard_t &key : fsemu_input.keyboard) {
+        key.action = 0;
+    }
+    fsemu_input_configure_keyboard(mapping);
+}
+
 void fsemu_input_configure_keyboard(fsemu_input_configure_keyboard_t mapping[])
 {
     fsemu_input_log("Configure keyboard\n");
@@ -796,8 +806,9 @@ static PyObject *fsemu_input_python_map_keyboard(PyObject *self, PyObject *args)
     keyboard_mapping[k].mod = 0;
     keyboard_mapping[k].action = 0;
 
-    // FIXME: Rename to fsemu_input_map_keyboard ?
-    fsemu_input_configure_keyboard(keyboard_mapping);
+    // The whole mapping: the keys not in the list are mapped to nothing (an emulator plugin's
+    // mapping replaces the Amiga's, and the other way around).
+    fsemu_input_replace_keyboard(keyboard_mapping);
 
     Py_RETURN_NONE;
 }

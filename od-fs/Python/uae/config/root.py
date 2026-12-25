@@ -96,7 +96,7 @@ def other_programs_locations(
 def _root_reason(folder: str, child: str | None) -> str | None:
     """Why folder is a root by what is in it (a marker file) or by the subfolder the file is in, or
     None."""
-    # An FS-UAE portable directory; its Paths.ini is not read.
+    # An FS-UAE portable directory, the root also when its Paths.ini names another data folder.
     if os.path.isfile(os.path.join(folder, "Portable.ini")):
         return "Portable.ini"
     # WinUAE's portable data directory; -portable creates it empty.

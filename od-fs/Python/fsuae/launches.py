@@ -103,6 +103,9 @@ class Launch:
         self.media: MediaMap | None = None
         # What the user knows the launch by (its configuration's name), for messages.
         self.name = ""
+        # The emulator plugin whose session the launch runs (fsemu.emulatorplugins: its name), or
+        # None for a configuration (`start_without_configuration`).
+        self.plugin: str | None = None
         # Each step, and whether it runs only if the launch's session started.
         self._finishing_steps: list[tuple[Callable[[], None], bool]] = []
         self._session_started = False
@@ -621,6 +624,24 @@ def start(
     return live
 
 
+def start_without_configuration(launch: Launch, plugin: str) -> None:
+    """Makes the prepared launch, which runs an emulator plugin's session (plugin is its name), the
+    current launch, without a configuration: no LiveState, and none to edit while it runs. Its
+    session runs at once (the core sends no report for it), and stops as a configuration's does,
+    with the core's stopped event. There must be no current launch (`request_start` sees to it)."""
+    if _state.current is not None:
+        raise ValueError(
+            f"Launch {_state.current.number} is current: it must end before another starts"
+        )
+    _stop_preparing(launch)
+    launch.plugin = plugin
+    launch.enter(Phase.STARTING)
+    launch.enter(Phase.RUNNING)
+    _state.current = launch
+    logger.info("Current launch: %d (the %s plugin)", launch.number, plugin)
+    started.emit(launch.number)
+
+
 def _follow_first_report(launch: Launch, live: LiveState) -> None:
     """The launch goes to running with its session's first report."""
 
@@ -707,13 +728,25 @@ def _end(launch: Launch) -> None:
 
 def current() -> LiveState | None:
     """The current launch's LiveState (also while it stops and finishes), or None with no current
-    launch."""
+    launch, or one without a configuration (an emulator plugin's: `current_launch`)."""
     return _state.current.live if _state.current is not None else None
+
+
+def current_launch() -> Launch | None:
+    """The current launch (also while it stops and finishes), with or without a configuration, or
+    None: whether a session is there, for the UI."""
+    return _state.current
 
 
 def session_running() -> bool:
     """Whether the current launch's session has been started and not told to stop."""
     return _state.current is not None and _state.current.session_running
+
+
+def running_launch_number() -> int | None:
+    """The number of the current launch while its session runs (session_running), else None."""
+    current = _state.current
+    return current.number if current is not None and current.session_running else None
 
 
 def current_configuration() -> Configuration | None:

@@ -9,10 +9,13 @@ default data folder. The portable folder is the folder with the Portable.ini fil
 FS-UAE looks for it in the folder with the FS-UAE program (on macOS, the one with FS-UAE.app), and
 in the folders above it.
 
-Any file named Portable.ini will do, whatever it holds. The portable folder is FS-UAE's data folder:
-the first start creates the folders you add files to there, ROMs (for Kickstart ROMs),
-Configurations and Plugins, and Logs (with the log file). Kickstart ROMs in a Kickstarts folder
-there are found too, so a portable folder of FS-UAE 3 or FS-UAE Launcher works as well.
+Any file named Portable.ini will do, whatever it holds. The portable folder takes the place of the
+default data folder, and is FS-UAE's data folder: the first start creates the folders you add files
+to there, ROMs (for Kickstart ROMs), Configurations and Plugins, and Logs (with the log file).
+Kickstart ROMs in a Kickstarts folder there are found too, so a portable folder of FS-UAE 3 or
+FS-UAE Launcher works as well. As in the default data folder, a Paths.ini in the portable folder can
+choose another data folder (base_dir, relative to the portable folder) and move the cache and logs
+folders.
 
 ### Linux and Windows
 

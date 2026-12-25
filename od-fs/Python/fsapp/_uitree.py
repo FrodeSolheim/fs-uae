@@ -1,7 +1,7 @@
 """The automation channel's UI tree (ui.tree, od-fs/Docs/Development/Automation channel.md):
 built on the UI thread from the surface list that the main thread captured when it dispatched the
 command (fs/app/automation-ui.cpp: every surface in the stacking order, back to front, with what
-fsapp has applied) and from what each surface's describer adds (fsapp.surfaceapi.automation:
+fsapp has applied) and from what each surface's describer adds (fsapp.api.surface.automation:
 fsgui's windows give their class and widget tree). covered is computed from rectangles, as hit
 testing is: the surfaces in front that take pointer input count; overlays and hidden surfaces do
 not.
@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from functools import partial
 from typing import Any
 
-from .surfaceapi import automation
+from .api.surface import automation
 
 # A rectangle in host window pixels: x, y, width, height.
 Rect = tuple[int, int, int, int]

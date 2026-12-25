@@ -1,8 +1,8 @@
 import fsemu
 from app import startzoomplan
 from app.startzoomplan import Area
-from fsapp.surfaceapi._handover import set_band
-from fsapp.surfaceapi.v1 import Band, Role
+from fsapp.api.surface._handover import set_band
+from fsapp.api.surface.v1 import Band, Role
 from fsgui.scale import get_scale
 from fsgui.signal import Signal
 from fsgui.surfacewindow import SurfaceWindow
@@ -12,7 +12,8 @@ from fsuae.gui.workspacewindow import WorkspaceDecorationWindow
 
 TITLE = "Amiga"
 
-BACKDROP_COLOUR = (0x1C, 0x1C, 0x1C)
+# Black, behind the picture (maintainer, 2026-12-20; until then #1C1C1C, a dark grey).
+BACKDROP_COLOUR = (0x00, 0x00, 0x00)
 
 
 class EmulatorWindow(SurfaceWindow):

@@ -1,4 +1,4 @@
-from fsuae_plugin.emulation.v1 import Memory, UnreadableAddress
+from fsuae.api.emulation.v1 import Memory, UnreadableAddress
 
 
 def matches_signature(memory: Memory, address: int, signature: bytes) -> bool:

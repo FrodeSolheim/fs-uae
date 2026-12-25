@@ -17,21 +17,6 @@
 #include "fs/log.h"
 #include "fs/app/util.h"
 
-// A bit uncertain about the effects of doing _mm_pause here, but
-// it isn't likely to do any harm, and could have positive effects
-// (lower power usage? yield some more to otherhyper threading
-// core?). We haven't got any better thing to do...
-#if defined(__x86_64__) || defined(__i386__)
-#define FSAPP_TIME_USE_MM_PAUSE
-#endif
-
-#ifdef FSAPP_TIME_USE_MM_PAUSE
-#include <emmintrin.h>
-#define fsapp_time_mm_pause() _mm_pause()
-#else
-#define fsapp_time_mm_pause()
-#endif
-
 #ifdef __cplusplus
 extern "C" {
 #endif

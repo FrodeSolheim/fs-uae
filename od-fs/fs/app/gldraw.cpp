@@ -90,6 +90,27 @@ void main()
 }
 )";
 
+// The streamed-content program with the sharp filter: the colour of a pixel is what a box one pixel
+// large covers of the texture's texels, each a flat square. At a scale of at least 1 the box spans
+// at most two texels each way, so one sample with linear filtering gives it: at the seam between
+// the two, moved by the pixel's distance to it in pixels, at most half a texel (the centres of the
+// texels, where the box is within one). Below 1 it is plain linear filtering. u_size is the
+// texture's size in texels, u_scale the scale (at least 1) and u_clamp as above.
+static const char *g_streamed_sharp_shader = R"(uniform sampler2D u_texture;
+uniform vec4 u_clamp;
+uniform vec2 u_size;
+uniform vec2 u_scale;
+varying vec2 v_texcoord;
+void main()
+{
+    vec2 texel = v_texcoord * u_size;
+    vec2 seam = floor(texel + 0.5);
+    texel = seam + clamp((texel - seam) * u_scale, -0.5, 0.5);
+    vec2 texcoord = clamp(texel / u_size, u_clamp.xy, u_clamp.zw);
+    gl_FragColor = vec4(texture2D(u_texture, texcoord).rgb, 1.0);
+}
+)";
+
 static const char *g_fill_shader = R"(uniform vec4 u_color;
 void main()
 {
@@ -208,6 +229,7 @@ static const program_source_t g_program_sources[FSAPP_GLDRAW_PROGRAM_COUNT] = {
     {"texture translucent", g_texture_translucent_shader},
     {"fill", g_fill_shader},
     {"streamed content", g_streamed_shader},
+    {"sharp streamed content", g_streamed_sharp_shader},
     {"dots", g_dots_shader},
     {"shadow", g_shadow_shader},
 };
@@ -220,6 +242,8 @@ typedef struct {
     GLint texture;
     GLint color;
     GLint clamp;
+    GLint size;
+    GLint scale;
     GLint opacity;
     GLint opaque;
     GLint area;
@@ -328,6 +352,8 @@ static bool make_program(program_t *program, GLuint vertex_shader, const program
     program->texture = fsapp_gl.GetUniformLocation(handle, "u_texture");
     program->color = fsapp_gl.GetUniformLocation(handle, "u_color");
     program->clamp = fsapp_gl.GetUniformLocation(handle, "u_clamp");
+    program->size = fsapp_gl.GetUniformLocation(handle, "u_size");
+    program->scale = fsapp_gl.GetUniformLocation(handle, "u_scale");
     program->opacity = fsapp_gl.GetUniformLocation(handle, "u_opacity");
     program->opaque = fsapp_gl.GetUniformLocation(handle, "u_opaque");
     program->area = fsapp_gl.GetUniformLocation(handle, "u_area");
@@ -456,6 +482,14 @@ void fsapp_gldraw_draw_texture_part(GLuint texture, const SDL_FRect *rect, doubl
     set_rect(rect);
     set_depth(depth);
     glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+}
+
+void fsapp_gldraw_set_texture_scale(int texture_width, int texture_height, float scale_x,
+                                    float scale_y)
+{
+    SDL_assert(gldraw.current != NULL && gldraw.current->size >= 0 && gldraw.current->scale >= 0);
+    fsapp_gl.Uniform2f(gldraw.current->size, (float)texture_width, (float)texture_height);
+    fsapp_gl.Uniform2f(gldraw.current->scale, SDL_max(scale_x, 1.0f), SDL_max(scale_y, 1.0f));
 }
 
 void fsapp_gldraw_fill_rectangle(const SDL_FRect *rect, double depth, float r, float g, float b,

@@ -25,7 +25,7 @@ from dataclasses import dataclass
 
 import _fsapp
 from app.filedialog import FileDialog
-from fsapp.surfaceapi.v1 import Keycode, KeyDown, Navigation, NavigationEvent
+from fsapp.api.surface.v1 import Keycode, KeyDown, Navigation, NavigationEvent
 from fsapp.timerservice import TimerService
 from fsgui.button import BaseButton, Button
 from fsgui.font import Font
@@ -37,6 +37,7 @@ from fsgui.scale import get_scale
 from fsgui.scrollarea import ScrollArea
 from fsgui.signal import Signal
 from fsgui.spacer import Spacer
+from fsgui.theme import CONTROL_RADIUS
 from fsgui.types import PaddingParam, TColour
 from fsgui.widget import Widget
 from fsgui.window import Window
@@ -57,6 +58,7 @@ from fsuae.configsidebar import Category, SidebarItem, find_image
 from fsuae.filemanager import open_directory
 from fsuae.gui.alertcards import LinkButton, draw_text, line_height, wrap
 from fsuae.gui.errorrequester import ErrorReports
+from fsuae.gui.settingsbox import BOX_RADIUS as SETTINGS_BOX_RADIUS
 from fsuae.gui.theme import (
     FSUAETheme,
     body_text,
@@ -98,7 +100,8 @@ STRIP_GAP = 12
 STRIP_ICON_SIZE = 26
 STRIP_TITLE_FONT = Font("UI", 13, Font.SEMI_BOLD)
 STRIP_TEXT_FONT = Font("UI", 12)
-BOX_RADIUS = 2
+# The boxes and items as on the Settings window's Appearance page.
+BOX_RADIUS = SETTINGS_BOX_RADIUS
 # The outline of a drop target while a file is dragged over the window, and over the target.
 DRAG_LINE = 2
 
@@ -106,7 +109,7 @@ DRAG_LINE = 2
 # outline is drawn while a file is dragged over the window.
 SECTION_PADDING = 4
 SECTION_GAP = 4
-SECTION_RADIUS = 3
+SECTION_RADIUS = SETTINGS_BOX_RADIUS
 HEADING_FONT = Font("UI", 11, Font.SEMI_BOLD, letter_spacing=0.06)
 HEADING_PADDING = (8, 8, 4, 12)
 DIVIDER_MARGIN = 8
@@ -115,7 +118,7 @@ FOLDER_ITEM_PADDING = 4
 ADD_FOLDER_HEIGHT = 32
 ADD_FOLDER_FONT = Font("UI", 13, Font.SEMI_BOLD)
 ITEM_PADDING = 12
-ITEM_RADIUS = 2
+ITEM_RADIUS = CONTROL_RADIUS
 FOCUS_RING_WIDTH = 2
 HINT_HEIGHT = 40
 HINT_PADDING = (6, 10)

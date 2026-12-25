@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 import _fsapp
 from fsapp import surfaceevent
-from fsapp.surfaceapi.v1 import Configure, PointerMotion
+from fsapp.api.surface.v1 import Configure, PointerMotion
 from fsapp.surfaceevent import WindowEvent, WindowState
 from fsgui import scale, windowmanager
 from fsgui.signal import Signal
@@ -73,13 +73,17 @@ class MainWindow:
         size: Size,
         *,
         fullscreen: bool = False,
+        native_decorations: bool = False,
         version: str = "",
         prerelease: str = "",
     ):
         """size is the client size (inside the title bar and the border): the host window is
         created that size times the display scale, with its title bar and border. The title bar
         shows title and version apart, and the prerelease stage (such as "alpha") in a pill after
-        the title; the host window's title has the title and version."""
+        the title; the host window's title has the title and version. With native_decorations,
+        the host window has the desktop's title bar and borders instead, and size is its client
+        area's; the title bar is not shown, except that full screen keeps its space as with
+        FS-UAE's own."""
         # The scale the border and the client area are computed at: fsgui's, which follows its
         # surfaces' configures (until the first, the display scale predicted for the window).
         self._scale = scale.get_scale()
@@ -97,14 +101,16 @@ class MainWindow:
 
         # self.frame = MainWindowDecorations()
 
-        self.border = MainWindowBorder()
+        self._native_decorations = native_decorations
+        self.border = MainWindowBorder(native_decorations=native_decorations)
         # Emitted when prerelease_pill_rect() may have changed.
         self.prerelease_pill_changed = Signal[[]]()
 
         self.title_bar = MainWindowTitleBar(
             title, size=(size[0], TITLE_BAR_HEIGHT), version=version, prerelease=prerelease
         )
-        self.title_bar.show()
+        if not native_decorations:
+            self.title_bar.show()
         self.border.title_bar = self.title_bar
 
         # The host window's size in pixels.
@@ -125,8 +131,10 @@ class MainWindow:
         self._background_dots_pixels: BackgroundDotsPixels | None = None
 
         # The size is in pixels.
-        host_title = f"{title}  {version}" if version else title
-        self._window = _fsapp.create_window(host_title, real_size, fullscreen)
+        self._default_title = title
+        self._version = version
+        host_title = self._host_title(title)
+        self._window = _fsapp.create_window(host_title, real_size, fullscreen, native_decorations)
 
         MainWindow.set(self)
 
@@ -195,6 +203,24 @@ class MainWindow:
     def fullscreen(self) -> bool:
         return self._fullscreen
 
+    def _host_title(self, title: str) -> str:
+        return f"{title}  {self._version}" if self._version else title
+
+    def set_title(self, title: str | None) -> None:
+        """Shows title in the title bar and as the host window's title (with the version after
+        it, as at the start), or with None, the title the window was created with."""
+        title = self._default_title if title is None else title
+        self.title_bar.set_title(title)
+        _fsapp.set_window_title(self._host_title(title))
+        self.prerelease_pill_changed.emit()
+
+    def set_title_bar_parts(self, *, logo: bool, version: bool) -> None:
+        """Shows the app's icon (the logo) and the version in the title bar, or not; the
+        prerelease pill moves with the name."""
+        self.title_bar.set_shows_logo(logo)
+        self.title_bar.set_shows_version(version)
+        self.prerelease_pill_changed.emit()
+
     def prerelease_pill_rect(self) -> tuple[float, float, float, float] | None:
         """The title bar's prerelease pill in the client area's design units (x, y, width,
         height), or None while the title bar does not show it (in fullscreen, or with no
@@ -210,7 +236,7 @@ class MainWindow:
     def on_fullscreen(self) -> None:
         # FIXME: IMPORTANT! size is incorrect, must be updated first ?!?
         print("on_fullscreen size =", self.width, self.height)
-        self.title_bar.set_visible(not self.fullscreen)
+        self.title_bar.set_visible(not self.fullscreen and not self._native_decorations)
         # if self.fullscreen:
         #     self.title_bar.set_y(0)
         #     self.title_bar.set_width(self.width)

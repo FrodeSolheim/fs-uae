@@ -17,7 +17,7 @@ when the client area is too narrow for it, the whole text then kept for a toolti
 
 from collections.abc import Callable
 
-from fsapp.surfaceapi._handover import CHROME_BAND, set_band
+from fsapp.api.surface._handover import CHROME_BAND, set_band
 from fsgui.signal import Signal
 from fsuae.gui.hintpill import HintPill
 from fsuae.gui.tail import TILE_GAP, TailDirection

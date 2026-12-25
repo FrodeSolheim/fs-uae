@@ -1,11 +1,13 @@
-"""The alerts over the emulation (NotificationService): the in-session alert and its chip, the mouse
-grab and start errors, stacked in the emulator display's top right corner."""
+"""The alerts over the emulation (NotificationService): the in-session alert and its chip, and the
+mouse grab, stacked in the emulator display's top right corner, below the title bar where it covers
+the display (in fullscreen)."""
 
 import logging
 from dataclasses import dataclass
-from typing import Self
+from typing import Protocol, Self
 
 from fsapp.timerservice import Timer, TimerService
+from fsgui.signal import Signal
 from fsuae.alertservice import Severity
 from fsuae.gui.alertoverlay import (
     MARGIN,
@@ -20,6 +22,17 @@ logger = logging.getLogger()
 
 # Between stacked alerts, in alert units (alertoverlay.py).
 ALERT_GAP = 12
+
+
+class TitleBarCover(Protocol):
+    """How much of the emulator display's top the title bar covers (fsuae/fsuaemainwindow.py's
+    FSUAEMainWindow: in fullscreen, while the title bar is shown over the display)."""
+
+    title_bar_cover_changed: Signal[[]]
+
+    def title_bar_cover(self) -> int:
+        """The height in pixels at the display's top that the title bar covers, 0 for none."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -60,15 +73,20 @@ class NotificationService:
 
     # ----------------------------------------------------------------------------------------------
 
-    def __init__(self, display: Display, timers: TimerService) -> None:
+    def __init__(
+        self, display: Display, timers: TimerService, cover: TitleBarCover | None = None
+    ) -> None:
         self._display = display
         self._timers = timers
+        self._cover = cover
         self._notifications: dict[str, Notification] = {}
         # The alerts shown, in their order in the stack.
         self._windows: dict[str, AlertOverlay] = {}
         # The timers that hide alerts shown for a duration.
         self._hide_timers: dict[str, Timer] = {}
         display.fill_rect_changed.connect(self._relayout)
+        if cover is not None:
+            cover.title_bar_cover_changed.connect(self._relayout)
 
     def create_notification(
         self,
@@ -144,14 +162,15 @@ class NotificationService:
 
     def _relayout(self) -> None:
         """Lays the alerts out at the alert scale and stacks them in the emulator display's top
-        right corner."""
+        right corner, below the part of it the title bar covers."""
         x, y = self._display.get_surface_position()
         width, height = self._display.get_surface_size()
         scale = alert_scale(height)
         margin = round_alert_units(MARGIN, scale)
         gap = round_alert_units(ALERT_GAP, scale)
         right = x + width - margin
-        top = y + margin
+        covered = self._cover.title_bar_cover() if self._cover is not None else 0
+        top = y + covered + margin
         for window in self._windows.values():
             alert_width, alert_height = window.lay_out(scale)
             window.place((right - alert_width, top))

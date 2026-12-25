@@ -10,6 +10,17 @@ from fsuae.services.amigaforeverservice import AmigaForeverService
 
 logger = logging.getLogger()
 
+# FS-UAE 5's Shaders folder, in the user resources folder and in the bundled resources directory.
+# Not the shaders_dir known directory (Shaders in the data folder), which FS-UAE 5 does not use.
+SHADERS_FOLDER = "Shaders"
+
+
+def user_shaders_dir(directories: Mapping[str, str]) -> str:
+    """The Shaders folder in the user resources folder of the directories resolved at startup
+    (get_directories()), or "" when it is not known."""
+    user_resources = directories.get("user_resources_dir", "")
+    return os.path.join(user_resources, SHADERS_FOLDER) if user_resources else ""
+
 
 class PathService:
     """The directories FS-UAE uses, as resolved at startup by the native code: the same values the
@@ -52,8 +63,8 @@ class PathService:
 
     @property
     def default_data_dir(self) -> str:
-        """The default data directory, where Paths.ini is, also in a chosen or portable run (which
-        does not create it); "" when it was not found."""
+        """The default data directory, where Paths.ini is: the portable directory in portable mode,
+        also in a chosen run (which does not create it); "" when it was not found."""
         return self._directories["default_data_dir"]
 
     @property
@@ -140,10 +151,17 @@ class PathService:
         return self._directories["saves_dir"]
 
     @property
-    def shaders_dir(self) -> str:
-        """The Shaders folder (Shaders), where the shader key's relative paths are looked for after
-        the configuration's base directory; never created by FS-UAE."""
-        return self._directories["shaders_dir"]
+    def user_shaders_dir(self) -> str:
+        """The user's Shaders folder (Resources/Shaders), where shader presets the user adds go;
+        never created by FS-UAE, but by the Settings window's Open."""
+        return user_shaders_dir(self._directories)
+
+    @property
+    def shader_dirs(self) -> list[str]:
+        """The folders the shader key's relative paths are looked for in after the configuration's
+        base directory, in order: the user's Shaders folder, then the bundled one
+        (<resources>/Shaders), for presets that come with FS-UAE."""
+        return [self.user_shaders_dir, os.path.join(self.resources_dir, SHADERS_FOLDER)]
 
     @property
     def kickstart_dir(self) -> str:

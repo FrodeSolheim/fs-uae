@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from enum import Enum
 from typing import NamedTuple
 
-from fsapp.surfaceapi.v1 import Keycode, KeyDown, Keymod
+from fsapp.api.surface.v1 import Keycode, KeyDown, Keymod
 from fsgui.drawingcontext import DrawingContext
 from fsgui.font import Font
 from fsgui.scale import get_scale

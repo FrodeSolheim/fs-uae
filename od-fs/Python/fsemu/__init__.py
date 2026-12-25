@@ -1,9 +1,9 @@
 import logging
 
 import fsemu_c
-from fsapp.surfaceapi._capsule import SurfaceCapsule
-from fsapp.surfaceapi._handover import adopt_child
-from fsapp.surfaceapi.v1 import ScaleSupport, Surface, SurfaceEventHandler
+from fsapp.api.surface._capsule import SurfaceCapsule
+from fsapp.api.surface._handover import adopt_child
+from fsapp.api.surface.v1 import ScaleSupport, Surface, SurfaceEventHandler
 
 logger = logging.getLogger(__name__)
 
@@ -28,9 +28,60 @@ def resume_if_paused() -> None:
         fsemu_c.set_paused(False)
 
 
+def set_pacing(value: str) -> bool:
+    """Sets how the emulation keeps time without vsync: match (at the display's rate when it is
+    close), exact (the emulated machine's own rate) or asap (the same, with the frames swapped as
+    soon as they are ready). Returns False (and logs it) for another value."""
+    return fsemu_c.set_pacing(value)
+
+
+def set_monitor_knobs(
+    h_position: int,
+    v_position: int,
+    pal_size: tuple[int, int],
+    ntsc_size: tuple[int, int],
+) -> None:
+    """Sets the monitor knobs (fs/emu/layout.h): the picture's position on the glass, shared by
+    the video standards, and each standard's horizontal and vertical size. Values outside the
+    knobs' range (-128 to 128) are clamped."""
+    fsemu_c.set_monitor_knobs(h_position, v_position, *pal_size, *ntsc_size)
+
+
+def set_square_pixels(on: bool) -> None:
+    """Shows the picture with square pixels (the square pixels stretch mode, fs/emu/layout.h), or
+    with the pixel aspect ratio the emulator gives each frame (the default). Applies at once, and
+    lasts until it is set again (not only for a session)."""
+    fsemu_c.set_square_pixels(on)
+
+
+AreaPicture = tuple[int, int, int, int, float]
+"""An area fit picture: the area (x, y, width, height, in the emulator's unit from its origin; for
+FS-UAE, hires pixels and lines from the standard screen area's top left corner) and the pixel aspect
+ratio aimed for (0: the emulator's own)."""
+
+
+def set_area_pictures(pal: AreaPicture | None, ntsc: AreaPicture | None) -> None:
+    """Sets the area fit's pictures for PAL and NTSC (fs/emu/layout.h). While either is set, the
+    picture is shown with the area fit instead of the monitor mode, and a standard without one
+    gets the emulator's default area; with both None, the area fit is off. Applies from the next
+    frame."""
+    fsemu_c.set_area_pictures(pal, ntsc)
+
+
+def set_integer_scaling(on: bool) -> None:
+    """Sets whether the area fit shows the area in whole steps (on by default)."""
+    fsemu_c.set_integer_scaling(on)
+
+
+def get_square_pixels() -> bool:
+    """Whether the picture is shown with square pixels (set_square_pixels, or the stretch mode
+    FSEMU_STRETCH_MODE chose at start-up)."""
+    return fsemu_c.get_square_pixels()
+
+
 def set_performance_gui(value: str) -> bool:
-    """Turns the performance graph off or on from a performance_gui value: off, sidebars or detailed
-    (or the old values 1 and 2). Returns False (and logs it) for another value."""
+    """Turns the performance graph off or on from a performance_gui value: off, simple, detailed or
+    sidebars (or the numbers 0 to 3). Returns False (and logs it) for another value."""
     return fsemu_c.set_performance_gui(value)
 
 
@@ -40,6 +91,25 @@ def set_screenshots_output_dir(path: str) -> None:
     FSEMU_SCREENSHOTS_DIR comes first. The directory is created when the next screenshot is
     taken."""
     fsemu_c.set_screenshots_output_dir(path)
+
+
+def set_initial_input_grab(on: bool) -> None:
+    """Sets whether the next emulation session grabs the input when it starts running (the
+    automatic grab, initial_input_grab). The program's window must have the focus then; the grab
+    is suspended while a UI window has it."""
+    fsemu_c.set_initial_input_grab(on)
+
+
+def set_controllers_in_background(in_background: bool | None) -> None:
+    """Sets whether gamepads and joysticks work while the program's window does not have focus, or
+    with None, the default (get_default_controllers_in_background). Applies at once."""
+    fsemu_c.set_controllers_in_background(in_background)
+
+
+def get_default_controllers_in_background() -> bool:
+    """Whether gamepads and joysticks work without window focus by default: as SDL's environment
+    variable SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS says, and not when it is not set."""
+    return fsemu_c.get_default_controllers_in_background()
 
 
 def get_screenshots_dir() -> str:
@@ -444,10 +514,19 @@ INPUTDEVICE_BUTTON_MISC4 = 1559
 INPUTDEVICE_BUTTON_MISC5 = 1560
 INPUTDEVICE_BUTTON_MISC6 = 1561
 
+# The triggers as buttons. REVIEW: The numbers are C's (fs/emu/inputdevice.h), which has only the
+# buttons up to the touchpad's before the axes: MISC2 to MISC6 above are not its buttons.
+INPUTDEVICE_LEFTTRIGGER = 1557
+INPUTDEVICE_RIGHTTRIGGER = 1558
+
 INPUTDEVICE_LEFTXNEG = 1561
 INPUTDEVICE_LEFTXPOS = 1562
 INPUTDEVICE_LEFTYNEG = 1563
 INPUTDEVICE_LEFTYPOS = 1564
+INPUTDEVICE_RIGHTXNEG = 1565
+INPUTDEVICE_RIGHTXPOS = 1566
+INPUTDEVICE_RIGHTYNEG = 1567
+INPUTDEVICE_RIGHTYPOS = 1568
 
 # -----------------------------------------------------------------------------
 

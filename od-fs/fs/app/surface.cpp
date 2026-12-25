@@ -1032,7 +1032,7 @@ static PyObject *fsapp_surface_python_set_shadow(PyObject *self, PyObject *args)
 }
 
 // -------------------------------------------------------------------------------------------------
-// Attached adornments, and buffers for their canvases (fsapp.surfaceapi.v1.Adornment).
+// Attached adornments, and buffers for their canvases (fsapp.api.surface.v1.Adornment).
 
 // Frees a buffer's surface struct (_fsapp_surface.create_buffer) with its capsule.
 static void buffer_python_destructor(PyObject *capsule)

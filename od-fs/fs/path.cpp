@@ -10,13 +10,17 @@
 #include "fs/path.h"
 
 #include <SDL3/SDL.h>
+#include <errno.h>
 #include <stdarg.h>
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <sys/stat.h>
 #endif
 
 bool FS_IsPathSeparator(char c)
@@ -107,6 +111,64 @@ char *FS_GetParentPath(const char *path_text)
         end--;
     }
     return CopyString(path.substr(0, end));
+}
+
+// Whether `..` after the path can be removed with the path's last element: on Windows always (the
+// system removes `..` as text), elsewhere when the path is not a symbolic link (nor something that
+// cannot be checked, other than a path that does not exist).
+static bool CanRemoveBeforeParent(const std::string &path)
+{
+#ifdef _WIN32
+    (void)path;
+    return true;
+#else
+    struct stat info;
+    if (lstat(path.c_str(), &info) != 0) {
+        return errno == ENOENT || errno == ENOTDIR;
+    }
+    return !S_ISLNK(info.st_mode);
+#endif
+}
+
+char *FS_CleanPath(const char *path_text)
+{
+    std::string_view path(path_text);
+    size_t root = GetRootLength(path);
+    if (root == 0 || (root >= 2 && FS_IsPathSeparator(path[1]))) {
+        // Relative, or // and \\server\share: unchanged.
+        return CopyString(path);
+    }
+    std::string result(path.substr(0, root));
+    std::vector<size_t> starts; // Where each element kept starts in result.
+    size_t i = root;
+    while (i < path.size()) {
+        size_t end = i;
+        while (end < path.size() && !FS_IsPathSeparator(path[end])) {
+            end++;
+        }
+        std::string_view element = path.substr(i, end - i);
+        i = end + 1;
+        if (element.empty() || element == ".") {
+            continue;
+        }
+        if (element == "..") {
+            if (starts.empty()) {
+                continue;
+            }
+            std::string_view last(result.data() + starts.back(), result.size() - starts.back());
+            if (last != ".." && CanRemoveBeforeParent(result)) {
+                result.resize(starts.back() > root ? starts.back() - 1 : root);
+                starts.pop_back();
+                continue;
+            }
+        }
+        if (!starts.empty()) {
+            result += FS_PATH_SEPARATOR;
+        }
+        starts.push_back(result.size());
+        result += element;
+    }
+    return CopyString(result);
 }
 
 bool FS_IsDirectory(const char *path)

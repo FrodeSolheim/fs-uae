@@ -1,9 +1,12 @@
-from typing import Any, Callable, Self
+from typing import TYPE_CHECKING, Any, Callable, Self
 
 from .font import Font
-from .theme import FlatStyle
-from .types import Size, TColour
+from .theme import CONTROL_RADIUS, FlatStyle
+from .types import Position, Size, TColour
 from .widget import Widget
+
+if TYPE_CHECKING:
+    from fsapp.api.surface.v1 import KeyDown
 
 
 class BaseButton(Widget):
@@ -55,6 +58,16 @@ class BaseButton(Widget):
             return
         self._on_activate()
 
+    def on_key_press(self, event: "KeyDown") -> bool:
+        """With focus (a push button's): Space or Return presses it."""
+        from fsapp.api.surface.v1 import Keycode
+
+        if event.keycode not in (Keycode.SPACE, Keycode.RETURN, Keycode.KP_ENTER):
+            return False
+        if self.enabled:
+            self._on_activate()
+        return True
+
     @property
     def pressed(self) -> bool:
         return self.is_mouse_pressed()
@@ -105,6 +118,13 @@ class Button(BaseButton):
         #     "Widgets/button-pressed.9p.png"
         # )
 
+    def accepts_focus(self) -> bool:
+        return self.enabled
+
+    def focus_ring_rect(self) -> "tuple[Position, Size, float] | None":
+        radius = self._flat.radius if self._flat is not None else CONTROL_RADIUS
+        return (0, 0), self.size, radius
+
     def calculate_min_height(self, width: float) -> float:
         return self._flat.height if self._flat is not None else self.theme.control_height
 
@@ -136,7 +156,14 @@ class Button(BaseButton):
             )
             dc.set_text_colour(theme.flat_text_colour(self._flat, self.enabled))
         else:
-            theme.paint_button(dc, (0, 0), self.size, enabled=self.enabled, pressed=self.pressed)
+            theme.paint_button(
+                dc,
+                (0, 0),
+                self.size,
+                enabled=self.enabled,
+                pressed=self.pressed,
+                hover=self.is_mouse_hovering(),
+            )
 
         # pressed = self.is_pressed()
         # hover = self.is_mouse_hovering()

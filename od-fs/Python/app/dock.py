@@ -2,7 +2,9 @@
 moved along its bottom edge when it changes, shown while the UI is (app/maindock.py). A top-level in
 the normal band, like the UI's windows, which can be moved over it, but not one of them
 (uiwindows.is_ui_window). The client area keeps its size: the emulator window is behind the dock,
-and the start zoom's emulator window (in the panel band during the zoom) zooms over it.
+and the start zoom's emulator window (in the panel band during the zoom) zooms over it. Its tiles
+have rounded corners, as buttons have, and its shadow is cast by a window of its own in the
+background band (EdgeShadow), so that it never falls on a UI window.
 
 Its tiles are in groups: one at the left, one centred on the window, one at the right and, last,
 one at the right end after a divider (the Alerts tile, a status rather than a place to go to). A
@@ -30,7 +32,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
-from fsapp.surfaceapi.v1 import Edge, Keycode, KeyDown, Keymod, Navigation, NavigationEvent
+from fsapp.api.surface.v1 import Band, Edge, Keycode, KeyDown, Keymod, Navigation, NavigationEvent
 from fsgui.borderlesswindow import BorderlessWindow
 from fsgui.button import CustomButton
 from fsgui.drawingcontext import DrawingContext
@@ -40,8 +42,8 @@ from fsgui.path import Path
 from fsgui.resources import get_images_dirs
 from fsgui.scale import get_scale
 from fsgui.signal import Signal
-from fsgui.theme import BoxShadow
-from fsgui.types import Position, TColour
+from fsgui.theme import CONTROL_RADIUS, BoxShadow
+from fsgui.types import Position, Size, TColour
 from fsgui.window import Window
 from fsgui.windowmanager import WindowManager, get_client_size
 from fsuae.gui.theme import dock_background, fsuae_theme
@@ -61,11 +63,11 @@ LABEL_FONT = Font("Inter/Inter", 12, Font.SEMI_BOLD)
 # this opacity.
 DISABLED_OPACITY = 0.33
 
-# The shadow above the dock, as CSS's box-shadow: 0 -4px 16px at alpha 0.12 in the theme's shadow
+# The shadow above the dock, as CSS's box-shadow: 0 -2px 8px at alpha 0.06 in the theme's shadow
 # colour, of the top edge only.
-SHADOW_ALPHA = 0.12
-SHADOW_OFFSET = 4
-SHADOW_BLUR = 16
+SHADOW_ALPHA = 0.06
+SHADOW_OFFSET = 2
+SHADOW_BLUR = 8
 
 # The dot: its size, its distance from the tile's top and right edges, and its outline's width.
 DOT_SIZE = 12
@@ -204,9 +206,7 @@ class DockTile(CustomButton):
                 background = theme.dock_tile_hover
         else:
             background = theme.dock_tile
-        dc.set_fill_colour(background)
-        dc.set_pen_colour(outline)
-        dc.draw_filled_rectangle_with_outline((0, 0), self.size)
+        self._paint_box(dc, background, outline, 1)
 
         dc.set_font(LABEL_FONT)
         if self.warning:
@@ -234,8 +234,32 @@ class DockTile(CustomButton):
             self._paint_dot(dc)
 
         if self.focus_ring:
-            dc.set_pen_colour(theme.accent_foreground)
-            dc.draw_outline((0, 0), self.size, width=FOCUS_RING_WIDTH)
+            self._paint_box(dc, None, theme.accent_foreground, FOCUS_RING_WIDTH)
+
+    def _paint_box(
+        self, dc: DrawingContext, fill: TColour | None, outline: TColour, line: float
+    ) -> None:
+        """The tile's box with rounded corners (CONTROL_RADIUS): its inside filled and its outline
+        (line design units, inside the size) stroked, so that neither covers the other where they
+        are translucent."""
+        x, y, width, height = dc.rect_to_view_pixels((0, 0), self.size)
+        pixels = dc.pixel_view
+        unit = dc.design_line_to_pixels(line)
+        radius = CONTROL_RADIUS * dc.scale
+        if fill is not None:
+            pixels.set_fill_colour(fill)
+            inner = max(radius - unit, 0)
+            pixels.fill_path(
+                Path().rounded_rectangle(
+                    x + unit, y + unit, width - 2 * unit, height - 2 * unit, (inner,) * 4
+                )
+            )
+        half = unit / 2
+        middle = max(radius - half, 0)
+        path = Path().rounded_rectangle(
+            x + half, y + half, width - unit, height - unit, (middle,) * 4
+        )
+        pixels.stroke_path(path, unit, colour=outline)
 
     def _paint_dot(self, dc: DrawingContext) -> None:
         """The dot, its outline inside its size, in whole pixels so that it is round at any
@@ -280,6 +304,63 @@ class DockTile(CustomButton):
         return icon
 
 
+class EdgeShadow(BorderlessWindow):
+    """A shadow along one edge of the workspace, cast by a window of its own that draws nothing, at
+    the front of the background band: over the backdrop and the emulator window and behind every UI
+    window, so that the shadow never falls on a window. The dock's shadow above it (the dock itself
+    casts none, also while it is in front of the windows after Mod+D), and the title bar's below it
+    (setup_title_bar_shadow). edge is the edge of the window's box that the shadow falls from,
+    offset its distance away from that edge."""
+
+    raise_on_press = False
+
+    def __init__(self, name: str, edge: Edge, offset: float) -> None:
+        super().__init__(name, size=(1, 1), band=Band.BACKGROUND)
+        self._edge = edge
+        self._offset = offset
+        self.set_focusable(False)
+        self.style.background_color = lambda theme: (0, 0, 0, 0)
+        self.get_surface().set_translucent(True)
+
+    def place(self, position: Position, size: Size) -> None:
+        if self.get_position() != position:
+            self.move(position)
+        if self.get_size() != size:
+            self.set_size(size)
+
+    def get_shadow(self) -> BoxShadow:
+        return BoxShadow(
+            offset=(0, self._offset),
+            blur=SHADOW_BLUR,
+            colour=fsuae_theme(self.theme).shadow,
+            alpha=SHADOW_ALPHA,
+            edges=self._edge,
+        )
+
+    def follow(self, visible: bool) -> None:
+        """Shown while visible, then in front of the emulator window, which leaving the panel band
+        after a start zoom can put in front of it in the background band."""
+        self.set_visible(visible)
+        if visible:
+            self.raise_()
+
+
+def setup_title_bar_shadow(shown: Callable[[], bool], shown_changed: Signal[[]]) -> EdgeShadow:
+    """A shadow below the main window's title bar, falling on the workspace (not on its windows)
+    while shown() is true. Its window is a line along the client area's top, just above it, under
+    the title bar."""
+    shadow = EdgeShadow("Title bar shadow", Edge.BOTTOM, SHADOW_OFFSET)
+
+    def place() -> None:
+        shadow.place((0, -1), (get_client_size()[0], 1))
+
+    place()
+    WindowManager.get().client_size_changed.connect(place)
+    shadow.follow(shown())
+    shown_changed.connect(lambda: shadow.follow(shown()))
+    return shadow
+
+
 class Dock(BorderlessWindow):
     raise_on_press = False
 
@@ -295,6 +376,7 @@ class Dock(BorderlessWindow):
         # focus where it is.
         self.set_focusable(False)
         self.style.background_color = dock_background
+        self.shadow_window = EdgeShadow("Dock shadow", Edge.TOP, -SHADOW_OFFSET)
         self._groups = [
             [DockTile(self, item) for item in group] for group in (left, centre, right, end or [])
         ]
@@ -323,15 +405,17 @@ class Dock(BorderlessWindow):
             self.move(position)
         if self.get_width() != width:
             self.set_size((width, DOCK_HEIGHT))
+        self.shadow_window.place(position, (width, DOCK_HEIGHT))
 
-    def get_shadow(self) -> BoxShadow:
-        return BoxShadow(
-            offset=(0, -SHADOW_OFFSET),
-            blur=SHADOW_BLUR,
-            colour=fsuae_theme(self.theme).shadow,
-            alpha=SHADOW_ALPHA,
-            edges=Edge.TOP,
-        )
+    def get_shadow(self) -> None:
+        # Cast by the dock's shadow window instead (EdgeShadow).
+        return None
+
+    def set_visible(self, visible: bool) -> None:
+        super().set_visible(visible)
+        shadow: EdgeShadow | None = getattr(self, "shadow_window", None)
+        if shadow is not None:
+            shadow.follow(visible)
 
     def on_resize(self) -> None:
         super().on_resize()

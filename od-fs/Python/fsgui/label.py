@@ -17,17 +17,21 @@ class Label(Widget):
         text_color: ThemeColour | None = None,
         upper: bool = False,
         elide: bool = False,
+        elide_start: bool = False,
         line_height: float = 0,
         name: str | None = None,
     ):
         """With upper, the text is shown in capitals (the text itself is kept, for translation).
         With elide, the label is on one line as wide as it is laid out (no minimum width), its text
-        cut short with an ellipsis when it is wider. A wrapped label's lines are line_height apart
-        (in design units, whole pixels at the scale; 0 for the font's own line spacing)."""
+        cut short with an ellipsis when it is wider; with elide_start too, but with its start cut
+        off after an ellipsis, so that the end shows (a path's last folders). A wrapped label's
+        lines are line_height apart (in design units, whole pixels at the scale; 0 for the font's
+        own line spacing)."""
         super().__init__(font=font, parent=parent, size=size, name=name)
         self._text = text
         self.wrap = wrap
-        self._elide = elide
+        self._elide = elide or elide_start
+        self._elide_start = elide_start
         self._line_height = line_height
         self._text_color = text_color
         self._upper = upper
@@ -111,7 +115,13 @@ class Label(Widget):
             # print(self._size, self.width)
             dc.draw_text_wrapped(self._shown_text(), (0, 0), self.width, self._line_height)
         else:
-            dc.draw_text_centred(self._shown_text(), (0, 0), self.size, elide=self._elide)
+            dc.draw_text_centred(
+                self._shown_text(),
+                (0, 0),
+                self.size,
+                elide=self._elide,
+                elide_start=self._elide_start,
+            )
 
     def fills_row_height(self) -> bool:
         # A label on one line is as high as its row, so that its text is centred over the same

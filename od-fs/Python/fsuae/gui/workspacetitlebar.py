@@ -1,6 +1,6 @@
 from fsgui.button import CustomButton
 from fsgui.drawingcontext import DrawingContext
-from fsgui.font import Font, FontWeight
+from fsgui.font import UI_TITLE_FONT_SIZE, Font, FontWeight
 from fsgui.path import Path
 from fsgui.types import Position, Size, TColour
 from fsgui.widget import Widget
@@ -17,10 +17,29 @@ PADDING = 6
 GAP = 6
 GADGET_SIZE = 28
 TITLE_PADDING = 2
-TITLE_FONT_SIZE = 14
 
 # The glyphs' outline width, in design units: antialiased, centred on the outline's rectangle.
 GLYPH_STROKE = 1.6
+
+
+def title_font() -> Font:
+    """The title's font."""
+    return Font("UI", UI_TITLE_FONT_SIZE, FontWeight.SEMI_BOLD)
+
+
+def title_bar_width(title: str, *, zoom: bool = True, back: bool = True) -> float:
+    """The width of a title bar that shows the title in full, with the close gadget and the zoom
+    and depth gadgets that it has (WorkspaceTitleBar's layout)."""
+    right_gadgets = int(zoom) + int(back)
+    return (
+        PADDING
+        + GADGET_SIZE
+        + GAP
+        + 2 * TITLE_PADDING
+        + title_font().measure_text(title)[0]
+        + right_gadgets * (GADGET_SIZE + GAP)
+        + PADDING
+    )
 
 
 def blended(base: TColour, colour: tuple[int, int, int], alpha: float) -> TColour:
@@ -54,7 +73,7 @@ class WorkspaceTitleBar(WindowTitleBar):
         self._has_zoom = zoom
         self._has_back = back
         self.branded = branded
-        self._title_font = Font("UI", TITLE_FONT_SIZE, FontWeight.SEMI_BOLD)
+        self._title_font = title_font()
         super().__init__(parent, title, size)
 
     def create_buttons(self) -> None:

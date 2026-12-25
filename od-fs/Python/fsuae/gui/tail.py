@@ -10,7 +10,7 @@ import math
 from enum import Enum
 from typing import NamedTuple
 
-from fsapp.surfaceapi.v1 import Adornment
+from fsapp.api.surface.v1 import Adornment
 from fsgui.path import Path
 from fsgui.scale import get_scale
 from fsgui.types import TColour

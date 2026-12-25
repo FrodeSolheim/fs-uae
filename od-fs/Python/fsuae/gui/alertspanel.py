@@ -13,7 +13,7 @@ Below the list, a strip with See all (the Alerts window) and Dismiss all. Sizes 
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from fsapp.surfaceapi.v1 import Band, Navigation, NavigationEvent
+from fsapp.api.surface.v1 import Band, Navigation, NavigationEvent
 from fsgui.borderlesswindow import BorderlessWindow
 from fsgui.layout import VerticalLayout
 from fsgui.scrollarea import ScrollArea

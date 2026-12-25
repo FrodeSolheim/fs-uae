@@ -2,8 +2,8 @@ import logging
 import weakref
 from typing import TYPE_CHECKING, Any, Self
 
-from fsapp.surfaceapi import automation
-from fsapp.surfaceapi.v1 import (
+from fsapp.api.surface import automation
+from fsapp.api.surface.v1 import (
     Band,
     ClipboardText,
     Configure,
@@ -28,14 +28,14 @@ from fsapp.surfaceapi.v1 import (
     TextEditing,
     TextInput,
 )
-from fsapp.surfaceapi.v1 import Surface as SurfaceHandle
+from fsapp.api.surface.v1 import Surface as SurfaceHandle
 
 from . import _stale, _uitree
 from .internal.api import get_api
 from .internal.surface import Surface
 from .keys import has_shortcut_modifiers
 from .scale import get_scale, position_from_pixels, size_to_pixels, to_pixels
-from .theme import BoxShadow, Theme
+from .theme import FOCUS_RING_OUTSET, BoxShadow, Theme
 from .types import (
     Borders,
     PaddingParam,
@@ -53,6 +53,10 @@ if TYPE_CHECKING:
     from .windowtitlebar import WindowTitleBar
 
 logger = logging.getLogger(__name__)
+
+# The keys that move focus or a choice (Tab, the arrow keys): pressed, the window shows keyboard
+# focus, until a pointer press in it.
+FOCUS_MOVING_KEYS = (Keycode.TAB, Keycode.LEFT, Keycode.RIGHT, Keycode.UP, Keycode.DOWN)
 
 # FIXME: Maybe inherit container instead, and have margins as a container
 # property?
@@ -131,6 +135,8 @@ class Window(Widget):
         self.focused = False
         # The widget in the window with focus (Widget.grab_focus), or None.
         self._focus_widget: Widget | None = None
+        # Whether the window shows keyboard focus (keyboard_focus_shown).
+        self._keyboard_focus_shown = False
         # The widget that asked for the clipboard's text last (request_clipboard_text).
         self._clipboard_requester: weakref.ref[Widget] | None = None
 
@@ -339,6 +345,8 @@ class Window(Widget):
         if widget is old:
             return
         self._focus_widget = widget
+        # The focus ring moves with it.
+        self.mark_dirty()
         self._surface.set_text_input(widget is not None and widget.takes_text_input())
         # The new widget gives its own text input area, if it has one.
         self._surface.set_text_input_area(None)
@@ -346,6 +354,66 @@ class Window(Widget):
             old.on_focus_lost()
         if widget is not None:
             widget.on_focus_gained()
+
+    def keyboard_focus_shown(self) -> bool:
+        """Whether the window shows keyboard focus: the last of Tab, the arrow keys and a pointer
+        press in it was a key (so that every focused widget shows its focus ring)."""
+        return self._keyboard_focus_shown
+
+    def set_keyboard_focus_shown(self, shown: bool) -> None:
+        if shown != self._keyboard_focus_shown:
+            self._keyboard_focus_shown = shown
+            self.mark_dirty()
+
+    def _focus_ring_widget(self) -> Widget | None:
+        """The widget whose focus ring shows, or None."""
+        widget = self._focus_widget
+        if widget is None or not self.focused or not widget.enabled or widget.is_destroyed():
+            return None
+        if not (widget.focus_ring_on_any_focus() or self._keyboard_focus_shown):
+            return None
+        parent: Any = widget
+        while isinstance(parent, Widget):
+            if parent.is_hidden():
+                return None
+            parent = parent.parent
+        return widget
+
+    def _paint_focus_ring(self) -> None:
+        """The focus ring, after the window's widgets, so that none paints over it; clipped only
+        by the scroll areas the widget is in, each widened by FOCUS_RING_OUTSET."""
+        from .scrollarea import ScrollArea
+
+        widget = self._focus_ring_widget()
+        if widget is None:
+            return
+        ring = widget.focus_ring_rect()
+        if ring is None:
+            return
+        areas = []
+        parent: Any = widget.parent
+        while isinstance(parent, Widget) and parent is not self:
+            if isinstance(parent, ScrollArea):
+                areas.append(parent)
+            parent = parent.parent
+        pushed = 0
+        try:
+            for area in reversed(areas):
+                x, y = area.get_dc_offset()
+                area._create_dc(
+                    (x - FOCUS_RING_OUTSET, y - FOCUS_RING_OUTSET),
+                    (area.width + 2 * FOCUS_RING_OUTSET, area.height + 2 * FOCUS_RING_OUTSET),
+                ).push_clip()
+                pushed += 1
+            position, size, radius = ring
+            widget.theme.paint_focus_ring(widget.create_dc(), position, size, radius)
+        finally:
+            for _ in range(pushed):
+                pop_clip()
+
+    def draw(self) -> None:
+        super().draw()
+        self._paint_focus_ring()
 
     def forget_focus_widget(self, widget: Widget) -> None:
         """The widget is destroyed: if it has focus, no widget has it, and the widget hears
@@ -418,12 +486,16 @@ class Window(Widget):
             case PointerButton(
                 x=x, y=y, button=button, down=down, clicks=clicks, modifiers=modifiers
             ):
+                if down:
+                    self.set_keyboard_focus_shown(False)
                 window_manager.handle_pointer_button(
                     self, self._from_pixels(x, y), button, down, clicks, modifiers
                 )
             case PointerWheel(x=x, y=y, dx=dx, dy=dy):
                 window_manager.handle_pointer_wheel(self, self._from_pixels(x, y), dx, dy)
             case KeyDown():
+                if event.keycode in FOCUS_MOVING_KEYS and not has_shortcut_modifiers(event):
+                    self.set_keyboard_focus_shown(True)
                 if self._focus_widget is not None and self._focus_widget.on_key_press(event):
                     pass
                 elif not self._handle_tab(event):
@@ -487,13 +559,13 @@ class Window(Widget):
 
     def describe_surface(self, context: automation.DescribeContext) -> dict[str, Any]:
         """The window's surface's description for the automation channel's UI tree
-        (fsapp.surfaceapi.automation's describer): its class and widget tree."""
+        (fsapp.api.surface.automation's describer): its class and widget tree."""
         return _uitree.describe_window(self, context)
 
     def widget_at(self, x: float, y: float) -> str | None:
         """The path of the widget that a press at the position (pixels relative to the window's
         surface) would go to, the window's own where no widget is there, or None outside it
-        (fsapp.surfaceapi.automation's describer, for ui.hittest)."""
+        (fsapp.api.surface.automation's describer, for ui.hittest)."""
         from .windowmanager import WindowManager
 
         # REVIEW: The window manager's plain lookup: while a press is handed over to a widget in
@@ -620,8 +692,12 @@ class Window(Widget):
         return WindowTitleBar(self, title, size)
 
     def outline_colour(self) -> TColour:
-        """The colour of the outline around the title bar and the border."""
+        """The colour of the outline around the window below its title bar."""
         return self.theme.window_outline_colour(self.focused)
+
+    def title_bar_outline_colour(self) -> TColour:
+        """The colour of the outline around the title bar: above it and at its sides."""
+        return self.outline_colour()
 
     def paint_border(self) -> None:
         dc = self.create_window_dc()
@@ -635,15 +711,23 @@ class Window(Widget):
             assert title_bar_colour is not None
             dc.set_fill_colour(title_bar_colour)
             dc.draw_filled_rectangle((0, 0), (size[0], self._top_border))
-        dc.set_pen_colour(self.outline_colour())
-        dc.draw_outline(
-            (0, 0),
-            size,
-            top=bool(self._top_border),
-            right=bool(self._right_border),
-            bottom=bool(self._bottom_border),
-            left=bool(self._left_border),
-        )
+        if outline:
+            left = bool(self._left_border)
+            right = bool(self._right_border)
+            if self._top_border:
+                dc.set_pen_colour(self.title_bar_outline_colour())
+                dc.draw_outline(
+                    (0, 0), (size[0], self._top_border), right=right, bottom=False, left=left
+                )
+            dc.set_pen_colour(self.outline_colour())
+            dc.draw_outline(
+                (0, self._top_border),
+                (size[0], size[1] - self._top_border),
+                top=False,
+                right=right,
+                bottom=bool(self._bottom_border),
+                left=left,
+            )
 
         dc.set_fill_colour(self.theme.title_bar_colour(self.focused))
         side_height = size[1] - self._top_border - self._bottom_border
@@ -723,18 +807,24 @@ class Window(Widget):
         if self.surface is not None:
             self.surface.raise_or_lower_surface()
 
+    def is_zoomed(self) -> bool:
+        """Whether zoom fills the client area with the window (zoom)."""
+        return self._unzoomed is not None
+
     def zoom(self) -> None:
         """The title bar's maximize button, or a double click on the bar: by default, the window
-        fills the client area above its reserved bottom (set_reserved_bottom) with its decorations,
-        and the next zoom gives it back the position and size it had. A window class can zoom
-        another way by overriding this."""
+        fills the client area above its reserved bottom (set_reserved_bottom) with its title bar,
+        without its outline, and the next zoom gives it back the position, size and outline it had.
+        A window class can zoom another way by overriding this."""
         from .windowmanager import get_client_size, get_reserved_bottom
 
         if self._unzoomed is not None:
             position, size = self._unzoomed
             self._unzoomed = None
+            self._set_outline(1)
         else:
             self._unzoomed = (self.get_position(), self.get_size())
+            self._set_outline(0)
             client_width, client_height = get_client_size()
             position = (self._left_border, self._top_border)
             size = (
@@ -743,6 +833,10 @@ class Window(Widget):
             )
         self.set_position(position)
         self.set_size(size)
+        # Also where the content keeps its position or size, and only the outline changes.
+        self._update_window_position(position)
+        self._update_window_size(size)
+        self.mark_dirty()
 
     def resize(self, size: Size) -> Self:
         self.set_size(size)
@@ -843,8 +937,10 @@ class Window(Widget):
             self._dirty = True
 
         # self.draw_background()
-        # A hidden window is not painted, and stays dirty until it is shown.
-        if self._dirty and self.visible and self.width > 0 and self.height > 0:
+        # A hidden window is not painted, and stays dirty until it is shown. An empty one neither;
+        # a window that is only a title bar (no content, as the Clock's digital clock) is painted.
+        window_width, window_height = self._window_size
+        if self._dirty and self.visible and window_width > 0 and window_height > 0:
             # Cleared before painting, so that a refresh while painting is not lost.
             self._dirty = False
             self.draw()
@@ -869,8 +965,9 @@ class Window(Widget):
         # fsapp.draw_filled_rectangle(surface, (0, 0, size[0], size[1]), fill)
 
     def _set_borders(self, borders: Borders | None) -> None:
-        # The outline is a border of one design unit, outside the title bar.
+        # The outline is a border of one design unit, outside the title bar (0 while zoomed).
         self.outline = 1
+        self._has_default_borders = borders is None
         self.thickness = BORDER_THICKNESS
         if borders is not None:
             self._top_border = borders.top
@@ -882,6 +979,19 @@ class Window(Widget):
             self._right_border = self.thickness + self.outline
             self._bottom_border = self.thickness + self.outline
             self._left_border = self.thickness + self.outline
+
+    def _set_outline(self, outline: int) -> None:
+        """The outline's width (1, or 0 for none), which the default borders include. The caller
+        places and sizes the window again."""
+        if not self._has_default_borders:
+            return
+        change = outline - self.outline
+        self.outline = outline
+        self._top_border += change
+        self._right_border += change
+        self._bottom_border += change
+        self._left_border += change
+        self._surface_pos = (self._left_border, self._top_border)
 
     def _update_window_position(self, position: Position) -> None:
         window_x = position[0] - self._left_border
@@ -983,4 +1093,4 @@ class Window(Widget):
             get_api().request_ui_frame()
 
 
-from .drawingcontext import DrawingContext  # noqa: E402
+from .drawingcontext import DrawingContext, pop_clip  # noqa: E402

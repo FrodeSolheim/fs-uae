@@ -23,7 +23,7 @@ from .types import (
 from .widgetorlayout import WidgetOrLayout
 
 if TYPE_CHECKING:
-    from fsapp.surfaceapi.v1 import KeyDown, Keymod, NavigationEvent, PointerShape
+    from fsapp.api.surface.v1 import KeyDown, Keymod, NavigationEvent, PointerShape
 
     from .window import Window
 
@@ -352,6 +352,24 @@ class Widget(WidgetOrLayout):
         """Whether a press or Tab gives the widget focus (not by default)."""
         return False
 
+    # The focus ring: drawn by the window around the widget with focus, after everything else
+    # (Window._paint_focus_ring), while its window has the keyboard focus: always for a widget
+    # whose focus_ring_on_any_focus is true (a text field, a choice), else only while the window
+    # shows keyboard focus (focus moved by Tab or the arrow keys, until a pointer press).
+
+    def focus_ring_rect(self) -> "tuple[Position, Size, float] | None":
+        """The box the focus ring goes around, in the widget's units (its position and size), and
+        its corners' radius; None for no ring. By default the widget's own box, with the controls'
+        corners."""
+        from .theme import CONTROL_RADIUS
+
+        return (0, 0), self.size, CONTROL_RADIUS
+
+    def focus_ring_on_any_focus(self) -> bool:
+        """Whether the ring shows whenever the widget has focus, also from a press (not by
+        default: only from the keyboard)."""
+        return False
+
     def on_tab_focus(self) -> None:
         """The widget got focus from Tab or Shift+Tab (after on_focus_gained)."""
 
@@ -379,7 +397,7 @@ class Widget(WidgetOrLayout):
         """The pointer's shape over the widget while it is enabled (the default by default): its
         window's surface takes the shape of the widget under the pointer, or of the widget pressed
         during a drag."""
-        from fsapp.surfaceapi.v1 import PointerShape
+        from fsapp.api.surface.v1 import PointerShape
 
         return PointerShape.DEFAULT
 

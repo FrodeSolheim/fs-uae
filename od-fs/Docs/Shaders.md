@@ -2,9 +2,15 @@
 
 A shader changes how the Amiga's picture looks: the scanlines, the phosphor mask and the curved glass of a CRT monitor, a softer or sharper picture, or the blur of a slow screen. FS-UAE runs RetroArch's GLSL shader presets (`.glslp` files), such as the ones in libretro's shader collection. A shader changes only the look: the picture keeps its place, size and aspect in the window.
 
-Shaders are new in FS-UAE 5 and can only be chosen in a configuration file for now: there is no setting for them in FS-UAE's windows yet.
+Shaders are new in FS-UAE 5. Choose one for everything you run on the Shaders page in Settings, or for one configuration with a key in its file.
 
-## Choosing a shader
+## Choosing a shader in Settings
+
+Open Settings (F12, then **Settings** in the dock) and go to the **Shaders** page. **Shader preset** lists the presets in your `Shaders` folder (`Resources/Shaders` in your data folder) and its subfolders, and those that come with FS-UAE, by their paths in the folder, such as `crt/crt-geom.glslp`; **None** is no shader. **Choose…** picks a preset anywhere else. The page lists the presets again each time you open it, so presets you copy in while FS-UAE runs show up.
+
+The preset is used for every configuration that does not choose its own with the `fs.shader` key (below), and for the other computers and consoles FS-UAE runs in its emulator plugins (a C64 file in VICE, a ZX Spectrum file in Fuse and so on). A change applies at once, also to what is running, so you can try presets while you watch the picture.
+
+## Choosing a shader in a configuration
 
 Add the `fs.shader` key to a `.uae` configuration file, with the path of a `.glslp` preset:
 
@@ -14,22 +20,25 @@ fs.shader = crt/crt-geom.glslp
 
 Keys that start with `fs.` are FS-UAE's own: other emulators that read `.uae` files, such as WinUAE, ignore them and keep them when they save the file.
 
-The configuration starts with the shader on the picture. Without the key, the picture is shown as it always was, at no extra cost. The shader is read when the configuration starts: to change it, change the file and start the configuration again.
+The configuration starts with the shader on the picture, whatever is chosen in Settings. Without the key, it gets the shader chosen in Settings, and with **None** there, the picture is shown as it always was, at no extra cost. The key is read when the configuration starts: to change it, change the file and start the configuration again.
+
+The preset chosen in Settings is looked for in the `Shaders` folders only (3 and 4 below), and by its path if it is absolute.
 
 FS-UAE looks for the preset in these places, in order:
 
 1. An absolute path is used as it is.
 2. A relative path is looked for relative to the configuration file, in the same way as the other paths in it (see [Configuration files](Configuration%20files.md)), so a configuration and its preset can be kept together.
-3. Then in the `Shaders` folder in your data folder (see [Folders used by FS-UAE](Folders.md)). FS-UAE never creates this folder: make it yourself, or open it from the Folders page in Settings, which creates it.
+3. Then in your `Shaders` folder: `Resources/Shaders` in your data folder (see [Folders used by FS-UAE](Folders.md)). FS-UAE never creates this folder: make it yourself, or open it from the Shaders page (or the Folders page) in Settings, which creates it.
+4. Then in the `Shaders` folder that comes with FS-UAE, in its resources.
 
-FS-UAE 3's shaders (`.shader` files) do not work in FS-UAE 5, and FS-UAE 5 ignores them if they are in the `Shaders` folder.
+FS-UAE 3's shaders (`.shader` files) do not work in FS-UAE 5. FS-UAE 5 does not look in FS-UAE 3's `Shaders` folder (`Shaders` or `Data/Shaders` in its base folder), and ignores `.shader` files in its own.
 
 ## Getting libretro's shader collection
 
 FS-UAE does not come with any shaders. libretro's collection of GLSL shaders has hundreds of presets, free to use:
 
 1. Download the collection from <https://github.com/libretro/glsl-shaders> (the green **Code** button, then **Download ZIP**), or clone it with Git.
-2. Unpack it and copy its contents into your `Shaders` folder as they are, so that the `crt` folder ends up as `Shaders/crt`.
+2. Unpack it and copy its contents into your `Shaders` folder as they are, so that the `crt` folder ends up as `Resources/Shaders/crt`.
 3. Name a preset by its path in the collection, such as `fs.shader = crt/crt-geom.glslp` or `fs.shader = crt/zfast-crt.glslp`.
 
 The presets refer to their shader files and textures by relative paths, so keep the collection's folders as they are. RetroArch's newer slang presets (`.slangp`) do not work: use the GLSL collection.
@@ -46,6 +55,15 @@ Some presets to start with:
 CRT and scanline shaders draw one scanline per line of their input. FS-UAE gives them the Amiga's picture with one line per Amiga line, so that a normal (non-interlaced) screen of 256 lines gets 256 scanlines, as on a real monitor. Interlaced screens (such as a Workbench in high resolution) reach the shader as full frames of both fields, so that presets that detect interlacing see it. RTG screens (a graphics card such as uaegfx) are shaded too, at their own resolution. The width is always in high resolution pixels, so a low resolution pixel is two pixels wide for the shader.
 
 The picture the shader gets is what FS-UAE shows of the Amiga's screen (the crop), not the whole screen with its overscan border. Screenshots are taken without the shader.
+
+## Stripes and uneven scanlines
+
+Some CRT and scanline shaders can show horizontal stripes, uneven scanlines or a wavy pattern that changes as you resize the window. Whether they do depends on the shader, on how it draws its scanlines and phosphor mask, and on the graphics driver: the same preset can look right on one computer and not on another. Things to try:
+
+- Another window size, or fullscreen. Some shaders look best when each Amiga line gets the same whole number of screen pixels; integer scaling (Alt+S, or Cmd+S on macOS, until it says so) gives that, with a little more black border around the picture.
+- Another preset, or the preset's own parameters, such as a weaker or different phosphor mask.
+
+On macOS, scanlines and phosphor masks can also look uneven when the screen is set to a scaled resolution, because macOS resizes the whole desktop after FS-UAE has drawn it, and integer scaling cannot help with that. Some MacBooks are set this way out of the box. See [High-DPI support](High-DPI%20support.md#macOS) for how to tell and which resolution to choose.
 
 ## What works and what does not
 
@@ -79,7 +97,7 @@ If the preset cannot be found, cannot be read, or one of its shaders does not co
 The warning shows in the top right corner of the Amiga's picture, and in the Alerts panel (F12, then **Alerts** in the dock) while the configuration runs. The log has the details, such as the shader compiler's messages (see [Folders used by FS-UAE](Folders.md#logs) for where the log is):
 
 ```text
-fsuae.shader: Shader preset: /home/user/FS-UAE/Shaders/crt/crt-geom.glslp
+fsuae.shader: Shader preset: /home/user/FS-UAE/Resources/Shaders/crt/crt-geom.glslp
 Pass chain compiled: 1 pass
 [VIDEO] Rows per line: 2 (RTG 0, vresolution 1, interlace 0, doublescan 0)
 ```

@@ -101,6 +101,10 @@ typedef enum fsapp_surface_stream_format {
 typedef enum fsapp_surface_stream_filter {
     FSAPP_SURFACE_STREAM_FILTER_LINEAR,
     FSAPP_SURFACE_STREAM_FILTER_NEAREST,
+    // As nearest, but a pixel of the window that covers parts of two texels is a blend of them, by
+    // how much of it each covers: every texel looks equally large at any scale, with an edge at
+    // most one pixel wide. The same as nearest at a whole scale, and as linear below 1.
+    FSAPP_SURFACE_STREAM_FILTER_SHARP,
 } fsapp_surface_stream_filter_t;
 
 // The pointer's shape over a surface (fsapp_surface_set_pointer_shape): one of the system's
@@ -310,6 +314,14 @@ void fsapp_surface_begin_streamed_frame(fsapp_surface_t *surface, int width, int
 void fsapp_surface_upload_streamed_slice(fsapp_surface_t *surface, int y, int height,
                                          const void *pixels, int stride);
 
+// Upload a rectangle of the frame begun, over what its slices uploaded there: rect is in the upload
+// region's coordinates, and is clipped to the region. pixels points to the rectangle's top left
+// pixel, and rows are stride bytes apart; lent for the call only, as for a slice. A client uses it
+// after the frame's last slice, before the commit, to place a small patch over the picture (fsemu's
+// frame patch, fs/emu/video.h).
+void fsapp_surface_upload_streamed_rect(fsapp_surface_t *surface, const SDL_Rect *rect,
+                                        const void *pixels, int stride);
+
 // Commit the frame begun: its back texture becomes the front texture, drawn from this frame on
 // (when called in the wait, in this frame's swap), with the source rectangle (the part of the
 // upload region shown) drawn into the picture rectangle (the surface's coordinates). Every row of
@@ -329,6 +341,11 @@ void fsapp_surface_set_streamed_filter(fsapp_surface_t *surface,
 // refit when the surface's size changed, also while paused (no pacer). Call it before drawing below
 // (in a drawing hook) for it to show in this frame. The next commit gives its own.
 void fsapp_surface_set_streamed_picture(fsapp_surface_t *surface, const SDL_Rect *picture);
+
+// Set the source rectangle (the part of the upload region shown) of the content shown, without a
+// commit, as fsapp_surface_set_streamed_picture sets the picture rectangle: for content whose part
+// shown follows the surface's size (fsemu's area fit). The next commit gives its own.
+void fsapp_surface_set_streamed_source(fsapp_surface_t *surface, const SDL_Rect *source);
 
 // Drop the content: from now on (in this frame when called before drawing below) the surface has
 // no content, and is drawn as before its first commit (nothing, unless filled while empty).

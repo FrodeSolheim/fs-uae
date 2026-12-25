@@ -26,7 +26,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Generic, Protocol, TypeVar
 
+import _fsuae_main
 import fsemu
+from fsemu.emulatorplugins import MEDNAFEN, EmulatorPlugin
+from fsemu.mednafenfiles import console_for_file, missing_firmware
 from fsgameutil.resources import resource_roots
 from fsgameutil.whdloadsupport import (
     DEFAULT_TABLE,
@@ -41,11 +44,11 @@ from fsgameutil.whdloadsupport import (
     ensure_support_archives,
 )
 from fsgui.signal import Signal
-from fsuae import hardware, launches, messages
+from fsuae import hardware, launches, messages, startconfig
 from fsuae.alertservice import Alert, AlertService, Scope, Severity
+from fsuae.api.plugin import _uiparts
 from fsuae.checkpoints import Checkpoints
-from fsuae.gui.notificationservice import NotificationService
-from fsuae.gui.notificationtype import NotificationType
+from fsuae.gui.errorrequester import ErrorReports
 from fsuae.roms.rom import ROM
 from fsuae.rp9.configuration import package_configuration
 from fsuae.rp9.media import (
@@ -81,6 +84,7 @@ from fsuae.whdload.runpreparation import (
     prepare_whdload_drive,
     whdload_version_in_effect,
 )
+from fsuae.workspace.folders import make_folder, shared_folder
 from uae.config.configuration import ConfigChange, Configuration, KeySet
 from uae.config.files import Format, parse_uae, read_configuration_text, uae_file_options
 from uae.config.liveoperations import AUTO_DEVICE, PORTS
@@ -93,6 +97,7 @@ from uae.config.settings import (
     HardDrive,
     MidiDefaults,
     PortDevice,
+    SharedVolume,
     WHDLoadArguments,
     WHDLoadVersion,
     resolve_midi_options,
@@ -100,6 +105,9 @@ from uae.config.settings import (
     whdload_prefs_settings,
     whdload_preload,
 )
+from uae.config.volumes import shared_volume_option
+
+from app import map_ports
 
 logger = logging.getLogger(__name__)
 
@@ -191,7 +199,7 @@ def launch_file(config: Configuration) -> ConfigurationFile | None:
 
 
 class StartError(Exception):
-    """A configuration cannot be started; shown in its window, or as an error notification."""
+    """A configuration cannot be started; shown in its window, or reported (show_start_error)."""
 
     def __init__(self, title: str, description: str) -> None:
         super().__init__(f"{title}: {description}")
@@ -201,12 +209,31 @@ class StartError(Exception):
 
 class ChannelCore:
     """The emulation core as the launch lifecycle sees it (launches.Core, set in app_init): the stop
-    command goes through the command channel, and a paused emulation is resumed, since the commands
-    wait while it is paused, so that the session stops."""
+    command goes through the command channel, or to the plugin runner for an emulator plugin's
+    session (which does not read the channel while it runs), and a paused emulation is resumed,
+    since the commands and the plugin wait while it is paused, so that the session stops."""
 
     def stop_session(self, launch: int) -> None:
-        messages.stop_session(launch)
+        if _is_plugin_launch(launch):
+            _fsuae_main.stop_emulator_plugin(launch)
+        else:
+            messages.stop_session(launch)
         fsemu.resume_if_paused()
+
+
+def _is_plugin_launch(number: int) -> bool:
+    current = launches.current_launch()
+    return current is not None and current.number == number and current.plugin is not None
+
+
+def reset_session() -> None:
+    """Resets the current launch's session (the session window's Reset): a hard reset of the Amiga,
+    or of an emulator plugin's machine."""
+    current = launches.current_launch()
+    if current is not None and current.plugin is not None:
+        _fsuae_main.reset_emulator_plugin(current.number)
+    else:
+        messages.hard_reset()
 
 
 # The alert of a session that did not stop in time, and the error of a Start after it.
@@ -242,19 +269,19 @@ def show_cancelled_start(alerts: AlertService, launch: launches.Launch, replaced
         _call_start_failure_listeners()
 
 
-def show_start_error(notification_service: NotificationService, error: StartError) -> None:
-    """Show an error alert that stays until FS-UAE is closed."""
-    try:
-        notification_service.create_notification(
-            NotificationType.START_ERROR,
+def show_start_error(error: StartError) -> None:
+    """Reports a Start's error that has no other place to show it, as an error in answer to what the
+    user did (fsuae/gui/errorrequester.py): a requester while the workspace is shown, as it is after
+    a failed Start, else an open alert. The alerts' history has it either way."""
+    ErrorReports.instance().report(
+        Alert(
+            f"start:{error}",
+            Severity.ERROR,
             error.title,
             error.description,
-            severity=Severity.ERROR,
-            duration=0,
+            Scope.GENERAL,
         )
-        notification_service.show_notification(NotificationType.START_ERROR)
-    except Exception:
-        logger.exception("Could not show the error notification")
+    )
 
 
 def started_from_front_end() -> bool:
@@ -286,9 +313,9 @@ ErrorHandler = Callable[[StartError], None]
 
 
 class HeldStartErrors:
-    """The start errors of a file given on the command line, which is started before the
-    notifications exist: add (an ErrorHandler) holds them until show_from_now, which shows those
-    held and, from then on, every new one at once (a failure after start-up)."""
+    """The start errors of a file given on the command line, which is started before they can be
+    reported (show_start_error): add (an ErrorHandler) holds them until show_from_now, which shows
+    those held and, from then on, every new one at once (a failure after start-up)."""
 
     def __init__(self) -> None:
         self._held: list[StartError] = []
@@ -305,12 +332,6 @@ class HeldStartErrors:
         held, self._held = self._held, []
         for error in held:
             show(error)
-
-
-def show_error_notification(error: StartError) -> None:
-    """Shows a Start's error that has no other place to show it as an error notification (as
-    show_start_error)."""
-    show_start_error(NotificationService.instance(), error)
 
 
 @dataclass
@@ -421,7 +442,7 @@ def _request_start(
 ) -> None:
     """Starts a launch through the launch lifecycle, planned by plan once the ROM scan running, if
     any, is done; its configuration (config, given or planned) refuses edits meanwhile. If
-    preparing fails, the launch ends and the error goes to on_error (else an error notification);
+    preparing fails, the launch ends and the error goes to on_error (else show_start_error);
     after a stuck stop, the Start fails with STUCK_STOP_START_ERROR. name is what the user knows
     the launch by, recorded when it is cancelled."""
 
@@ -508,9 +529,9 @@ def _preparing_failed(
 
 def _start_failed(error: StartError, on_error: ErrorHandler | None) -> None:
     """A Start has failed, with no session running now: the start failure listeners are called
-    (the UI shows), and the error goes to on_error (else an error notification)."""
+    (the UI shows), and the error goes to on_error (else show_start_error)."""
     _call_start_failure_listeners()
-    (on_error or show_error_notification)(error)
+    (on_error or show_start_error)(error)
 
 
 def _call_start_failure_listeners() -> None:
@@ -545,7 +566,7 @@ def start_configuration(
     it. The launch keeps the configuration's file identity (file, else one for path and base_dir as
     of now). If it cannot be started, nothing is made live, no session runs, the new launch's
     finishing steps run (a half-made run directory is removed), and the `StartError` goes to
-    on_error (else it is shown as an error notification), at once or after the stop."""
+    on_error (else to show_start_error), at once or after the stop."""
     if file is None:
         file = ConfigurationFile(path, None, config.revision, base_dir=base_dir)
     identity = file
@@ -595,10 +616,14 @@ def _start_session(launch: launches.Launch, planned: _Plan, session: SessionInpu
     ports = ServiceContainer.instance().uae_config.port_devices
     launch.media = session.media
     live = launches.start(config, messages.ChannelSender(), ports, launch=launch)
+    # The Amiga's input mapping, in place of an emulator plugin's that ran before.
+    map_ports.apply_mapping(None)
     _launch_file = (config, planned.file)
     _front_end_start = planned.front_end
     if planned.own_options:
         _first_report_is_the_files(config, live, planned.file)
+    # The plugins' UI halves may add options (the session API's on_session_starting).
+    _uiparts.session_starting(session.options, planned.base_dir)
     restart_with_options(session.options, live.launch, planned.base_dir)
     # The devices for the ports; DeviceRobotService connects them ("auto" lets it choose).
     # REVIEW: The ports' modes are not applied: FS-UAE 5 cannot switch a port's mode yet
@@ -663,6 +688,9 @@ def _planned_options(
             options.append(("filesystem2", f"ro,DH0:DH0:{hard_drive},0"))
     if may_name_packages(options):
         jobs.append(RP9MediaJob(base_dir, LaunchFolders.of(services.path)))
+    if SharedVolume().get(config):
+        # Last, after the jobs that add hard drives: the volume comes after the others.
+        jobs.append(SharedVolumeJob(services.path.base_dir))
     return options, jobs
 
 
@@ -760,7 +788,7 @@ def start_uae_file(path: str, on_error: ErrorHandler | None = None) -> None:
     configuration window loads one, through the launch lifecycle (as start_configuration; the file
     is read once the running session has stopped). The session gets the file's own options in its
     order (config_version included, which UAE reads to interpret older files), not the expanded
-    ones. A `StartError` (logged) goes to on_error, else to an error notification."""
+    ones. A `StartError` (logged) goes to on_error, else to show_start_error."""
     # Relative to the directory FS-UAE was started in, also when the window F12 opens on it saves.
     path = os.path.abspath(path)
     _request_start(lambda: _plan_uae_file(path), on_error, name=os.path.basename(path))
@@ -791,6 +819,73 @@ def _plan_uae_file(path: str) -> _Lookup[str]:
         return _plan(config, path, uae_file_options(text), None, file, False)
 
     return _Lookup(read, then)
+
+
+def start_emulator_plugin(
+    path: str, plugin: EmulatorPlugin, on_error: ErrorHandler | None = None
+) -> None:
+    """Starts the file in an emulator plugin (fsemu.emulatorplugins: a C64 file in VICE, an Atari ST
+    file in Hatari, a ZX Spectrum file in Fuse, an Amstrad CPC file in Caprice32, a DOS program in
+    DOSBox, a console's game in Mednafen, an arcade game in MAME) as a launch without a
+    configuration, through the launch lifecycle (as start_configuration: with a session running, it
+    stops first). The input ports and the keyboard are mapped to the plugin's actions while it runs.
+    Without the plugin, or the BIOS file that a console needs, a `StartError` (logged) goes to
+    on_error, else to show_start_error, before anything is stopped: a session that runs goes on."""
+    # Relative to the directory FS-UAE was started in.
+    path = os.path.abspath(path)
+    roms_dir = ServiceContainer.instance().path.roms_dir
+
+    def refuse(error: StartError) -> None:
+        if launches.current_launch() is None and launches.preparing() is None:
+            _start_failed(error, on_error)
+        else:
+            # Nothing has been stopped: the session goes on, with the UI as it is.
+            (on_error or show_start_error)(error)
+
+    not_found = StartError(
+        f"{plugin.title} plugin not found",
+        f"{plugin.files} run in {plugin.title}, which is a plugin: put it in "
+        "FS-UAE's Plugins folder.",
+    )
+    module = _fsuae_main.find_emulator_plugin(plugin.name)
+    if module is None:
+        logger.error("Cannot start %s: the %s plugin was not found", path, plugin.title)
+        refuse(not_found)
+        return
+    if plugin is MEDNAFEN and (missing := missing_firmware(path, roms_dir)) is not None:
+        logger.error("Cannot start %s: %s not found in %s", path, missing.name, roms_dir)
+        refuse(
+            StartError(
+                f"{missing.console} BIOS file not found",
+                f"{os.path.basename(path)} needs the BIOS file {missing.name}: put it in "
+                f"FS-UAE's ROMs folder ({roms_dir}), or in a folder of its own there, such as "
+                f"{missing.console}.",
+            )
+        )
+        return
+    # The keys depend on the console.
+    console = console_for_file(path) if plugin is MEDNAFEN else None
+
+    def begin() -> None:
+        global _launch_file, _front_end_start
+        launch = launches.prepare()
+        launch.name = os.path.basename(path)
+        if not startconfig.start_emulator_plugin(
+            plugin.name, module, roms_dir, path, launch.number
+        ):
+            logger.error("Cannot start %s in the %s plugin: %r", path, plugin.title, module)
+            launches.preparing_failed(launch)
+            _start_failed(not_found, on_error)
+            return
+        launches.start_without_configuration(launch, plugin.name)
+        map_ports.apply_mapping(plugin, console)
+        _launch_file = None
+        _front_end_start = False
+        for listener in list(_start_listeners):
+            listener()
+
+    if not launches.request_start(begin):
+        _start_failed(STUCK_STOP_START_ERROR, on_error)
 
 
 def start_whdload_archive(path: str, on_error: ErrorHandler | None = None) -> None:
@@ -918,7 +1013,7 @@ def _log_whdload_error(path: str, error: Exception) -> None:
 def whdload_error_message(
     path: str, error: Exception, kickstart_dir: str, *, download_folder: str = ""
 ) -> tuple[str, str]:
-    """The title and description of the error notification for a WHDLoad archive;
+    """The title and description of the start error for a WHDLoad archive;
     download_folder is where a support archive that could not be downloaded goes."""
     name = os.path.basename(path)
     if isinstance(error, NotAWHDLoadArchiveError):
@@ -986,7 +1081,7 @@ def start_rp9_package(path: str, on_error: ErrorHandler | None = None) -> None:
     named after it, through the launch lifecycle (as start_configuration; the package is read once
     the running session has stopped). A package that is refused (not a valid package, a newer
     RetroPlatform Player, what FS-UAE cannot run yet, a Kickstart not found) is a `StartError`
-    (logged), which goes to on_error, else to an error notification."""
+    (logged), which goes to on_error, else to show_start_error."""
     path = os.path.abspath(path)
     _request_start(lambda: _plan_rp9_package_file(path), on_error, name=os.path.basename(path))
 
@@ -1011,6 +1106,25 @@ def _plan_rp9_package_file(path: str) -> _Lookup[RP9Package]:
         return _plan(config, None, None, None, file, False)
 
     return _Lookup(read, then)
+
+
+@dataclass
+class SharedVolumeJob:
+    """Mounts the data folder's Shared folder (found whatever its case, made if it is missing) as
+    the volume Shared:, after the session's other hard drives (shared_volume_option); nothing when
+    the configuration has a volume called Shared of its own, which it keeps."""
+
+    data_dir: str
+
+    def run(self, launch: launches.Launch, session: SessionInput) -> None:
+        folder = shared_folder(self.data_dir)
+        option = shared_volume_option(session.options, folder)
+        if option is None:
+            logger.info("Shared volume: the configuration has a Shared volume of its own")
+            return
+        make_folder(folder)
+        logger.info("Shared volume: %s = %s", *option)
+        session.options.append(option)
 
 
 @dataclass

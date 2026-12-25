@@ -62,9 +62,10 @@ struct scene_surface {
     int parent;
     fsapp_stacking_band_t band;
     bool raised;
-    // For the emulation surface: the streamed content's filter (nearest, else linear) and format
-    // (RGB565, else BGRA).
+    // For the emulation surface: the streamed content's filter (nearest or sharp, else linear) and
+    // format (RGB565, else BGRA).
     bool nearest;
+    bool sharp;
     bool rgb565;
     // For the emulation surface: whether it is filled while empty.
     bool filled_while_empty;
@@ -566,8 +567,10 @@ bool line_parser::parse_surface(bool emulation, std::string &error)
             surface.scale_support =
                 support == "any" ? FSAPP_PIXELS_SCALE_ANY : FSAPP_PIXELS_SCALE_ONE;
             index += 2;
-        } else if (emulation && (words[index] == "nearest" || words[index] == "linear")) {
+        } else if (emulation && (words[index] == "nearest" || words[index] == "linear" ||
+                                 words[index] == "sharp")) {
             surface.nearest = words[index] == "nearest";
+            surface.sharp = words[index] == "sharp";
             index += 1;
         } else if (emulation && words[index] == "rgb565") {
             surface.rgb565 = true;
@@ -1676,7 +1679,7 @@ void fsapp_testscene_start(fsapp_testscene_t *scene)
 {
     SDL_Log("Test scene: the stand-in UI thread starts");
     fsapp_window_t *window =
-        fsapp_main_create_window("FS-UAE test scene", scene->width, scene->height, false);
+        fsapp_main_create_window("FS-UAE test scene", scene->width, scene->height, false, false);
     fsapp_main_set_window_background_color(window, scene->background);
 }
 
@@ -1948,12 +1951,15 @@ static fsapp_pacer_wait_result_t pacer_wait(void)
     fsapp_surface_t *surface = (fsapp_surface_t *)SDL_GetAtomicPointer(&scene->emulation_surface);
     if (!scene->filter_set) {
         scene->filter_set = true;
-        bool nearest = false;
+        fsapp_surface_stream_filter_t filter = FSAPP_SURFACE_STREAM_FILTER_LINEAR;
         for (const scene_surface &item : scene->surfaces) {
-            nearest = nearest || (item.emulation && item.nearest);
+            if (item.emulation && item.nearest) {
+                filter = FSAPP_SURFACE_STREAM_FILTER_NEAREST;
+            } else if (item.emulation && item.sharp) {
+                filter = FSAPP_SURFACE_STREAM_FILTER_SHARP;
+            }
         }
-        fsapp_surface_set_streamed_filter(surface, nearest ? FSAPP_SURFACE_STREAM_FILTER_NEAREST
-                                                           : FSAPP_SURFACE_STREAM_FILTER_LINEAR);
+        fsapp_surface_set_streamed_filter(surface, filter);
     }
     int swaps = fsapp_mainthread_get_swap_count();
     bool committed = false;

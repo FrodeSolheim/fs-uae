@@ -59,6 +59,7 @@ void target_default_options (struct uae_prefs *p, int type) {
     }
 
     p->host_rtgvblankrate = 0;
+    p->rtg_hardwaresprite = true;
     p->host_midirouter = false;
 
 #ifdef WORDS_BIGENDIAN

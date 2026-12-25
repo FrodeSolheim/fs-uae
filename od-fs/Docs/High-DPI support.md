@@ -12,9 +12,9 @@ At 100 % FS-UAE looks and behaves as on any ordinary screen.
 
 ## Pixel-perfect pictures
 
-With **integer scaling** (Alt+S, or Cmd+S on macOS), each Amiga pixel becomes a whole number of screen pixels, so all Amiga pixels are the same size and their edges are sharp. On Windows and Linux this holds at any display scale, fractional scales included, because FS-UAE gets the screen's real pixels to draw on.
+With **integer scaling** (press Alt+S, or Cmd+S on macOS, until it says so), each Amiga pixel becomes a whole number of screen pixels, so all Amiga pixels are the same size and their edges are sharp. On Windows and Linux this holds at any display scale, fractional scales included, because FS-UAE gets the screen's real pixels to draw on.
 
-On macOS it depends on the resolution chosen for the screen; see [macOS](#macOS) below. The same goes for effects that rely on lining up with the screen's pixels, such as scanlines and CRT shaders (shaders are not supported in FS-UAE 5 yet).
+On macOS it depends on the resolution chosen for the screen; see [macOS](#macOS) below. The same goes for effects that rely on lining up with the screen's pixels, such as scanlines and CRT [shaders](Shaders.md).
 
 ## macOS
 

@@ -15,6 +15,12 @@ class Item:
         self.icon = icon
         # A line between groups of items in a menu, never chosen (Item.separator).
         self.is_separator = False
+        # In a menu: whether the item is checked (a check mark before its text), or None for an
+        # item that cannot be checked; its shortcut's text, shown at its right ("" for none); and
+        # its submenu's items, or None for an item without a submenu.
+        self.checked: bool | None = None
+        self.shortcut = ""
+        self.subitems: list[Item] | None = None
 
     @classmethod
     def separator(cls) -> Self:

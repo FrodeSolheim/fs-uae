@@ -39,6 +39,29 @@ void fsemu_frame_set_core_warping(bool warping);
 // decided at the start of the last frame (true before the first). Any thread.
 bool fsemu_frame_is_following_host_vertical_blank(void);
 
+// How the emulation keeps time when it does not follow the host vertical blank with vsync
+// (fs/emu/freerun.h).
+typedef enum {
+    // At the emulated rate, with the frames swapped as soon as they are ready.
+    FSEMU_FRAME_PACING_ASAP,
+    // At the emulated rate, with planned swaps.
+    FSEMU_FRAME_PACING_EXACT,
+    // At the display's rate when it is close, with planned swaps at the same place in each refresh.
+    FSEMU_FRAME_PACING_MATCH,
+} fsemu_frame_pacing_t;
+
+// Any thread. From a pacing value: match, exact or asap; false, leaving it as it was, for another.
+bool fsemu_frame_set_pacing_from_string(const char *value);
+// The next one: match, exact, asap.
+void fsemu_frame_toggle_pacing(void);
+// What it does now: "vsync" while following the host vertical blank, else the pacing's name, and
+// with match whether the display is matched.
+const char *fsemu_frame_get_pacing_name(bool *matched);
+
+// How many of the display's refreshes each frame is shown for while following it (1, or more on a
+// display at a multiple of the emulated frame rate): the swap interval with vsync on. Any thread.
+int fsemu_frame_get_followed_refreshes(void);
+
 // Whether the slots are whole-frame slots while following the host vertical blank (the default;
 // FSEMU_WHOLE_FRAME_SLOTS=0 starts each slot the event pump allowance after the host vertical blank
 // instead, until there is a setting). The same for the whole process; any thread.
@@ -131,8 +154,14 @@ int64_t fsemu_frame_get_average_emulation_duration_ns(void);
 void fsemu_frame_reset_timer(int64_t now_ns);
 
 void fsemu_frame_toggle_sleep_busywait(void);
-// Waits until the frame's planned end, as fsemu_frame_wait_until_ns, recorded in the performance
-// graph's stripe as the end wait.
+// Makes the frame's end wait sleep until 5 ms before the planned end (SDL_DelayPrecise) and
+// busy-wait only for those 5 ms, which bring the core up to full clock before the next frame,
+// instead of waiting as fsemu_frame_wait_until_ns does; for a core that emulates its frame in one
+// burst and then waits most of the frame (the emulator plugins). Off by default (emulation thread).
+void fsemu_frame_set_precise_end_wait(bool precise);
+// Waits until the frame's planned end, as fsemu_frame_wait_until_ns (or precisely, as
+// fsemu_frame_set_precise_end_wait says), recorded in the performance graph's stripe as the end
+// wait.
 void fsemu_frame_wait_until_frame_end(void);
 
 void fsemu_frame_add_overshoot_time(int64_t now_ns);

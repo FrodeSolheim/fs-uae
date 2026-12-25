@@ -10,9 +10,9 @@
  * (fs/app/presentation-backend.h).
  *
  * macOS has no presentation feedback for OpenGL (only Metal's drawables report when they were
- * shown). There, on SDL's cocoa driver, the display's refreshes are reported instead: the real
- * vertical blanks, from the hardware's timestamps (CVDisplayLink, on the display SDL's own vsync
- * follows; fs/app/presentation-macos.cpp), but not which swap was shown at which. Elsewhere it does
+ * shown). There, on SDL's cocoa driver, the display's refreshes are reported instead: the
+ * vertical blanks, as CVDisplayLink predicts them (on the display SDL's own vsync follows;
+ * fs/app/presentation-macos.cpp), but not which swap was shown at which. Elsewhere it does
  * nothing.
  *
  * The presentations and display refreshes go into the frame records (fs/app/frame.h) and the timing

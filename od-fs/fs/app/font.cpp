@@ -509,7 +509,7 @@ static bool fsapp_font_clip_rect(fsapp_surface_t *surface, const fsapp_surface_c
 // The capsule holds the font's reference from fsapp_font_load, released on the UI thread, where the
 // font was loaded and is drawn with. Dropped on another thread, the font is left unfreed.
 // REVIEW: Nothing draws with a freed font: every drawing call takes the capsule, which a handle
-// (fsapp.surfaceapi.v1.Font, fsgui's font cache) keeps alive while it may draw.
+// (fsapp.api.surface.v1.Font, fsgui's font cache) keeps alive while it may draw.
 static void fsapp_font_python_destructor(PyObject *font_capsule)
 {
     fsapp_font_t *font = (fsapp_font_t *)PyCapsule_GetPointer(font_capsule, "fsapp_font_t");

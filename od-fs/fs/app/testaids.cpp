@@ -30,6 +30,12 @@ static struct {
     int64_t lead_ns;
     int64_t held_swap_number;
     int64_t held_tick_ns;
+    // Whether its refreshes are reported (FSAPP_SIMULATED_DISPLAY_REFRESHES), and the next tick to
+    // report (its number).
+    bool reports_refreshes;
+    // How early or late they are reported at most (FSAPP_SIMULATED_DISPLAY_NOISE_US).
+    int64_t refresh_noise_ns;
+    int64_t next_refresh;
 } simulated_display;
 
 // The simulated drawing delay: set when the main loop starts.
@@ -143,6 +149,26 @@ static void simulated_display_init(void)
     SDL_Log("Simulated display: %.3f Hz (FSAPP_SIMULATED_DISPLAY_HZ), the swap waits for its next "
             "tick unless the swap interval is 0",
             refresh_rate_hz);
+    const char *refreshes = SDL_getenv("FSAPP_SIMULATED_DISPLAY_REFRESHES");
+    if (refreshes && SDL_strcmp(refreshes, "1") == 0) {
+        simulated_display.reports_refreshes = true;
+        SDL_Log("Simulated display: its refreshes are reported "
+                "(FSAPP_SIMULATED_DISPLAY_REFRESHES)");
+        const char *noise = SDL_getenv("FSAPP_SIMULATED_DISPLAY_NOISE_US");
+        if (noise && noise[0]) {
+            long long noise_us = SDL_strtoll(noise, NULL, 10);
+            if (noise_us < 1 || noise_us >= 1000000.0 / refresh_rate_hz / 2) {
+                SDL_Log("FSAPP_SIMULATED_DISPLAY_NOISE_US=%s is not a time in microseconds shorter "
+                        "than half the refresh period, ignored",
+                        noise);
+            } else {
+                simulated_display.refresh_noise_ns = (int64_t)SDL_US_TO_NS(noise_us);
+                SDL_Log("Simulated display: its refreshes are reported up to %lld us early or late "
+                        "(FSAPP_SIMULATED_DISPLAY_NOISE_US)",
+                        noise_us);
+            }
+        }
+    }
     const char *late = SDL_getenv("FSAPP_SIMULATED_DISPLAY_LATE_US");
     if (late && late[0]) {
         long long late_us = SDL_strtoll(late, NULL, 10);
@@ -602,6 +628,33 @@ bool fsapp_testaids_take_simulated_presentation(int64_t swap_number, int64_t tic
     simulated_display.held_swap_number = swap_number;
     simulated_display.held_tick_ns = tick_ns;
     return taken;
+}
+
+int fsapp_testaids_take_simulated_refreshes(int64_t now_ns,
+                                            fsapp_frame_display_refresh_t *refreshes, int max)
+{
+    if (!simulated_display.reports_refreshes || now_ns < simulated_display.first_tick_ns) {
+        return 0;
+    }
+    double period_ns = (double)SDL_NS_PER_SECOND / simulated_display.refresh_rate_hz;
+    int64_t last =
+        (int64_t)SDL_floor((double)(now_ns - simulated_display.first_tick_ns) / period_ns);
+    int64_t first = SDL_max(simulated_display.next_refresh, last - max + 1);
+    int count = 0;
+    for (int64_t tick = first; tick <= last; tick++) {
+        fsapp_frame_display_refresh_t *refresh = &refreshes[count++];
+        SDL_zerop(refresh);
+        refresh->refresh_ns =
+            simulated_display.first_tick_ns + (int64_t)SDL_floor((double)tick * period_ns + 0.5);
+        if (simulated_display.refresh_noise_ns > 0) {
+            // -100 to 100, the same in every run.
+            refresh->refresh_ns +=
+                simulated_display.refresh_noise_ns * (tick * 7919 % 201 - 100) / 100;
+        }
+        refresh->period_ns = (int64_t)SDL_round(period_ns);
+    }
+    simulated_display.next_refresh = last + 1;
+    return count;
 }
 
 int64_t fsapp_testaids_get_simulated_render_delay_ns(int64_t swap_number)

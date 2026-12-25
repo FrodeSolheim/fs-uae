@@ -818,7 +818,8 @@ static void do_fillrect_frame_buffer(struct RenderInfo *ri, int X, int Y, int Wi
 static void setupcursor(void)
 {
 #ifdef FSUAE
-	UAE_LOG_STUB_MAX(1, "");
+	// The glue reads the sprite when it posts each RTG frame (picasso_get_hardware_sprite).
+	setupcursor_needed = 0;
 #else
 	uae_u8 *dptr;
 	int bpp = 4;
@@ -2729,9 +2730,8 @@ static void inituaegfx(TrapContext *ctx, uaecptr ABI)
 	flags |= BIF_GRANTDIRECTACCESS;
 	flags &= ~BIF_HARDWARESPRITE;
 #ifdef FSUAE
-	if (0) {
-		// FIXME: fix hardware sprite via OpenGL?
-#else
+	if (USE_HARDWARESPRITE && currprefs.rtg_hardwaresprite) {
+	#else
 	if (D3D_setcursor && D3D_setcursor(0, -1, -1, -1, -1, 0, 0, false, false) && USE_HARDWARESPRITE && currprefs.rtg_hardwaresprite) {
 #endif
 		hwsprite = 1;
@@ -7000,6 +7000,27 @@ uae_u8 *save_p96 (size_t *len, uae_u8 *dstptr)
 	*len = dst - dstbak;
 	return dstbak;
 }
+
+#ifdef FSUAE
+
+bool picasso_get_hardware_sprite(int *x, int *y, int *width, int *height, const uae_u8 **pens,
+	const uae_u32 **colours)
+{
+	if (!hwsprite || !cursorvisible || !cursorok || !cursordata || cursorwidth <= 0 || cursorheight <= 0) {
+		return false;
+	}
+	// The position already has the hotspot taken off (BoardInfo->MouseXOffset/MouseYOffset are
+	// not subtracted, as in WinUAE's D3D11 renderer; checked by hand on 2026-12-17).
+	*x = newcursor_x;
+	*y = newcursor_y;
+	*width = cursorwidth;
+	*height = cursorheight;
+	*pens = cursordata;
+	*colours = cursorrgbn;
+	return true;
+}
+
+#endif
 
 #endif
 

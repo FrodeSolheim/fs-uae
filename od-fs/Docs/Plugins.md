@@ -18,6 +18,8 @@ Plugins/QEMU-UAE/Libs/x86_64-w64-mingw32/qemu-uae.dll
 
 When you insert an `.ipf` floppy image and the `CAPSImg` plugin is not installed (or is too old), the image is not inserted, and FS-UAE shows a warning, with a button that opens your plugins folder. Install the plugin there, then insert the image again.
 
+The Settings window's Plugins page shows your plugins folder, with a button that opens it, and lists the installed plugins by name, with their versions: those in your plugins folder and those that come with FS-UAE. When two have the same name, the one in your plugins folder comes first and is used, and the one that comes with FS-UAE is marked **Replaced**.
+
 Older plugin packages have their libraries in `<OS>/<arch>/` instead (`Plugins/CAPSImg/Linux/x86-64/capsimg.so`), which FS-UAE also finds.
 
 A plugin folder may also have a `Resources` folder, with files FS-UAE uses, such as WHDLoad release archives in `Resources/WHDLoad` (see [WHDLoad support](WHDLoad%20support.md#where-fs-uae-looks-for-them)). FS-UAE looks for them in the `Resources` folder in your data folder first, then in each plugin's, in the order the plugins are looked up in (below), and then in the files that come with FS-UAE.

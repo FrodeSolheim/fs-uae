@@ -6,15 +6,19 @@ fsuae/playable.py: a WHDLoad archive, floppy images or an RP9 package) or a conf
 configuration file that cannot be read, are errors), and any other file is reported as one that
 cannot be played (ErrorReports: a requester in the workspace). The floppy images dropped together
 open in one window, an A500 with them in the swap list, in the order of their names, and the first
-in DF0. The drop panel (app/droppanel.py) follows the drag (dragging_changed) and lists PLAYABLE."""
+in DF0. A file an emulator plugin runs (fsemu.emulatorplugins: a C64, Atari ST, ZX Spectrum or
+Amstrad CPC file, a DOS program, a console's game or an arcade game) starts in it at once, as from
+the command line. The drop panel (app/droppanel.py) follows the drag (dragging_changed) and lists
+PLAYABLE."""
 
 import logging
 import os
 
 import _fsapp_surface
+from fsapp.api.surface._handover import capsule_of
 from fsapp.eventname import EventName
 from fsapp.eventservice import Event, EventService
-from fsapp.surfaceapi._handover import capsule_of
+from fsemu.emulatorplugins import emulator_plugin_for_file
 from fsgui.scale import get_scale, position_from_pixels
 from fsgui.signal import Signal
 from fsgui.types import PointerPosition
@@ -32,8 +36,10 @@ from fsuae.configwindow import (
 from fsuae.gui.errorrequester import ErrorReports
 from fsuae.multiview import can_open as multiview_can_open
 from fsuae.multiview.multiviewwindow import open_file as open_in_multiview
-from fsuae.playable import CONFIGURATION_FILE, FLOPPY, RP9, WHDLOAD, playable_names
+from fsuae.playable import CONFIGURATION_FILE, FLOPPY, RP9, WHDLOAD
+from fsuae.unplayable import report_unplayable
 
+from app.launch import start_emulator_plugin
 from app.uiwindows import UIWindows
 
 logger = logging.getLogger(__name__)
@@ -104,25 +110,42 @@ class DroppedFiles:
             open_in_multiview(path)
             logger.info("Dropped %s: opened in MultiView", path)
             return
+        if not self._play(path, together=self._in_drag):
+            report_unplayable(path)
+
+    def open_path(self, path: str) -> bool:
+        """Opens the file as a drop on the window plays it (a configuration file, an RP9 package,
+        floppy images, a file an emulator plugin runs, a WHDLoad archive), for a file opened from
+        the workspace's drawers; returns False, reporting nothing, for any other file."""
+        return self._play(path, together=False)
+
+    def _play(self, path: str, *, together: bool) -> bool:
+        """Opens or starts the file as a drop does, the floppy images of one drag together
+        (together: the drop's end opens them); False for a file that is not played."""
         if CONFIGURATION_FILE.matches(path):
             self._open_configuration_file(path)
-            return
+            return True
         if RP9.matches(path):
             self._open_rp9_package(path)
-            return
+            return True
         if FLOPPY.matches(path):
             self._floppies.append(path)
             # A drop with no drag (as the test input's) has no end.
-            if not self._in_drag:
+            if not together:
                 self._open_floppies()
-            return
+            return True
+        if (plugin := emulator_plugin_for_file(path)) is not None:
+            # Started at once, as from the command line (a session running stops first).
+            logger.info("Dropped %s: starts in the %s plugin", path, plugin.title)
+            start_emulator_plugin(path, plugin)
+            return True
         if not WHDLOAD.matches(path):
-            self._report_unplayable(path)
-            return
+            return False
         self._show_ui()
         unused = self._unused_window()
         window = open_whdload_archive(path, in_place_of=unused)
         self._log_opened(path, unused, window)
+        return True
 
     def _open_configuration_file(self, path: str) -> None:
         # Read before anything is shown or taken, as Open reads it: a file that cannot be read
@@ -169,21 +192,6 @@ class DroppedFiles:
         unused = self._unused_window()
         window = open_floppy_images(paths, in_place_of=unused)
         self._log_opened(", ".join(paths), unused, window)
-
-    @staticmethod
-    def _report_unplayable(path: str) -> None:
-        logger.info("Dropped %s: not a file FS-UAE can play", path)
-        name = os.path.basename(path)
-        ErrorReports.instance().report(
-            Alert(
-                f"drop:{path}",
-                Severity.WARNING,
-                f"Cannot play {name}",
-                f"FS-UAE can play {playable_names()} dropped on its window.",
-                Scope.GENERAL,
-                path=path,
-            )
-        )
 
     def _show_ui(self) -> None:
         # Shown as F12 shows it, but with no new window: the window opened next takes the focus.

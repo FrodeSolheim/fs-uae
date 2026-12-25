@@ -34,8 +34,8 @@ build/macos/app-icon.tmp/
 /FS-UAE.exe
 /FS-UAE.app/
 
-# Files created by running FS-UAE (od-fs/Portable.ini makes od-fs a portable directory: Paths.ini
-# and the startup directories)
+# Files created by running FS-UAE where od-fs is a portable directory (a Portable.ini in it):
+# Paths.ini and the startup directories.
 
 /Cache
 /CD-ROMs

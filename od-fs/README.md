@@ -24,7 +24,7 @@ The (current) limitations – will have to be reimplemented over time:
 - Almost no configurability (yet) – no settings to speak of. What you see is what you get (this will change, of course).
 - No v-sync mode right now. It may or may not work nicely with G-Sync/FreeSync.
 - No shader support, no functionality to change zoom, or aspect ratio.
-- Custom window decorations (which I find nice, but might not be to everyone's taste) – an option to use native window borders will likely come later.
+- Custom window decorations by default (which I find nice, but might not be to everyone's taste) – the desktop's own title bar and borders can be chosen instead on the Settings window's Appearance page (window_decorations = native).
 - It does at this point not even support loading .fs-uae config files. (Ironically, it can run many .uae config files from command line).
 - No custom input mapping.
 - No net play support.

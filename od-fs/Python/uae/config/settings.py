@@ -5,7 +5,7 @@ a setting writes nothing itself."""
 
 import logging
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -293,6 +293,22 @@ class WHDLoadVersion(FSUAESetting):
 
     def edit(self, config: Configuration, version: str) -> Edit:
         return Edit.of(SetSetting(self.key, version))
+
+
+class SharedVolume(FSUAESetting):
+    """Whether the configuration mounts the data folder's Shared folder as the volume Shared: when
+    it starts, after its other hard drives (shared_volume = 1): not a hard drive with a path, so the
+    configuration means the Shared folder wherever the data folder is. A configuration with a
+    volume of that name of its own keeps it instead (uae/config/volumes.py)."""
+
+    def __init__(self) -> None:
+        super().__init__("shared_volume")
+
+    def get(self, config: Configuration) -> bool:
+        return config.get_fs_setting(self.key) == "1"
+
+    def edit(self, config: Configuration, on: bool) -> Edit:
+        return Edit.of(SetSetting(self.key, "1") if on else RevertSetting(self.key))
 
 
 # What FS-UAE 5 starts WHDLoad archives with, as FS-UAE Launcher did (its A1200 model with
@@ -617,6 +633,67 @@ class GlobalSettings(Protocol):
         ...
 
 
+# The global setting (FS-UAE 3's initial_input_grab) that, set to 0, stops an emulation session from
+# grabbing the input (the mouse) when it starts, and the configuration key (FS-UAE's own) that
+# overrides it for a configuration.
+INITIAL_INPUT_GRAB_SETTING = "initial_input_grab"
+INITIAL_INPUT_GRAB_KEY = "fs.initial_input_grab"
+
+# The values of a yes/no option that mean no (UAE's and FS-UAE 3's), compared in lowercase.
+_NO_VALUES = ("0", "false", "no", "off")
+
+
+def initial_input_grab(
+    setting: Callable[[str], str], config_value: str | None = None, magic_mouse: str | None = None
+) -> bool:
+    """Whether a session grabs the input when it starts: the configuration's value
+    (fs.initial_input_grab) when it has one, else the global setting (setting gives its value, ""
+    when not set), on unless 0 (or false, no, off). Mouse
+    integration (UAE's magic_mouse) turns it off: the mouse reaches the Amiga without the grab."""
+    if magic_mouse is not None and magic_mouse.strip().lower() in ("1", "true", "yes"):
+        return False
+    value = config_value.strip() if config_value is not None else ""
+    if not value:
+        value = setting(INITIAL_INPUT_GRAB_SETTING).strip()
+    return value.lower() not in _NO_VALUES
+
+
+# The global setting, and FS-UAE's own option in a configuration, for whether the area fit shows the
+# area in whole steps (fs/emu/layout.h): the user's choice, not the data's.
+INTEGER_SCALING_SETTING = "integer_scaling"
+INTEGER_SCALING_KEY = "fs.integer_scaling"
+
+
+def integer_scaling(setting: Callable[[str], str], config_value: str | None = None) -> bool:
+    """Whether the area fit shows the area in whole steps: the configuration's value
+    (fs.integer_scaling) when it has one, else the global setting (setting gives its value, ""
+    when not set), on unless 0 (or false, no, off)."""
+    value = config_value.strip() if config_value is not None else ""
+    if not value:
+        value = setting(INTEGER_SCALING_SETTING).strip()
+    return value.lower() not in _NO_VALUES
+
+
+# The global setting (FS-UAE 3's full_keyboard, also an option there) that, set to 1, starts every
+# emulation session in full keyboard emulation (fs/app/main.h), and the configuration key (FS-UAE's
+# own) that overrides it for a configuration.
+FULL_KEYBOARD_SETTING = "full_keyboard"
+FULL_KEYBOARD_KEY = "fs.full_keyboard"
+
+# The values of a yes/no option that mean yes, compared in lowercase.
+_YES_VALUES = ("1", "true", "yes", "on")
+
+
+def full_keyboard(setting: Callable[[str], str], config_value: str | None = None) -> bool:
+    """Whether a session starts in full keyboard emulation: the configuration's value
+    (fs.full_keyboard) when it has one, else the global setting (setting gives its value, ""
+    when not set), off unless 1 (or true, yes, on)."""
+    value = config_value.strip() if config_value is not None else ""
+    if not value:
+        value = setting(FULL_KEYBOARD_SETTING).strip()
+    return value.lower() in _YES_VALUES
+
+
 # The global setting (FS-UAE Launcher's) that, set to 0, stops PRELOAD from being added to WHDLoad
 # arguments that do not have it.
 WHDLOAD_PRELOAD_SETTING = "whdload_preload"
@@ -629,33 +706,55 @@ WHDLOAD_VERSION_SETTING = "whdload_version"
 
 # The global settings (FS-UAE Launcher's whdload_splash_delay, and two more) for WHDLoad's options
 # in S/WHDLoad.prefs: ButtonWait when 1, and SplashDelay and ConfigDelay (1/50 s, -1 for a Start
-# button) when set.
+# button, 0 for no splash window), always written, with their defaults when not set.
 WHDLOAD_BUTTON_WAIT_SETTING = "whdload_button_wait"
 WHDLOAD_SPLASH_DELAY_SETTING = "whdload_splash_delay"
 WHDLOAD_CONFIG_DELAY_SETTING = "whdload_config_delay"
 
+# The delays' defaults (1/50 s): the values in the S/WHDLoad.prefs that comes with WHDLoad (its
+# option documentation gives none).
+DEFAULT_WHDLOAD_SPLASH_DELAY = 200
+DEFAULT_WHDLOAD_CONFIG_DELAY = 400
+# The delay that adds a Start button to the splash window and keeps it open until it is pressed.
+WHDLOAD_START_BUTTON_DELAY = -1
 
-def whdload_prefs_settings(settings: GlobalSettings) -> tuple[bool, int | None, int | None]:
-    """ButtonWait, SplashDelay and ConfigDelay for S/WHDLoad.prefs from the global settings (None:
-    not set, or not a number from -1, logged)."""
+
+def whdload_prefs_settings(settings: GlobalSettings) -> tuple[bool, int, int]:
+    """ButtonWait, SplashDelay and ConfigDelay for S/WHDLoad.prefs from the global settings."""
     return (
         settings.get(WHDLOAD_BUTTON_WAIT_SETTING) == "1",
-        _whdload_delay(settings, WHDLOAD_SPLASH_DELAY_SETTING),
-        _whdload_delay(settings, WHDLOAD_CONFIG_DELAY_SETTING),
+        whdload_delay(settings, WHDLOAD_SPLASH_DELAY_SETTING),
+        whdload_delay(settings, WHDLOAD_CONFIG_DELAY_SETTING),
     )
 
 
-def _whdload_delay(settings: GlobalSettings, key: str) -> int | None:
-    value = settings.get(key)
+def whdload_delay_default(key: str) -> int:
+    """The delay setting's default (1/50 s)."""
+    if key == WHDLOAD_SPLASH_DELAY_SETTING:
+        return DEFAULT_WHDLOAD_SPLASH_DELAY
+    return DEFAULT_WHDLOAD_CONFIG_DELAY
+
+
+def whdload_delay(settings: GlobalSettings, key: str, *, warn: bool = True) -> int:
+    """The delay setting's value (1/50 s), as parse_whdload_delay reads it."""
+    return parse_whdload_delay(key, settings.get(key), warn=warn)
+
+
+def parse_whdload_delay(key: str, value: str, *, warn: bool = True) -> int:
+    """A value of the delay setting key (1/50 s): its default when it is "", or not a number from
+    -1 (logged, unless not warn)."""
     if not value:
-        return None
+        return whdload_delay_default(key)
     try:
         delay = int(value)
     except ValueError:
         delay = -2
     if delay < -1:
-        logging.getLogger(__name__).warning("%s = %s is not a number from -1, ignored", key, value)
-        return None
+        if warn:
+            logging.getLogger(__name__).warning(
+                "%s = %s is not a number from -1, the default is used", key, value
+            )
+        return whdload_delay_default(key)
     return delay
 
 

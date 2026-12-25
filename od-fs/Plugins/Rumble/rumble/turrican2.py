@@ -3,7 +3,7 @@ mines, and while the intro's laser cuts out Rainbow Arts' logo."""
 
 from typing import NamedTuple
 
-from fsuae_plugin.emulation.v1 import Frame, Memory
+from fsuae.api.emulation.v1 import Frame, Memory
 
 from .effects import Rumbler
 from .signatures import matches_signature

@@ -1,8 +1,8 @@
 import os
 from dataclasses import dataclass
 
-from fsapp.surfaceapi.v1 import Filter
-from fsapp.surfaceapi.v1 import Image as LoadedImage
+from fsapp.api.surface.v1 import Filter
+from fsapp.api.surface.v1 import Image as LoadedImage
 
 from .internal.api import get_api
 from .resources import get_images_dirs

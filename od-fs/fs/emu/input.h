@@ -69,7 +69,10 @@ void fsemu_input_rumble_port(int port_index, float low, float high, uint32_t dur
 // FIXME: Possibly temporary function
 // void fsemu_input_autofill_devices(void);
 
+// Maps the keys in mapping (ended by a key of 0) to their actions, in addition to the keys mapped
+// before; with replace, the keys not in it are mapped to nothing.
 void fsemu_input_configure_keyboard(fsemu_input_configure_keyboard_t mapping[]);
+void fsemu_input_replace_keyboard(fsemu_input_configure_keyboard_t mapping[]);
 
 void fsemu_input_handle_controller(int device_index, int slot, int16_t state);
 void fsemu_input_handle_keyboard(fsemu_key_t scancode, bool pressed);

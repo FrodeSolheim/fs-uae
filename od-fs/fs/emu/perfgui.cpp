@@ -10,6 +10,7 @@
 
 #include "fs/app/adornment.h"
 #include "fs/app/color.h"
+#include "fs/app/events.h"
 #include "fs/app/main.h"
 #include "fs/app/mainthread.h"
 #include "fs/app/time.h"
@@ -23,6 +24,7 @@
 #include "fs/emu/mainloop.h"
 #include "fs/emu/module.h"
 #include "fs/emu/option.h"
+#include "fs/emu/smoothness.h"
 #include "fs/emu/stripe.h"
 #include "fs/emu/video.h"
 
@@ -42,10 +44,41 @@
 
 static_assert(FSEMU_AUDIOSTRIP_WIDTH == FSEMU_GRAPHROWS_WIDTH,
               "the audio strip is the image's half");
+static_assert(FSEMU_SMOOTHNESS_WIDTH == FSEMU_GRAPHROWS_WIDTH,
+              "the simple view's right half is the image's half");
 
-// The detailed graph is scaled by whole steps of the window's height in pixels (1 at 1080p, 2 at
-// 4K), the image's columns one pixel wide at 1080p.
+// The simple view's numbers: a box above each strip with lines of label and value, in SDL's debug
+// font (8 x 8 pixels a character) scaled by whole steps of the strip's width, so that they are
+// sharp at any size (the strips' image is stretched). Drawn again this often.
+#define FSEMU_PERFGUI_NUMBERS_LINES 5
+#define FSEMU_PERFGUI_NUMBERS_LENGTH 21
+#define FSEMU_PERFGUI_NUMBERS_LINE_HEIGHT 12
+#define FSEMU_PERFGUI_NUMBERS_PADDING 6
+#define FSEMU_PERFGUI_NUMBERS_HEIGHT                                                               \
+    (FSEMU_PERFGUI_NUMBERS_LINES * FSEMU_PERFGUI_NUMBERS_LINE_HEIGHT +                             \
+     2 * FSEMU_PERFGUI_NUMBERS_PADDING)
+#define FSEMU_PERFGUI_NUMBERS_PERIOD_NS (SDL_NS_PER_SECOND / 2)
+
+// When a swap is taken in for the display, after the refresh: the windowing system then decides at
+// which refresh the frame is shown, where that is estimated from the refreshes.
+// REVIEW: Measured on one Mac at 60 Hz in a window (od-fs/Docs/Development/macOS rendering
+// notes.md, The edge).
+#ifdef __APPLE__
+#define FSEMU_PERFGUI_TAKEN_IN_NS 450000
+#else
+#define FSEMU_PERFGUI_TAKEN_IN_NS 0
+#endif
+
+// The swaps before the newest whose time on screen can still change, so that their rows are drawn
+// again (presentations are reported a few swaps later).
+#define FSEMU_PERFGUI_UNSETTLED_ROWS 6
+
+// The detailed graph, where it lies over the picture, is scaled by whole steps of the window's
+// height in pixels (1 at 1080p, 2 at 4K), the image's columns one pixel wide at 1080p.
 #define FSEMU_PERFGUI_STEP_HEIGHT 1080
+
+// The mode when the performance_gui option does not set one.
+#define FSEMU_PERFGUI_DEFAULT_MODE FSEMU_PERFGUI_MODE_OFF
 
 // No last frame fed to the rows yet (since the graph was turned on).
 #define FSEMU_PERFGUI_NO_FRAME INT32_MIN
@@ -62,7 +95,9 @@ static SDL_AtomicInt fsemu_perfgui_mode_value;
 // frame hook (host window side), behind the lock.
 static SDL_Mutex *fsemu_perfgui_lock;
 static fsapp_adornment_t *fsemu_perfgui_adornments[2];
-// The mode the adornments were created for (sidebars or detailed), behind the lock.
+// The simple view's numbers above them (NULL in the other modes).
+static fsapp_adornment_t *fsemu_perfgui_numbers[2];
+// The mode the adornments were created for, behind the lock.
 static fsemu_perfgui_mode_t fsemu_perfgui_adornments_mode;
 
 // The graph's state, behind the lock: the swapped hook (drawing side) feeds the rows, and the frame
@@ -96,6 +131,13 @@ static struct {
     fsemu_stripe_span_t stripe_spans[FSEMU_STRIPE_MAX_SPANS];
     // Set when new adornments are created: the whole image is committed to them.
     bool commit_all;
+
+    // The simple view: how the frames were shown, the display's refresh rate as its mode has it,
+    // and when the numbers were last drawn (0 for never), for which width.
+    fsemu_smoothness_t smoothness;
+    double refresh_rate_hz;
+    int64_t numbers_drawn_ns;
+    int numbers_width;
 } fsemu_perfgui;
 
 // Sets the rows' and the audio strip's palettes for the mode. Changing them draws all rows again.
@@ -148,14 +190,27 @@ static void fsemu_perfgui_draw_audio_row(int frame, uint8_t *row)
     fsemu_audiostrip_draw_row(fsemu_perfgui.audio_palette, &strip, row);
 }
 
+// Draws the right half's row of the simple view: how the frame was shown.
+static void fsemu_perfgui_draw_smoothness_row(int frame, uint8_t *row)
+{
+    fsemu_smoothness_frame_t shown = {};
+    shown.place = -1.0;
+    if (!FSEMU_FRAMEINFO(frame).frame_warp) {
+        fsemu_smoothness_get_frame(&fsemu_perfgui.smoothness, frame, &shown);
+    }
+    fsemu_smoothness_draw_row(&fsemu_perfgui.smoothness, &shown, !fsemu_video_vsync(), row);
+}
+
 // Draws the audio half of count image rows from first, wrapping from the last row to the first:
-// each frame's audio in its video row, the cursor after the newest row, and nothing in the others.
+// each frame's audio in its video row (in the simple view, how the frame was shown instead), the
+// cursor after the newest row, and nothing in the others.
 // The header's rows (at the top) are drawn too, and the header must then be drawn over them. The
 // audio statistics are kept for the last 256 frames, so older rows (drawn again after a palette
 // change) get none.
 static void fsemu_perfgui_draw_audio_rows(int first, int count)
 {
     fsemu_graphrows_t *rows = &fsemu_perfgui.rows;
+    bool simple = fsemu_perfgui_adornments_mode == FSEMU_PERFGUI_MODE_SIMPLE;
     int newest_row = fsemu_graphrows_get_newest_row(rows);
     int newest_frame = fsemu_graphrows_get_row_frame(rows, newest_row);
     int cursor_row = newest_row >= 0 ? (newest_row + 1) % FSEMU_PERFGUI_IMAGE_HEIGHT : -1;
@@ -164,7 +219,11 @@ static void fsemu_perfgui_draw_audio_rows(int first, int count)
         uint8_t *row = fsemu_perfgui.image + y * FSEMU_PERFGUI_STRIDE + FSEMU_GRAPHROWS_WIDTH * 4;
         int frame = fsemu_graphrows_get_row_frame(rows, y);
         if (frame >= 0 && frame > newest_frame - (FSEMU_FRAMEINFO_COUNT - 16)) {
-            fsemu_perfgui_draw_audio_row(frame, row);
+            if (simple) {
+                fsemu_perfgui_draw_smoothness_row(frame, row);
+            } else {
+                fsemu_perfgui_draw_audio_row(frame, row);
+            }
         } else if (frame >= 0) {
             fsemu_perfgui_fill_audio_row(row, &fsemu_perfgui.audio_palette->background);
         } else if (y == cursor_row) {
@@ -243,6 +302,7 @@ static void fsemu_perfgui_add_frame(int n)
         // A frame number used up by a pause, with no picture.
         if (!fsemu_perfgui.paused) {
             fsemu_graphrows_on_pause(rows);
+            fsemu_smoothness_on_restart(&fsemu_perfgui.smoothness);
             fsemu_perfgui.paused = true;
         }
         return;
@@ -265,6 +325,11 @@ static void fsemu_perfgui_add_frame(int n)
     frame.frame_ready_ns = info->frame_ready_ns;
     frame.deadline_ns = info->deadline_ns;
     frame.slot_margin_ns = info->slot_margin_ns;
+    double hz = fsemu_frame_rate_hz();
+    frame.period_ns = hz >= 1.0 ? (int64_t)((double)SDL_NS_PER_SECOND / hz) : 0;
+    if (info->session_start || info->timeline_reset || info->frame_warp) {
+        fsemu_smoothness_on_restart(&fsemu_perfgui.smoothness);
+    }
     fsemu_graphrows_add_frame(rows, &frame);
 }
 
@@ -310,16 +375,34 @@ static void fsemu_perfgui_feed(const fsapp_frame_record_t *record, int frame)
     }
     // The display's refreshes reported since the swap before (all before this swap's return), for
     // the rows written and the row this swap writes.
+    fsemu_smoothness_t *smoothness = &fsemu_perfgui.smoothness;
+    fsemu_smoothness_set_rates(smoothness, fsemu_frame_rate_hz(), fsemu_perfgui.refresh_rate_hz);
     for (int i = 0; i < record->display_refresh_count; i++) {
-        fsemu_graphrows_on_display_refresh(rows, record->display_refreshes[i].refresh_ns);
+        const fsapp_frame_display_refresh_t *refresh = &record->display_refreshes[i];
+        fsemu_graphrows_on_display_refresh(rows, refresh->refresh_ns);
+        fsemu_smoothness_on_refresh(smoothness, refresh->refresh_ns + FSEMU_PERFGUI_TAKEN_IN_NS,
+                                    refresh->period_ns);
     }
     fsemu_graphrows_on_swapped(rows, frame, &swap);
+    if (!FSEMU_FRAMEINFO(frame).frame_warp) {
+        // The swap's call, which can wait for the windowing system when it comes just too late.
+        // With vsync its return, since the call waits for the display first.
+        int64_t swapped_ns =
+            fsemu_video_vsync() ? record->swap_ns : record->phase_ns[FSAPP_FRAME_PHASE_SWAP];
+        fsemu_smoothness_on_swap(smoothness, frame, record->swap_number, swapped_ns,
+                                 FSEMU_FRAMEINFO(frame).origin_ns);
+    }
     // The presentations of earlier swaps (or this one) reported since the swap before.
     for (int i = 0; i < record->presented_count; i++) {
         const fsapp_frame_presented_t *presented = &record->presented[i];
         if (presented->presented_ns != 0) {
             fsemu_graphrows_on_presented(rows, presented->swap_number, presented->presented_ns);
+            fsemu_smoothness_on_presented(smoothness, presented->swap_number,
+                                          presented->presented_ns, presented->refresh_ns);
         }
+    }
+    if (fsemu_perfgui_mode() == FSEMU_PERFGUI_MODE_SIMPLE) {
+        fsemu_graphrows_damage_newest(rows, FSEMU_PERFGUI_UNSETTLED_ROWS);
     }
 }
 
@@ -355,6 +438,8 @@ static const char *fsemu_perfgui_mode_name(int mode)
         return "sidebars";
     case FSEMU_PERFGUI_MODE_DETAILED:
         return "detailed";
+    case FSEMU_PERFGUI_MODE_SIMPLE:
+        return "simple";
     default:
         return "off";
     }
@@ -362,16 +447,18 @@ static const char *fsemu_perfgui_mode_name(int mode)
 
 int fsemu_perfgui_toggle_mode(void)
 {
-    // Off to detailed, anything else to off. The sidebars are left out of the toggle for now (only
-    // performance_gui=sidebars turns them on).
+    // Off, simple, detailed (which has the audio), and off again. The sidebars are left out of it
+    // for now (only performance_gui=sidebars turns them on), and go to off.
     int mode;
     int old_mode;
     do {
         old_mode = SDL_GetAtomicInt(&fsemu_perfgui_mode_value);
-        mode = old_mode == FSEMU_PERFGUI_MODE_OFF ? FSEMU_PERFGUI_MODE_DETAILED
-                                                  : FSEMU_PERFGUI_MODE_OFF;
+        mode = old_mode == FSEMU_PERFGUI_MODE_OFF      ? FSEMU_PERFGUI_MODE_SIMPLE
+               : old_mode == FSEMU_PERFGUI_MODE_SIMPLE ? FSEMU_PERFGUI_MODE_DETAILED
+                                                       : FSEMU_PERFGUI_MODE_OFF;
     } while (!SDL_CompareAndSwapAtomicInt(&fsemu_perfgui_mode_value, old_mode, mode));
     fsemu_perfgui_log("Performance graph: %s\n", fsemu_perfgui_mode_name(mode));
+    fsapp_events_push_string(FSEMU_PERFGUI_TOGGLED_EVENT, fsemu_perfgui_mode_name(mode));
     return mode;
 }
 
@@ -389,9 +476,11 @@ bool fsemu_perfgui_set_mode_from_string(const char *value)
         mode = FSEMU_PERFGUI_MODE_SIDEBARS;
     } else if (SDL_strcasecmp(value, "detailed") == 0 || SDL_strcmp(value, "2") == 0) {
         mode = FSEMU_PERFGUI_MODE_DETAILED;
+    } else if (SDL_strcasecmp(value, "simple") == 0 || SDL_strcmp(value, "3") == 0) {
+        mode = FSEMU_PERFGUI_MODE_SIMPLE;
     } else {
         fsemu_perfgui_log("WARNING: Invalid value for " FSEMU_OPTION_PERFORMANCE_GUI
-                          ": %s (off, sidebars or detailed)\n",
+                          ": %s (off, simple, detailed or sidebars)\n",
                           value);
         return false;
     }
@@ -426,6 +515,8 @@ static void fsemu_perfgui_commit(fsemu_perfgui_mode_t mode)
         return;
     }
     fsemu_perfgui_set_colors(fsemu_perfgui_adornments_mode);
+    bool simple = fsemu_perfgui_adornments_mode == FSEMU_PERFGUI_MODE_SIMPLE;
+    fsemu_graphrows_set_simple(&fsemu_perfgui.rows, simple);
     int damage_y, damage_height;
     bool changed = fsemu_graphrows_draw(&fsemu_perfgui.rows, &damage_y, &damage_height);
     bool commit_all = fsemu_perfgui.commit_all;
@@ -444,7 +535,7 @@ static void fsemu_perfgui_commit(fsemu_perfgui_mode_t mode)
     }
     // The audio strip's header, when what it shows changed (it then joins the audio half's
     // damage), and whenever its rows were drawn again.
-    bool header_changed = fsemu_perfgui_draw_audio_header(header_rows_drawn);
+    bool header_changed = !simple && fsemu_perfgui_draw_audio_header(header_rows_drawn);
     if (!changed && !header_changed) {
         return;
     }
@@ -481,6 +572,206 @@ static void fsemu_perfgui_commit(fsemu_perfgui_mode_t mode)
     }
 }
 
+// The width of a detailed strip beside the picture: the bar's, which the image's columns are scaled
+// to. Where there is no bar to speak of (narrower than half the image's half, 120 pixels), the
+// strip lies over the picture's edge instead, 240 pixels wide at 1080p and scaled by whole steps of
+// the window's height (2x at 4K).
+static int fsemu_perfgui_detailed_width(int bar, int surface_width)
+{
+    if (bar >= FSEMU_GRAPHROWS_WIDTH / 2) {
+        return bar;
+    }
+    int pixel_width, pixel_height;
+    fsapp_main_get_window_size_in_pixels(&pixel_width, &pixel_height);
+    int step = SDL_max(1, pixel_height / FSEMU_PERFGUI_STEP_HEIGHT);
+    return SDL_min(FSEMU_GRAPHROWS_WIDTH * step, surface_width);
+}
+
+// ----------------------------------------------------------------------------
+// The simple view's numbers.
+
+static int fsemu_perfgui_numbers_scale(int width)
+{
+    return SDL_max(1, width / (FSEMU_PERFGUI_NUMBERS_LENGTH * SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE));
+}
+
+// A line of the numbers: a label and a value, in a colour (0xRRGGBB). Empty without a label.
+typedef struct {
+    const char *label;
+    char value[32];
+    uint32_t color;
+} fsemu_perfgui_number_t;
+
+#define FSEMU_PERFGUI_NUMBERS_WHITE 0xffffffu
+#define FSEMU_PERFGUI_NUMBERS_GOOD 0x5adc78u
+#define FSEMU_PERFGUI_NUMBERS_WARNING 0xffb020u
+#define FSEMU_PERFGUI_NUMBERS_BAD 0xff5050u
+
+// Draws the lines into a box of width x height pixels, and commits it.
+static void fsemu_perfgui_draw_numbers(fsapp_adornment_t *adornment, int width, int height,
+                                       int scale, const fsemu_perfgui_number_t *numbers)
+{
+    SDL_Surface *surface = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer *renderer = surface != NULL ? SDL_CreateSoftwareRenderer(surface) : NULL;
+    if (renderer != NULL) {
+        SDL_SetRenderDrawColor(renderer, 0x1c, 0x1c, 0x1c, 0xff);
+        SDL_RenderClear(renderer);
+        SDL_SetRenderScale(renderer, (float)scale, (float)scale);
+        const float padding = FSEMU_PERFGUI_NUMBERS_PADDING;
+        for (int i = 0; i < FSEMU_PERFGUI_NUMBERS_LINES; i++) {
+            if (numbers[i].label == NULL) {
+                continue;
+            }
+            float y = padding + (float)(i * FSEMU_PERFGUI_NUMBERS_LINE_HEIGHT);
+            SDL_SetRenderDrawColor(renderer, 0x9a, 0x9a, 0x9a, 0xff);
+            SDL_RenderDebugText(renderer, padding, y, numbers[i].label);
+            uint32_t color = numbers[i].color;
+            SDL_SetRenderDrawColor(renderer, (uint8_t)(color >> 16), (uint8_t)(color >> 8),
+                                   (uint8_t)color, 0xff);
+            SDL_RenderDebugText(renderer, padding + 9 * SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE, y,
+                                numbers[i].value);
+        }
+        SDL_RenderPresent(renderer);
+        // A copy, so that the surface can go at once.
+        fsapp_adornment_commit_copy(adornment, surface->pixels, width, height, surface->pitch,
+                                    FSAPP_ADORNMENT_FORMAT_RGBA, 0, height);
+    }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+}
+
+static void fsemu_perfgui_get_timeline_numbers(fsemu_perfgui_number_t *numbers)
+{
+    fsemu_graphrows_summary_t summary;
+    fsemu_graphrows_get_summary(&fsemu_perfgui.rows, &summary);
+    double hz = fsemu_frame_rate_hz();
+    const double ms = SDL_NS_PER_MS;
+    numbers[0] = {"Emulate", "", FSEMU_PERFGUI_NUMBERS_WHITE};
+    SDL_snprintf(numbers[0].value, sizeof(numbers[0].value), "%.1fms %.0f%%",
+                 (double)summary.average_emulation_ns / ms,
+                 (double)summary.average_emulation_ns * hz * 100.0 / (double)SDL_NS_PER_SECOND);
+    numbers[1] = {"Longest", "", FSEMU_PERFGUI_NUMBERS_WHITE};
+    SDL_snprintf(numbers[1].value, sizeof(numbers[1].value), "%.1fms",
+                 (double)summary.longest_emulation_ns / ms);
+    numbers[2] = {"Draw", "", FSEMU_PERFGUI_NUMBERS_WHITE};
+    SDL_snprintf(numbers[2].value, sizeof(numbers[2].value), "%.1fms",
+                 (double)summary.average_drawing_ns / ms);
+    numbers[3] = {"Late", "",
+                  summary.late_frames > 0 ? FSEMU_PERFGUI_NUMBERS_BAD : FSEMU_PERFGUI_NUMBERS_GOOD};
+    SDL_snprintf(numbers[3].value, sizeof(numbers[3].value), "%d", summary.late_frames);
+    // The audio has no graph here: how often it ran dry, over the frames whose statistics are kept.
+    int underruns = 0;
+    int newest = fsemu_graphrows_get_row_frame(&fsemu_perfgui.rows,
+                                               fsemu_graphrows_get_newest_row(&fsemu_perfgui.rows));
+    for (int frame = SDL_max(0, newest - (FSEMU_FRAMEINFO_COUNT - 16)); frame <= newest; frame++) {
+        fsemu_audio_frame_stats_t stats;
+        fsemu_audio_frame_stats(frame, &stats);
+        underruns += stats.underruns;
+    }
+    numbers[4] = {"Sound", "",
+                  underruns > 0 ? FSEMU_PERFGUI_NUMBERS_BAD : FSEMU_PERFGUI_NUMBERS_GOOD};
+    if (underruns > 0) {
+        SDL_snprintf(numbers[4].value, sizeof(numbers[4].value), "%d gaps", underruns);
+    } else {
+        SDL_strlcpy(numbers[4].value, "OK", sizeof(numbers[4].value));
+    }
+}
+
+static void fsemu_perfgui_get_smoothness_numbers(fsemu_perfgui_number_t *numbers)
+{
+    fsemu_smoothness_summary_t summary;
+    fsemu_smoothness_get_summary(&fsemu_perfgui.smoothness, FSEMU_PERFGUI_IMAGE_HEIGHT, &summary);
+    double hz = fsemu_frame_rate_hz();
+    // The speed it really runs at, which is bad when it is far from the emulated rate.
+    bool off = summary.frame_rate_hz > 0.0 && hz > 0.0 &&
+               SDL_fabs(summary.frame_rate_hz / hz - 1.0) > FSEMU_SMOOTHNESS_TOLERANCE;
+    numbers[0] = {"Game", "", off ? FSEMU_PERFGUI_NUMBERS_BAD : FSEMU_PERFGUI_NUMBERS_WHITE};
+    SDL_snprintf(numbers[0].value, sizeof(numbers[0].value), "%.2fHz", summary.frame_rate_hz);
+    numbers[1] = {"Display", "?", FSEMU_PERFGUI_NUMBERS_WHITE};
+    if (summary.refresh_rate_hz > 0.0) {
+        SDL_snprintf(numbers[1].value, sizeof(numbers[1].value), "%.2fHz", summary.refresh_rate_hz);
+    }
+    numbers[2] = {"Glitches", "?", FSEMU_PERFGUI_NUMBERS_WHITE};
+    if (summary.known) {
+        numbers[2].color = summary.glitches == 0   ? FSEMU_PERFGUI_NUMBERS_GOOD
+                           : summary.glitches <= 2 ? FSEMU_PERFGUI_NUMBERS_WARNING
+                                                   : FSEMU_PERFGUI_NUMBERS_BAD;
+        SDL_snprintf(numbers[2].value, sizeof(numbers[2].value), "%d in %.0fs", summary.glitches,
+                     summary.seconds);
+    }
+    numbers[3] = {"Jitter", "", FSEMU_PERFGUI_NUMBERS_WHITE};
+    SDL_snprintf(numbers[3].value, sizeof(numbers[3].value), "%.1fms",
+                 (double)summary.jitter_ns / (double)SDL_NS_PER_MS);
+    // How it keeps time; match with a question mark when the display's rate is not close enough, or
+    // its refreshes are not known.
+    bool matched;
+    const char *pacing = fsemu_frame_get_pacing_name(&matched);
+    bool unmatched = SDL_strcmp(pacing, "match") == 0 && !matched;
+    numbers[4] = {"Pacing", "", FSEMU_PERFGUI_NUMBERS_WHITE};
+    SDL_snprintf(numbers[4].value, sizeof(numbers[4].value), "%s%s", pacing, unmatched ? " ?" : "");
+}
+
+// Draws the numbers again, every half second or when their size has changed (with the lock held).
+static void fsemu_perfgui_update_numbers(int left, int right, int scale, int height)
+{
+    int64_t now_ns = (int64_t)SDL_GetTicksNS();
+    int width = left * 10000 + right;
+    if (fsemu_perfgui.numbers_drawn_ns != 0 && fsemu_perfgui.numbers_width == width &&
+        now_ns - fsemu_perfgui.numbers_drawn_ns < FSEMU_PERFGUI_NUMBERS_PERIOD_NS) {
+        return;
+    }
+    fsemu_perfgui.numbers_drawn_ns = now_ns;
+    fsemu_perfgui.numbers_width = width;
+    fsemu_perfgui_number_t numbers[FSEMU_PERFGUI_NUMBERS_LINES] = {};
+    fsemu_perfgui_get_timeline_numbers(numbers);
+    fsemu_perfgui_draw_numbers(fsemu_perfgui_numbers[0], left, height, scale, numbers);
+    fsemu_perfgui_get_smoothness_numbers(numbers);
+    fsemu_perfgui_draw_numbers(fsemu_perfgui_numbers[1], right, height, scale, numbers);
+}
+
+void fsemu_perfgui_set_refresh_rate(double refresh_rate_hz)
+{
+    SDL_LockMutex(fsemu_perfgui_lock);
+    fsemu_perfgui.refresh_rate_hz = refresh_rate_hz;
+    SDL_UnlockMutex(fsemu_perfgui_lock);
+}
+
+// Places the detailed and simple strips (with the lock held): at the left and right edges of the
+// emulation surface, which fills the window's client area, and as high as it, so the title bar is
+// not covered. Not shown until there is a picture. As for the sidebars, the rectangles are the last
+// frame's, so the strips follow a resize one frame later.
+static void fsemu_perfgui_place_detailed(void)
+{
+    SDL_Rect surface, picture;
+    if (!fsemu_video_get_picture_rectangle(&surface, &picture)) {
+        fsapp_adornment_set_rect(fsemu_perfgui_adornments[0], 0, 0, 0, 0);
+        fsapp_adornment_set_rect(fsemu_perfgui_adornments[1], 0, 0, 0, 0);
+        for (int i = 0; i < 2 && fsemu_perfgui_numbers[i] != NULL; i++) {
+            fsapp_adornment_set_rect(fsemu_perfgui_numbers[i], 0, 0, 0, 0);
+        }
+        return;
+    }
+    // The simple view's numbers are above the strips.
+    int numbers_height = 0;
+    int left = fsemu_perfgui_detailed_width(picture.x - surface.x, surface.w);
+    int right =
+        fsemu_perfgui_detailed_width((surface.x + surface.w) - (picture.x + picture.w), surface.w);
+    if (fsemu_perfgui_numbers[0] != NULL) {
+        int scale = fsemu_perfgui_numbers_scale(SDL_min(left, right));
+        numbers_height = SDL_min(FSEMU_PERFGUI_NUMBERS_HEIGHT * scale, surface.h / 2);
+        fsapp_adornment_set_rect(fsemu_perfgui_numbers[0], surface.x, surface.y, left,
+                                 numbers_height);
+        fsapp_adornment_set_rect(fsemu_perfgui_numbers[1], surface.x + surface.w - right, surface.y,
+                                 right, numbers_height);
+        fsemu_perfgui_update_numbers(left, right, scale, numbers_height);
+    }
+    int y = surface.y + numbers_height;
+    int height = surface.h - numbers_height;
+    fsapp_adornment_set_rect(fsemu_perfgui_adornments[0], surface.x, y, left, height);
+    fsapp_adornment_set_rect(fsemu_perfgui_adornments[1], surface.x + surface.w - right, y, right,
+                             height);
+}
+
 void fsemu_perfgui_update_adornments(bool session)
 {
     fsemu_perfgui_mode_t mode = session ? fsemu_perfgui_mode() : FSEMU_PERFGUI_MODE_OFF;
@@ -498,40 +789,43 @@ void fsemu_perfgui_update_adornments(bool session)
         for (int i = 0; i < 2; i++) {
             fsapp_adornment_destroy(fsemu_perfgui_adornments[i]);
             fsemu_perfgui_adornments[i] = NULL;
+            if (fsemu_perfgui_numbers[i] != NULL) {
+                fsapp_adornment_destroy(fsemu_perfgui_numbers[i]);
+                fsemu_perfgui_numbers[i] = NULL;
+            }
         }
     }
     if (mode != FSEMU_PERFGUI_MODE_OFF && fsemu_perfgui_adornments[0] == NULL) {
         for (int i = 0; i < 2; i++) {
-            fsapp_adornment_t *adornment;
-            if (mode == FSEMU_PERFGUI_MODE_SIDEBARS) {
-                // Opaque (the default), placed by fsemu_perfgui_place_sidebars once the picture's
-                // rectangle is known (until then the rectangle is empty and nothing is drawn).
-                adornment = fsapp_adornment_create_in_front_of(fsemu_mainloop_emulation_surface());
-            } else {
-                adornment = fsapp_adornment_create_in_front();
+            // Just in front of the emulation surface, so behind the title bar, the dock and the
+            // windows. The sidebars are opaque (the default), and placed by
+            // fsemu_perfgui_place_sidebars once the picture's rectangle is known (until then the
+            // rectangle is empty and nothing is drawn).
+            fsapp_adornment_t *adornment =
+                fsapp_adornment_create_in_front_of(fsemu_mainloop_emulation_surface());
+            if (mode != FSEMU_PERFGUI_MODE_SIDEBARS) {
                 fsapp_adornment_set_opaque(adornment, false);
             }
-            // The image is stretched to the strips (the rows to the window's or the surface's
-            // height, the sidebars' columns to the bar's width), with the linear filter, so that no
-            // column or row comes out one pixel and its neighbour two.
+            // The image is stretched to the strips (the rows to the emulation surface's height, the
+            // columns to the bar's width), with the linear filter, so that no column or
+            // row comes out one pixel and its neighbour two.
             fsapp_adornment_set_filter(adornment, FSAPP_ADORNMENT_FILTER_LINEAR);
             fsemu_perfgui_adornments[i] = adornment;
+            if (mode == FSEMU_PERFGUI_MODE_SIMPLE) {
+                fsemu_perfgui_numbers[i] =
+                    fsapp_adornment_create_in_front_of(fsemu_mainloop_emulation_surface());
+                fsapp_adornment_set_filter(fsemu_perfgui_numbers[i],
+                                           FSAPP_ADORNMENT_FILTER_NEAREST);
+            }
         }
         fsemu_perfgui_adornments_mode = mode;
         // The whole image is committed with the next commit (once the rows are fed).
         fsemu_perfgui.commit_all = true;
+        fsemu_perfgui.numbers_drawn_ns = 0;
     }
-    if (mode == FSEMU_PERFGUI_MODE_DETAILED && fsemu_perfgui_adornments_mode == mode &&
-        fsemu_perfgui_adornments[0] != NULL) {
-        // Each strip is the image's half, 240 pixels wide at 1080p and scaled by whole steps of
-        // the window's height (2x at 4K), at the window's left and right edges, full height.
-        int pixel_width, pixel_height;
-        fsapp_main_get_window_size_in_pixels(&pixel_width, &pixel_height);
-        int step = SDL_max(1, pixel_height / FSEMU_PERFGUI_STEP_HEIGHT);
-        int strip_width = FSEMU_GRAPHROWS_WIDTH * step;
-        fsapp_adornment_set_rect(fsemu_perfgui_adornments[0], 0, 0, strip_width, pixel_height);
-        fsapp_adornment_set_rect(fsemu_perfgui_adornments[1], pixel_width - strip_width, 0,
-                                 strip_width, pixel_height);
+    if ((mode == FSEMU_PERFGUI_MODE_DETAILED || mode == FSEMU_PERFGUI_MODE_SIMPLE) &&
+        fsemu_perfgui_adornments_mode == mode && fsemu_perfgui_adornments[0] != NULL) {
+        fsemu_perfgui_place_detailed();
     }
     // Before the snapshot is written (after the frame hooks), so that a commit is taken in by the
     // drawing side's next frame.
@@ -549,7 +843,7 @@ void fsemu_perfgui_place_sidebars(const SDL_Rect *surface_rect, const SDL_Rect *
         // picture.
         // REVIEW: Placed on the drawing side (fsemu's drawing hook, and the commit in the wait),
         // but adornment rectangles are taken in with the next frame's snapshot: the strips follow
-        // a change of the picture (resizing, Alt+S, Alt+K, the emulated video's size) one frame
+        // a change of the picture (resizing, Alt+S, Alt+Z, the emulated video's size) one frame
         // later, so for that frame a strip can be drawn where the picture has grown into its bar
         // (in front of it).
         int min_bar = FSEMU_GRAPHROWS_WIDTH;
@@ -582,6 +876,7 @@ void fsemu_perfgui_on_swapped(const fsapp_frame_record_t *record, int frame)
     }
     if (!fsemu_perfgui.active) {
         fsemu_graphrows_init(&fsemu_perfgui.rows, fsemu_perfgui.image, FSEMU_PERFGUI_STRIDE);
+        fsemu_smoothness_init(&fsemu_perfgui.smoothness);
         fsemu_perfgui.from_session_start = !fsemu_perfgui.started;
         fsemu_perfgui.last_frame = FSEMU_PERFGUI_NO_FRAME;
         fsemu_perfgui.next_stripe_frame = 0;
@@ -615,6 +910,7 @@ void fsemu_perfgui_init(void)
     }
     fsemu_perfgui_lock = SDL_CreateMutex();
 
+    SDL_SetAtomicInt(&fsemu_perfgui_mode_value, FSEMU_PERFGUI_DEFAULT_MODE);
     const char *value = fsemu_option_const_string(FSEMU_OPTION_PERFORMANCE_GUI);
     if (value) {
         fsemu_perfgui_set_mode_from_string(value);

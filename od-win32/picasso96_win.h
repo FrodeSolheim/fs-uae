@@ -106,6 +106,15 @@ void fb_copyrow(int monid, uae_u8 *src, uae_u8 *dst, int x, int y, int width, in
 
 extern int p96refresh_active;
 
+#ifdef FSUAE
+// uaegfx's hardware sprite, when it is shown: its top left corner in the RTG picture's pixels, its
+// size, its pens (one byte per pixel, 0 to 3, rows width bytes apart) and the colours of the pens
+// (0xAARRGGBB; pen 0 is transparent). False when there is none to show. For the glue, which merges
+// it into each posted RTG frame (od-fs/video_fs.cpp). Emulation thread.
+bool picasso_get_hardware_sprite(int *x, int *y, int *width, int *height, const uae_u8 **pens,
+	const uae_u32 **colours);
+#endif
+
 #endif
 
 #endif

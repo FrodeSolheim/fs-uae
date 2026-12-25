@@ -78,6 +78,9 @@ static struct {
     // refresh rate when following the host vertical blank (emulation thread).
     double timeline_rate_hz;
     bool busy_wait;
+    // Whether the frame's end wait sleeps with SDL_DelayPrecise and busy-waits only for its last
+    // FSEMU_FRAME_END_WAIT_SPIN_NS, whatever busy_wait says (fsemu_frame_set_precise_end_wait).
+    bool precise_end_wait;
 
     // Whether the start gate placed the current frame's planned start from the predicted host
     // vertical blank (else from the host vertical blank or swap two frames back, or not at all),
@@ -261,7 +264,7 @@ static void fsemu_frame_wait_until_ns_as(int64_t until_ns, fsemu_stripe_category
     fsemu_stripe_category_t before = fsemu_stripe_push(category, now_ns);
     if (fsemu_frame.busy_wait) {
         while (now_ns < until_ns) {
-            fsapp_time_mm_pause();
+            SDL_CPUPauseInstruction();
             now_ns = (int64_t)SDL_GetTicksNS();
         }
     } else {
@@ -280,9 +283,49 @@ void fsemu_frame_wait_until_ns(int64_t until_ns)
                                                : FSEMU_STRIPE_CATEGORY_SLEEPING);
 }
 
+// How long a precise end wait busy-waits before the planned end, after sleeping: 5 ms. Why: a core
+// that works for a millisecond and sleeps the rest of the frame is clocked down by the CPU's power
+// management (on Apple silicon too, whatever the thread's QoS class), and the next frame's burst
+// then runs slowly: the VICE plugin's frame took 2.9 ms instead of 1.2 ms, with 5 ms more from
+// frame start to the display, when the whole wait slept. Spinning for the end of the wait brings
+// the core up to full clock before the burst: measured in a Linux VM on an Apple silicon Mac, 2 ms
+// was not enough, 4 ms nearly and 5 ms fully (1.16 ms, and the same latency as busy-waiting the
+// whole wait), at about a third of a core instead of a whole one. The time a CPU takes to clock up
+// differs between machines: this is a tuning, until the OS is told about the deadline instead (on
+// macOS, the real-time scheduling class or an audio workgroup).
+#define FSEMU_FRAME_END_WAIT_SPIN_NS SDL_MS_TO_NS(5)
+
+void fsemu_frame_set_precise_end_wait(bool precise)
+{
+    fsemu_emuthread_assert_current();
+    fsemu_frame.precise_end_wait = precise;
+}
+
 void fsemu_frame_wait_until_frame_end(void)
 {
-    fsemu_frame_wait_until_ns_as(fsemu_frame_planned_end_ns, FSEMU_STRIPE_CATEGORY_END_WAIT);
+    if (!fsemu_frame.precise_end_wait) {
+        fsemu_frame_wait_until_ns_as(fsemu_frame_planned_end_ns, FSEMU_STRIPE_CATEGORY_END_WAIT);
+        return;
+    }
+    int64_t until_ns = fsemu_frame_planned_end_ns;
+    int64_t now_ns = (int64_t)SDL_GetTicksNS();
+    fsemu_stripe_category_t before = fsemu_stripe_push(FSEMU_STRIPE_CATEGORY_END_WAIT, now_ns);
+    int64_t spin_from_ns = until_ns - (int64_t)FSEMU_FRAME_END_WAIT_SPIN_NS;
+    if (now_ns < spin_from_ns) {
+        // Sleeps in steps of 1 ms, and once less than the system's worst oversleep is left, sleeps
+        // the rest short of it and spins for the last fraction of a millisecond.
+        SDL_DelayPrecise((Uint64)(spin_from_ns - now_ns));
+        now_ns = (int64_t)SDL_GetTicksNS();
+    }
+    // Then spins, so that the core is at full clock when the next frame's emulation starts.
+    while (now_ns < until_ns) {
+        SDL_CPUPauseInstruction();
+        now_ns = (int64_t)SDL_GetTicksNS();
+    }
+    if (now_ns > until_ns) {
+        fsemu_stripe_set(FSEMU_STRIPE_CATEGORY_OVERSLEEP, until_ns);
+    }
+    fsemu_stripe_pop(before, now_ns);
 }
 
 // Records emulation done at now_ns, unless the frame has it already.
@@ -560,11 +603,6 @@ int fsemu_frame_counter_mod(int modulus)
     return fsemu_frame_counter() % modulus;
 }
 
-static int64_t fsemu_frame_framewait(double hz)
-{
-    return 0;
-}
-
 double fsemu_frame_rate_multiplier(void)
 {
     return fsemu_frame.frame_rate_multiplier;
@@ -589,47 +627,108 @@ static void fsemu_frame_on_timeline_reset(int frame_number, int64_t now_ns)
     fsemu_audio_on_timeline_reset();
 }
 
-static void fsemu_frame_update_timing_timer_based(int frame_number, double hz,
-                                                  int64_t frame_duration_ns)
+// The pacing (fsemu_frame_pacing_t), changed from any thread, and whether the display is matched.
+// REVIEW: The default while the pacing is worked on; exact is the emulated machine's own speed.
+static SDL_AtomicInt fsemu_frame_pacing = {FSEMU_FRAME_PACING_MATCH};
+static std::atomic<bool> fsemu_frame_matched{false};
+
+// Where in the refresh the swaps are planned with match (0 to 1 from one refresh to the next).
+// On macOS late in it: drawing and swapping wait for the window compositor in its first half
+// (od-fs/Docs/Development/macOS rendering notes.md). Elsewhere in its middle, since a compositor
+// can take the picture in some milliseconds before the next refresh.
+// REVIEW: Measured on one Mac at 60 Hz only.
+#ifdef __APPLE__
+#define FSEMU_FRAME_SWAP_PLACE 0.8
+#else
+#define FSEMU_FRAME_SWAP_PLACE 0.5
+#endif
+
+static const char *const fsemu_frame_pacing_names[] = {"asap", "exact", "match"};
+
+static void fsemu_frame_set_pacing(int pacing)
 {
-    int64_t now_ns = (int64_t)SDL_GetTicksNS();
-    if (fsemu_frame_planned_start_ns == 0) {
-        fsemu_frame_planned_start_ns = now_ns;
-    } else {
-        fsemu_frame_planned_start_ns += frame_duration_ns;
-    }
+    SDL_SetAtomicInt(&fsemu_frame_pacing, pacing);
+    fsemu_frame_log("Pacing: %s\n", fsemu_frame_pacing_names[pacing]);
+}
 
-    static int late_frames;
-    if ((now_ns - fsemu_frame_planned_start_ns) > frame_duration_ns / 2) {
-        // More than half a frame has already passed since the planned start. Assume
-        // that we are behind scedule and might need to catch up. We avoid
-        // doing it immediately since we might be able to catch up, thus
-        // keeping the correct average frame rate.
-        late_frames += 1;
-    } else {
-        late_frames = 0;
+bool fsemu_frame_set_pacing_from_string(const char *value)
+{
+    for (int i = 0; i < (int)SDL_arraysize(fsemu_frame_pacing_names); i++) {
+        if (SDL_strcasecmp(value, fsemu_frame_pacing_names[i]) == 0) {
+            fsemu_frame_set_pacing(i);
+            return true;
+        }
     }
+    fsemu_frame_log(
+        "WARNING: Invalid value for " FSEMU_OPTION_PACING ": %s (match, exact or asap)\n", value);
+    return false;
+}
 
-    if (late_frames >= 10) {
-        // We might not be able to catch up normally, so we reset the planned start.
-        fsemu_frame_planned_start_ns = now_ns;
-        fsemu_frame_log_warning("late_frames >= 10: the planned start is reset to now\n");
-        fsemu_frame_on_timeline_reset(frame_number, now_ns);
+void fsemu_frame_toggle_pacing(void)
+{
+    const int count = (int)SDL_arraysize(fsemu_frame_pacing_names);
+    fsemu_frame_set_pacing((SDL_GetAtomicInt(&fsemu_frame_pacing) + count - 1) % count);
+}
+
+const char *fsemu_frame_get_pacing_name(bool *matched)
+{
+    *matched = fsemu_frame_matched.load(std::memory_order_relaxed);
+    if (fsemu_video_vsync()) {
+        return "vsync";
+    }
+    return fsemu_frame_pacing_names[SDL_GetAtomicInt(&fsemu_frame_pacing)];
+}
+
+// The free-running pacer's plan for the frame (fs/emu/freerun.h).
+static void fsemu_frame_update_timing_timer_based(int frame_number, double hz)
+{
+    static fsemu_freerun_t freerun;
+    fsemu_freerun_input_t input = {};
+    input.now_ns = (int64_t)SDL_GetTicksNS();
+    input.frame_period_ns = (double)SDL_NS_PER_SECOND / hz;
+    input.swap_place = FSEMU_FRAME_SWAP_PLACE;
+    input.warp = fsemu_frame_warping() && !fsemu_frame_paused();
+    // With vsync on (but not following), the swaps wait for the display: none are planned.
+    int pacing =
+        fsemu_video_vsync() ? FSEMU_FRAME_PACING_ASAP : SDL_GetAtomicInt(&fsemu_frame_pacing);
+    if (pacing != FSEMU_FRAME_PACING_ASAP) {
+        input.swap_offset_ns = fsemu_mainloop_get_swap_offset_ns();
+    }
+    fsemu_displayclock_grid_t grid;
+    input.match = pacing == FSEMU_FRAME_PACING_MATCH;
+    if (input.match && fsemu_mainloop_get_display_grid(input.now_ns, &grid)) {
+        input.grid = &grid;
+    }
+    if (fsemu_frame_planned_start_ns != llround(freerun.start_ns)) {
+        // The timeline starts afresh (0: the session's first frame, or after a pause), or goes on
+        // from where following the host vertical blank left it.
+        freerun.start_ns = (double)fsemu_frame_planned_start_ns;
+    }
+    fsemu_freerun_frame_t frame;
+    fsemu_freerun_plan(&freerun, &input, &frame);
+    if (frame.timeline_reset) {
+        fsemu_frame_log_warning(
+            "The frames were late %d times in a row: the planned start is reset "
+            "to now\n",
+            FSEMU_FREERUN_LATE_FRAMES);
+        fsemu_frame_on_timeline_reset(frame_number, input.now_ns);
         // FIXME: REGISTER THIS AS AN UNDERRUN EVENT
     }
-
-    fsemu_frame_planned_end_ns = fsemu_frame_planned_start_ns + frame_duration_ns;
-
-    fsemu_frame_begin_ns = fsemu_frame_planned_start_ns + fsemu_frame_framewait(hz);
-    if (fsemu_frame_begin_ns < now_ns) {
-        fsemu_frame_begin_ns = now_ns;
+    if (frame.matched != fsemu_frame_matched.load(std::memory_order_relaxed)) {
+        fsemu_frame_matched.store(frame.matched, std::memory_order_relaxed);
+        fsemu_frame_log("The emulation %s the display's rate (emulation %0.3f Hz, timeline %0.3f "
+                        "Hz)\n",
+                        frame.matched ? "matches" : "does not match", hz,
+                        (double)SDL_NS_PER_SECOND / frame.period_ns);
     }
-
-    if (fsemu_frame_warping() && !fsemu_frame_paused()) {
-        // Without this, we will get too "far behind" on time.
-        fsemu_frame_planned_start_ns = now_ns;
-        fsemu_frame_begin_ns = now_ns;
-        fsemu_frame_planned_end_ns = now_ns;
+    fsemu_frame.timeline_rate_hz = (double)SDL_NS_PER_SECOND / frame.period_ns;
+    fsemu_frame_planned_start_ns = frame.start_ns;
+    fsemu_frame_planned_end_ns = frame.end_ns;
+    fsemu_frame_begin_ns = SDL_max(frame.start_ns, input.now_ns);
+    FSEMU_FRAMEINFO(frame_number).planned_swap_ns = frame.swap_ns;
+    if (frame.swap_ns != 0 && FS_IsTraceEnabled()) {
+        FS_AddTraceInstant("planned swap", frame.swap_ns, frame_number, "matched",
+                           frame.matched ? 1 : 0);
     }
 
     // No swap deadline: the slots follow each other from their origins.
@@ -681,6 +780,36 @@ bool fsemu_frame_is_following_host_vertical_blank(void)
     return fsemu_frame_following.load(std::memory_order_relaxed);
 }
 
+// The refreshes each frame is shown for when it follows, 0 when the display's rate is no multiple
+// of the emulated rate (it then does not follow). Written and read as the decision.
+static std::atomic<int> fsemu_frame_refreshes{1};
+
+int fsemu_frame_get_followed_refreshes(void)
+{
+    return SDL_max(1, fsemu_frame_refreshes.load(std::memory_order_relaxed));
+}
+
+// Works out the refreshes each frame is shown for from the display's own refresh rate, and returns
+// them. Multiples are not used again on this display once one did not work (max_refreshes).
+static int fsemu_frame_update_refreshes(double hz, double display_hz, int max_refreshes)
+{
+    int before = fsemu_frame_refreshes.load(std::memory_order_relaxed);
+    int refreshes = fsemu_follow_get_refreshes(before, display_hz, hz, max_refreshes);
+    if (refreshes != before) {
+        fsemu_frame_refreshes.store(refreshes, std::memory_order_relaxed);
+        fsemu_frame_log("The display (%0.2f Hz) %s (emulation %0.2f Hz, refreshes per frame %d)\n",
+                        display_hz, refreshes > 0 ? "can be followed" : "cannot be followed", hz,
+                        refreshes);
+        if (SDL_max(1, refreshes) != SDL_max(1, before)) {
+            // Another swap interval: what was measured of the swaps before says nothing about it.
+            fsemu_video_restart_vsync_interval();
+            fsemu_mainloop_restart_slot_timing();
+            fsemu_mainloop_on_following_changed();
+        }
+    }
+    return refreshes;
+}
+
 // With vsync on, decides once per frame, before its start gate, whether the frame follows the host
 // vertical blank (fsemu_follow_update, with hysteresis), and tells the main loop's pacer when the
 // decision changes, so that fsapp looks for the host vertical blank only while the emulation
@@ -700,9 +829,22 @@ static bool fsemu_frame_update_following(int frame_number, double hz)
     if (!fsemu_video_vsync()) {
         return false;
     }
+    // The display's own rate says whether it can be followed, and for how many refreshes each frame
+    // is shown; the rate measured from the swaps then says whether they come as expected.
+    static int max_refreshes = FSEMU_FOLLOW_MAX_REFRESHES;
+    static double last_display_hz = 0.0;
+    double display_hz = fsemu_mainloop_get_display_refresh_rate_hz();
+    if (SDL_fabs(display_hz - last_display_hz) > FSEMU_FOLLOW_TOLERANCE * last_display_hz) {
+        max_refreshes = FSEMU_FOLLOW_MAX_REFRESHES;
+        last_display_hz = display_hz;
+    }
+    int refreshes = fsemu_frame_update_refreshes(hz, display_hz, max_refreshes);
     int64_t interval_ns = fsemu_video_get_vsync_interval_ns();
     double host_refresh_rate_hz =
         interval_ns > 0 ? (double)SDL_NS_PER_SECOND / (double)interval_ns : 0.0;
+    if (refreshes == 0) {
+        host_refresh_rate_hz = display_hz;
+    }
     bool following = follow.following;
     // REVIEW: A predicted host vertical blank that is not steady (adaptive sync, but also the 5 s
     // after a few snaps, as after a resume where the swaps did not wait for the repaint) stops the
@@ -726,6 +868,13 @@ static bool fsemu_frame_update_following(int frame_number, double hz)
             fsemu_mainloop_on_following_changed();
         }
         decided_before = true;
+        if (following && !decided && refreshes > 1) {
+            // The swaps did not come at every second refresh (or third): a driver that only knows
+            // swap intervals 0 and 1, or a display whose rate varies. Trying again would run too
+            // fast, or too slowly, in bursts.
+            fsemu_frame_log("%d refreshes per frame did not work on this display\n", refreshes);
+            max_refreshes = 1;
+        }
     }
     return decided;
 }
@@ -745,11 +894,6 @@ static void fsemu_frame_update_timing(int frame_number, double hz, bool follow)
     fsemu_frame_hz = hz;
     // fsemu_frame_warp = fsemu_control_warp();
 
-    // REVIEW: The emulated frame period was rounded down to whole microseconds, and is now rounded
-    // down to whole nanoseconds: with vsync off, the timeline of a rate whose period is not a
-    // whole number of microseconds runs at the emulated rate rather than slightly faster (the
-    // AROS boot's 50.000282 Hz: 19999.887 us a frame, where it was 19999 us, 44 ppm fast).
-    int64_t frame_duration_ns = (int64_t)((double)SDL_NS_PER_SECOND / hz);
     if (follow) {
         double vsync_hz = fsemu_video_vsync_frequency();
         fsemu_frame.frame_rate_multiplier = vsync_hz / hz;
@@ -771,8 +915,7 @@ static void fsemu_frame_update_timing(int frame_number, double hz, bool follow)
                                               fsemu_video_get_vsync_interval_ns());
     } else {
         fsemu_frame.frame_rate_multiplier = 1.0;
-        fsemu_frame.timeline_rate_hz = hz;
-        fsemu_frame_update_timing_timer_based(frame_number, hz, frame_duration_ns);
+        fsemu_frame_update_timing_timer_based(frame_number, hz);
     }
 
     fsemu_frame_log_epoch(
@@ -1006,7 +1149,7 @@ static bool fsemu_frame_plan_slot(int frame_number)
     int64_t wait_began_ns = now_ns;
     fsemu_stripe_set(FSEMU_STRIPE_CATEGORY_BEFORE_SLOT, wait_began_ns);
     while (now_ns < slot->planned_start_ns) {
-        fsapp_time_mm_pause();
+        SDL_CPUPauseInstruction();
         now_ns = (int64_t)SDL_GetTicksNS();
     }
     fsemu_stripe_set(FSEMU_STRIPE_CATEGORY_OTHER_WORK, FSEMU_STRIPE_NOW);
@@ -1320,6 +1463,11 @@ void fsemu_frame_init(void)
     fsemu_frame.save_state = -1;
 
     fsemu_frame.busy_wait = true;
+
+    const char *pacing = fsemu_option_const_string(FSEMU_OPTION_PACING);
+    if (pacing != NULL) {
+        fsemu_frame_set_pacing_from_string(pacing);
+    }
 
     fsemu_slotplanner_init(&fsemu_frame.planner);
     if (fsemu_frame_has_whole_frame_slots()) {

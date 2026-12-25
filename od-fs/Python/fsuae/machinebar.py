@@ -10,7 +10,6 @@ from fsgui.font import Font
 from fsgui.item import Item, same_items
 from fsgui.label import Label
 from fsgui.layout import HorizontalLayout, VerticalLayout
-from fsgui.segmentedchoice import SegmentedChoice
 from fsgui.theme import FlatStyle, ThemeColour
 from fsgui.widget import Widget
 from uae.config.basemodels import base_models
@@ -20,6 +19,7 @@ from uae.config.settings import VIDEO_STANDARDS, VideoStandard, model_edit
 from uae.config.variants import model_variants
 
 from fsuae.configrows import RowWindow
+from fsuae.gui.switches import TwoWaySwitch
 from fsuae.gui.theme import card_background, flat_outline, fsuae_theme, secondary_text
 
 logger = logging.getLogger(__name__)
@@ -35,11 +35,9 @@ LABEL_HEIGHT = 16
 STYLE = FlatStyle(gradient=True, separator=flat_outline)
 MODEL_FONT = Font("UI", 13, Font.SEMI_BOLD)
 VARIANT_FONT = Font("UI", 13, Font.SEMI_BOLD)
-VIDEO_FONT = Font("UI", 13, Font.SEMI_BOLD)
 MODEL_WIDTH = 240
 # The narrowest the variant gets before its text is cut short.
 VARIANT_MIN_WIDTH = 120
-VIDEO_SEGMENT_WIDTH = 72
 
 STANDARD_NAMES = {"pal": "PAL", "ntsc": "NTSC"}
 
@@ -74,11 +72,10 @@ class MachineBar(Widget):
                 self.variant_choice.set_min_width(VARIANT_MIN_WIDTH).fill()
             with VerticalLayout(gap=LABEL_GAP):
                 ColumnLabel("Video")
-                items = [Item(STANDARD_NAMES[s], data=s) for s in VIDEO_STANDARDS]
-                self.standard_choice = SegmentedChoice(
-                    items, font=VIDEO_FONT, controlled=True, style=STYLE
+                # The two-way switch of the Settings window's pages (FS-UAE | Native).
+                self.standard_choice = TwoWaySwitch(
+                    [STANDARD_NAMES[s] for s in VIDEO_STANDARDS], data=list(VIDEO_STANDARDS)
                 )
-                self.standard_choice.set_min_width(len(items) * VIDEO_SEGMENT_WIDTH)
         self.on(self.model_choice.selected, self._model_selected)
         self.on(self.variant_choice.selected, self._variant_selected)
         self.on(self.standard_choice.selected, self._standard_selected)

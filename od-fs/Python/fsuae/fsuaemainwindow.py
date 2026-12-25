@@ -1,7 +1,8 @@
-import os
 from typing import TYPE_CHECKING
 
 from app.mainwindow import BackgroundDots, MainWindow
+from fsgui.scale import get_scale, to_pixels
+from fsgui.signal import Signal
 from fsgui.theme import get_default_theme
 from fsgui.types import PointerPosition
 from fsgui.windowmanager import WindowManager, get_client_origin
@@ -12,24 +13,6 @@ from fsuae.gui.theme import fsuae_theme
 
 if TYPE_CHECKING:
     from app.uiwindows import UIWindows
-
-
-def window_size_from_environment(width: int, height: int) -> tuple[int, int]:
-    """The client size from FSUAE_WINDOW_SIZE (<width>x<height>), or width and height when it is
-    not set or not a size."""
-    value = os.environ.get("FSUAE_WINDOW_SIZE", "")
-    if not value:
-        return width, height
-    try:
-        w, h = (int(part) for part in value.lower().split("x"))
-    except ValueError:
-        print(f"FSUAE_WINDOW_SIZE={value} is not a size (<width>x<height>), ignored")
-        return width, height
-    if w < 1 or h < 1:
-        print(f"FSUAE_WINDOW_SIZE={value} is not a size (<width>x<height>), ignored")
-        return width, height
-    print(f"FS-UAE window client size {w}x{h} (FSUAE_WINDOW_SIZE)")
-    return w, h
 
 
 class FSUAEMainWindow(MainWindow):
@@ -45,21 +28,18 @@ class FSUAEMainWindow(MainWindow):
             )
         )
 
-    def __init__(self, *, fullscreen: bool = False):
-        # width, height = 1366, 768
-        # width = 1366
-
-        # UAE_RECT
-        # height = int((512 + 16) * 1.5)
-
-        # The fixed PAL crop (540 lines) at 1.5x, at its 4:3 aspect: 1080x810.
-        height = int(540 * 1.5)
-        width = int(height * 4 / 3)
-        # A test aid for headless runs: FSUAE_WINDOW_SIZE=<width>x<height> sets the client size
-        # (inside the border and the title bar), such as 1920x1080 for the performance graph's
-        # sidebars beside a 4:3 picture. Like the default, it is in design units: the window is
-        # created that size times the display scale.
-        width, height = window_size_from_environment(width, height)
+    def __init__(
+        self,
+        size: tuple[int, int],
+        *,
+        fullscreen: bool = False,
+        native_decorations: bool = False,
+    ):
+        """size is the client size (inside the border and the title bar) in design units: the
+        window is created that size times the display scale (fsuae/windowsize.py). With
+        native_decorations, the desktop's title bar and borders instead of FS-UAE's
+        (fsuae/windowdecorations.py)."""
+        width, height = size
 
         # UAE_RECT FULL
         # width, height = 756, 576
@@ -68,8 +48,16 @@ class FSUAEMainWindow(MainWindow):
 
         # Before MainWindow, which can enter fullscreen.
         self.__ui: "UIWindows | None" = None
+        # How much of the emulator display's top the title bar covers, in pixels (title_bar_cover).
+        self.__title_bar_cover = 0
+        self.title_bar_cover_changed = Signal[[]]()
         super().__init__(
-            "FS-UAE", (width, height), fullscreen=fullscreen, version=version, prerelease=prerelease
+            "FS-UAE",
+            (width, height),
+            fullscreen=fullscreen,
+            native_decorations=native_decorations,
+            version=version,
+            prerelease=prerelease,
         )
         # self.set_background_colour(Colour.GREY_11)
         # self.set_background_colour(Colour.RED)
@@ -134,6 +122,26 @@ class FSUAEMainWindow(MainWindow):
                 pass
             else:
                 self.title_bar.set_visible(False)
+        self.__update_title_bar_cover()
+
+    def title_bar_cover(self) -> int:
+        """The height in pixels at the top of the emulator display that the title bar covers: in
+        fullscreen while it is shown (over the display, which then fills the screen), else 0
+        (windowed, it is above the client area and the display). The alerts stay below it
+        (fsuae/gui/notificationservice.py)."""
+        return self.__title_bar_cover
+
+    def __update_title_bar_cover(self) -> None:
+        cover = 0
+        if self.fullscreen and self.title_bar.visible:
+            # The title bar and the emulator window are both placed in the client area's design
+            # units; the emulator window's top is the reserved space above the client area.
+            scale = get_scale()
+            bottom = self.title_bar.get_position()[1] + self.title_bar.height
+            cover = max(0, to_pixels(bottom, scale) - to_pixels(-self.__reserved_top(), scale))
+        if cover != self.__title_bar_cover:
+            self.__title_bar_cover = cover
+            self.title_bar_cover_changed.emit()
 
     # MainWindow does not get destroyed as such, currently...
     # def on_destroy(self) -> None:

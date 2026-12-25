@@ -124,6 +124,20 @@ const fsemu_graphrows_palette_t fsemu_graphrows_sidebars_palette = {
     FSEMU_GRAPHROWS_WARNING_COLORS,
 };
 
+// The simple rows: work in clear blues on black (the waits are the background), drawing in green,
+// the swap in white.
+const fsemu_graphrows_simple_palette_t fsemu_graphrows_simple_palette = {
+    FSEMU_GRAPHROWS_COLOR(0x0a0a0a, 0xff), // background
+    FSEMU_GRAPHROWS_COLOR(0x601818, 0xff), // late
+    FSEMU_GRAPHROWS_COLOR(0x585858, 0xff), // guide
+    FSEMU_GRAPHROWS_COLOR(0x3a86e6, 0xff), // emulating
+    FSEMU_GRAPHROWS_COLOR(0x5848b0, 0xff), // extra CPU
+    FSEMU_GRAPHROWS_COLOR(0x2a7488, 0xff), // other work
+    FSEMU_GRAPHROWS_COLOR(0x3e9654, 0xff), // drawing
+    FSEMU_GRAPHROWS_COLOR(0xf5f5f5, 0xff), // swap
+    FSEMU_GRAPHROWS_COLOR(0x00ff00, 0xff), // warp
+};
+
 static const fsemu_graphrows_color_t fsemu_graphrows_transparent = {0, 0, 0, 0};
 
 // ----------------------------------------------------------------------------
@@ -266,6 +280,23 @@ void fsemu_graphrows_set_palette(fsemu_graphrows_t *rows, const fsemu_graphrows_
     if (palette != rows->palette) {
         rows->palette = palette;
         fsemu_graphrows_damage_all(rows);
+    }
+}
+
+void fsemu_graphrows_set_simple(fsemu_graphrows_t *rows, bool simple)
+{
+    if (simple != rows->simple) {
+        rows->simple = simple;
+        fsemu_graphrows_damage_all(rows);
+    }
+}
+
+void fsemu_graphrows_damage_newest(fsemu_graphrows_t *rows, int count)
+{
+    int y = rows->newest_row;
+    for (int i = 0; y >= 0 && i < count && rows->rows[y].written; i++) {
+        fsemu_graphrows_damage_row(rows, y);
+        y = (y + FSEMU_GRAPHROWS_HEIGHT - 1) % FSEMU_GRAPHROWS_HEIGHT;
     }
 }
 
@@ -421,26 +452,25 @@ static int fsemu_graphrows_get_column(const fsemu_graphrows_row_t *row, double z
 // ----------------------------------------------------------------------------
 // The background stripe.
 
-// Reduces the frame's spans to a category per column on the row's axis, by error diffusion along
-// the real timeline: for each column (1/120 of a period) from the first after the flag column, each
-// category's time within the column is added to its remainder (time outside the spans to NONE's),
-// the category with the largest remainder is drawn and one column's worth is subtracted from its
-// remainder. Each category's column count is then within one of its time, every transition is
-// drawn within about a column of where it was, and runs much shorter than a column (line sync's
-// 64 us) do not flicker but add up to their share of the columns.
-static void fsemu_graphrows_reduce_stripe(fsemu_graphrows_row_t *row,
-                                          const fsemu_stripe_frame_t *stripe)
+// The simple rows' x = 0: the frame's planned start (else its origin). False when it or the frame
+// period is not known.
+static bool fsemu_graphrows_get_simple_start_ns(const fsemu_graphrows_frame_t *frame,
+                                                int64_t *start_ns)
 {
-    memset(row->stripe, FSEMU_STRIPE_CATEGORY_NONE, sizeof(row->stripe));
-    double zero_ns;
-    if (!fsemu_graphrows_get_zero_ns(row, &zero_ns)) {
-        return;
-    }
-    const int first = FSEMU_GRAPHROWS_FLAG_COLUMNS;
-    const int count = FSEMU_GRAPHROWS_WIDTH - first;
-    const double column_ns = row->axis.interval_ns / FSEMU_GRAPHROWS_COLUMNS_PER_PERIOD;
-    const double first_ns = zero_ns + (first - FSEMU_GRAPHROWS_ZERO_COLUMN) * column_ns;
+    *start_ns = frame->planned_start_ns != 0 ? frame->planned_start_ns : frame->origin_ns;
+    return *start_ns != 0 && frame->period_ns > 0;
+}
 
+// Reduces the frame's spans to a category per column, for count columns of column_ns from first_ns,
+// by error diffusion along the real timeline: for each column, each category's time within the
+// column is added to its remainder (time outside the spans to NONE's), the category with the
+// largest remainder is drawn and one column's worth is subtracted from its remainder. Each
+// category's column count is then within one of its time, every transition is drawn within about a
+// column of where it was, and runs much shorter than a column (line sync's 64 us) do not flicker
+// but add up to their share of the columns.
+static void fsemu_graphrows_reduce_spans(const fsemu_stripe_frame_t *stripe, double first_ns,
+                                         double column_ns, int count, uint8_t *categories)
+{
     // Each category's time in each column, in columns.
     double times[FSEMU_GRAPHROWS_WIDTH][FSEMU_STRIPE_CATEGORY_COUNT];
     memset(times, 0, sizeof(times));
@@ -472,7 +502,32 @@ static void fsemu_graphrows_reduce_stripe(fsemu_graphrows_row_t *row,
             }
         }
         remainders[best] -= 1.0;
-        row->stripe[first + c] = (uint8_t)best;
+        categories[c] = (uint8_t)best;
+    }
+}
+
+// The row's stripes: on its axis (from the first column after the flag column), and on the simple
+// rows' (from the first column).
+static void fsemu_graphrows_reduce_stripe(fsemu_graphrows_row_t *row,
+                                          const fsemu_stripe_frame_t *stripe)
+{
+    memset(row->stripe, FSEMU_STRIPE_CATEGORY_NONE, sizeof(row->stripe));
+    memset(row->simple_stripe, FSEMU_STRIPE_CATEGORY_NONE, sizeof(row->simple_stripe));
+    double zero_ns;
+    if (fsemu_graphrows_get_zero_ns(row, &zero_ns)) {
+        const int first = FSEMU_GRAPHROWS_FLAG_COLUMNS;
+        const double column_ns = row->axis.interval_ns / FSEMU_GRAPHROWS_COLUMNS_PER_PERIOD;
+        fsemu_graphrows_reduce_spans(stripe,
+                                     zero_ns + (first - FSEMU_GRAPHROWS_ZERO_COLUMN) * column_ns,
+                                     column_ns, FSEMU_GRAPHROWS_WIDTH - first, row->stripe + first);
+    }
+    int64_t start_ns;
+    if (fsemu_graphrows_get_simple_start_ns(&row->frame, &start_ns)) {
+        const double column_ns =
+            (double)row->frame.period_ns / FSEMU_GRAPHROWS_SIMPLE_COLUMNS_PER_PERIOD;
+        fsemu_graphrows_reduce_spans(
+            stripe, (double)start_ns - FSEMU_GRAPHROWS_SIMPLE_START_COLUMN * column_ns, column_ns,
+            FSEMU_GRAPHROWS_WIDTH, row->simple_stripe);
     }
 }
 
@@ -604,6 +659,12 @@ void fsemu_graphrows_on_frame_ended(fsemu_graphrows_t *rows, int frame_number,
     }
     fsemu_graphrows_row_t *row = &rows->rows[y];
     row->frame.emulation_done_ns = stripe->emulation_done_ns;
+    row->frame.emulation_ns = 0;
+    for (int i = 0; i < stripe->span_count; i++) {
+        if (stripe->spans[i].category == FSEMU_STRIPE_CATEGORY_EMULATING) {
+            row->frame.emulation_ns += stripe->spans[i].end_ns - stripe->spans[i].start_ns;
+        }
+    }
     fsemu_graphrows_set_late(row, stripe);
     fsemu_graphrows_reduce_stripe(row, stripe);
     fsemu_graphrows_damage_row(rows, y);
@@ -1038,6 +1099,124 @@ static void fsemu_graphrows_draw_flags(fsemu_graphrows_drawing_t *d)
     }
 }
 
+// ----------------------------------------------------------------------------
+// The simple rows.
+
+// A frame is late when its emulation was done this many frame periods after its planned end.
+#define FSEMU_GRAPHROWS_SIMPLE_LATE_PERIODS 0.1
+
+bool fsemu_graphrows_is_late(const fsemu_graphrows_frame_t *frame)
+{
+    return !frame->warp && frame->period_ns > 0 && frame->emulation_done_ns != 0 &&
+           frame->planned_end_ns != 0 &&
+           (double)(frame->emulation_done_ns - frame->planned_end_ns) >=
+               FSEMU_GRAPHROWS_SIMPLE_LATE_PERIODS * (double)frame->period_ns;
+}
+
+// The column of time_ns on the simple rows' axis (it can be outside the row).
+static double fsemu_graphrows_get_simple_column(const fsemu_graphrows_frame_t *frame,
+                                                int64_t start_ns, int64_t time_ns)
+{
+    return FSEMU_GRAPHROWS_SIMPLE_START_COLUMN +
+           floor((double)(time_ns - start_ns) * FSEMU_GRAPHROWS_SIMPLE_COLUMNS_PER_PERIOD /
+                 (double)frame->period_ns);
+}
+
+// Whether the emulation thread works in the category (the waits, and waking late from them, are the
+// background).
+static const fsemu_graphrows_color_t *fsemu_graphrows_get_simple_color(int category)
+{
+    switch (category) {
+    case FSEMU_STRIPE_CATEGORY_EMULATING:
+        return &fsemu_graphrows_simple_palette.emulating;
+    case FSEMU_STRIPE_CATEGORY_EXTRA_CPU:
+    case FSEMU_STRIPE_CATEGORY_EXTRA_CPU_LATE:
+        return &fsemu_graphrows_simple_palette.extra_cpu;
+    case FSEMU_STRIPE_CATEGORY_OTHER_WORK:
+        return &fsemu_graphrows_simple_palette.other_work;
+    default:
+        return NULL;
+    }
+}
+
+static void fsemu_graphrows_draw_simple_row(fsemu_graphrows_drawing_t *d)
+{
+    const fsemu_graphrows_simple_palette_t *palette = &fsemu_graphrows_simple_palette;
+    const fsemu_graphrows_row_t *row = d->row;
+    const fsemu_graphrows_frame_t *frame = &row->frame;
+    fsemu_graphrows_fill(d, fsemu_graphrows_is_late(frame) ? palette->late : palette->background);
+    if (frame->warp) {
+        for (int x = 0; x < FSEMU_GRAPHROWS_SIMPLE_START_COLUMN - 1; x++) {
+            fsemu_graphrows_put(d, x, palette->warp);
+        }
+    }
+    int64_t start_ns;
+    if (!fsemu_graphrows_get_simple_start_ns(frame, &start_ns)) {
+        return;
+    }
+    fsemu_graphrows_put(d, FSEMU_GRAPHROWS_SIMPLE_START_COLUMN, palette->guide);
+    fsemu_graphrows_put(d, FSEMU_GRAPHROWS_SIMPLE_END_COLUMN, palette->guide);
+    // Drawing first: the emulation thread's work shows where both work at the same time.
+    const fsemu_graphrows_swap_t *swap =
+        row->swap_count >= 1 && !frame->warp ? &row->swaps[0] : NULL;
+    if (swap != NULL && swap->drawing_paced_ns != 0 && swap->rendering_finished_ns != 0) {
+        double from = fsemu_graphrows_get_simple_column(frame, start_ns, swap->drawing_paced_ns);
+        double to = fsemu_graphrows_get_simple_column(frame, start_ns, swap->rendering_finished_ns);
+        from = fmax(from, 0.0);
+        to = fmin(to, FSEMU_GRAPHROWS_WIDTH - 1.0);
+        for (int x = (int)from; x <= to; x++) {
+            fsemu_graphrows_put(d, x, palette->drawing);
+        }
+    }
+    for (int x = 0; x < FSEMU_GRAPHROWS_WIDTH; x++) {
+        const fsemu_graphrows_color_t *color =
+            fsemu_graphrows_get_simple_color(row->simple_stripe[x]);
+        if (color != NULL) {
+            fsemu_graphrows_put(d, x, *color);
+        }
+    }
+    if (swap != NULL && swap->swap_ns != 0) {
+        // Two columns, at the row's end when it was later than the row shows.
+        double column = fsemu_graphrows_get_simple_column(frame, start_ns, swap->swap_ns);
+        int x = (int)fmin(fmax(column, 0.0), FSEMU_GRAPHROWS_WIDTH - 2.0);
+        fsemu_graphrows_put(d, x, palette->swap);
+        fsemu_graphrows_put(d, x + 1, palette->swap);
+    }
+}
+
+void fsemu_graphrows_get_summary(const fsemu_graphrows_t *rows, fsemu_graphrows_summary_t *summary)
+{
+    memset(summary, 0, sizeof(*summary));
+    int64_t emulation_ns = 0;
+    int64_t drawing_ns = 0;
+    int drawn = 0;
+    for (int y = 0; y < FSEMU_GRAPHROWS_HEIGHT; y++) {
+        const fsemu_graphrows_row_t *row = &rows->rows[y];
+        if (!row->written || row->frame.warp) {
+            continue;
+        }
+        if (row->frame.emulation_ns > 0) {
+            summary->frames++;
+            emulation_ns += row->frame.emulation_ns;
+            if (row->frame.emulation_ns > summary->longest_emulation_ns) {
+                summary->longest_emulation_ns = row->frame.emulation_ns;
+            }
+        }
+        if (row->swap_count >= 1 && row->swaps[0].drawing_paced_ns != 0 &&
+            row->swaps[0].rendering_finished_ns != 0) {
+            drawing_ns += row->swaps[0].rendering_finished_ns - row->swaps[0].drawing_paced_ns;
+            drawn++;
+        }
+        if (fsemu_graphrows_is_late(&row->frame)) {
+            summary->late_frames++;
+        }
+    }
+    summary->average_emulation_ns = summary->frames > 0 ? emulation_ns / summary->frames : 0;
+    summary->average_drawing_ns = drawn > 0 ? drawing_ns / drawn : 0;
+}
+
+// ----------------------------------------------------------------------------
+
 static void fsemu_graphrows_draw_row(fsemu_graphrows_t *rows, int y)
 {
     fsemu_graphrows_drawing_t d;
@@ -1047,6 +1226,10 @@ static void fsemu_graphrows_draw_row(fsemu_graphrows_t *rows, int y)
     if (!d.row->written) {
         bool cursor = rows->newest_row >= 0 && y == (rows->newest_row + 1) % FSEMU_GRAPHROWS_HEIGHT;
         fsemu_graphrows_fill(&d, cursor ? d.palette->cursor : fsemu_graphrows_transparent);
+        return;
+    }
+    if (rows->simple) {
+        fsemu_graphrows_draw_simple_row(&d);
         return;
     }
     fsemu_graphrows_draw_background(&d);

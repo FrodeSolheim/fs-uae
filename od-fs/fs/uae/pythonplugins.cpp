@@ -36,7 +36,7 @@ static struct {
     plugins_state_t state;
     // The emulation interpreter's thread state, on the emulation thread, detached between calls.
     PyThreadState *tstate;
-    // fsuae_plugin._host.frame_end, in the emulation interpreter.
+    // fsuae.api.plugin._host.frame_end, in the emulation interpreter.
     PyObject *frame_end;
     // While the emulation thread runs plugin code: the API's functions work only then.
     bool in_call;
@@ -76,7 +76,7 @@ static bool read_memory(uaecptr address, uae_u32 length, uae_u8 *out)
             chunk = length;
         }
         if (!is_memory_bank(address) || !valid_address(address, chunk)) {
-            // LookupError: fsuae_plugin._host raises the emulation API's UnreadableAddress for it.
+            // LookupError: fsuae.api.plugin._host raises the emulation API's UnreadableAddress for it.
             PyErr_Format(PyExc_LookupError, "not RAM or ROM at $%08X", (unsigned int)address);
             return false;
         }
@@ -280,7 +280,7 @@ static PyObject *path_list(const std::vector<std::string> &paths)
     return list;
 }
 
-// The plugin folders for the main interpreter's UI halves (fsuae_plugin._uihost), or None when
+// The plugin folders for the main interpreter's UI halves (fsuae.api.plugin._uihost), or None when
 // Python plugins are turned off.
 static PyObject *python_folders(PyObject *self, PyObject *noargs) noexcept
 {
@@ -292,13 +292,13 @@ static PyObject *python_folders(PyObject *self, PyObject *noargs) noexcept
 }
 
 // The plugins chosen once a run, at the UI's start-up, by the main interpreter
-// (fsuae_plugin._uihost.choose): those with an emulation half, for each session's emulation
+// (fsuae.api.plugin._uihost.choose): those with an emulation half, for each session's emulation
 // interpreter, so that both halves come from the same copies. Set on the UI thread, read on the
 // emulation thread.
 static struct {
     std::mutex mutex;
     bool set;
-    // fsuae_plugin._discovery.dumps of the choices.
+    // fsuae.api.plugin._discovery.dumps of the choices.
     std::string json;
     int count;
 } g_chosen;
@@ -342,7 +342,7 @@ static PyModuleDef_Slot python_slots[] = {
 static struct PyModuleDef python_module = {
     PyModuleDef_HEAD_INIT,
     "_fsuae_plugin",
-    "FS-UAE's side of the Python plugin hosts (fsuae_plugin._host, fsuae_plugin._uihost).",
+    "FS-UAE's side of the Python plugin hosts (fsuae.api.plugin._host, fsuae.api.plugin._uihost).",
     0,
     python_methods,
     python_slots,
@@ -376,7 +376,7 @@ static void log_python_error(void)
 }
 
 // Runs the start-up in the new interpreter (attached): FS-UAE's Python code on sys.path, then
-// fsuae_plugin._host.start_chosen(json) with the run's choices, or without them
+// fsuae.api.plugin._host.start_chosen(json) with the run's choices, or without them
 // _host.start(folders), which loads the plugins' emulation halves. Returns _host.frame_end, or NULL
 // with no error set when no emulation half was loaded.
 static PyObject *start_plugins(const std::vector<std::string> &folders, const std::string *chosen)
@@ -390,7 +390,7 @@ static PyObject *start_plugins(const std::vector<std::string> &folders, const st
         }
         Py_DECREF(item);
     }
-    PyObject *host = PyImport_ImportModule("fsuae_plugin._host");
+    PyObject *host = PyImport_ImportModule("fsuae.api.plugin._host");
     if (host == NULL) {
         return NULL;
     }

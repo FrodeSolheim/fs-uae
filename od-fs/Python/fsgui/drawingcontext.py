@@ -1,5 +1,5 @@
-from fsapp.surfaceapi import v1
-from fsapp.surfaceapi.v1 import Canvas, LineCap
+from fsapp.api.surface import v1
+from fsapp.api.surface.v1 import Canvas, LineCap
 
 from .font import Font
 from .fontmanager import FontManager
@@ -344,13 +344,15 @@ class DrawingContext:
         *,
         horizontally: bool = False,
         elide: bool = False,
+        elide_start: bool = False,
     ) -> None:
         """Draws text centred vertically in the rectangle of position and size, and horizontally
         too if asked; centred in pixels, so that it sits centred at any scale. With elide, text
-        wider than the rectangle is cut short with an ellipsis to fit it."""
+        wider than the rectangle is cut short with an ellipsis to fit it; with elide_start, its
+        start is cut off instead, after an ellipsis (a path, whose end matters most)."""
         x, y, w, h = self._rect_to_surface_pixels(position, size)
-        if elide:
-            text = self._elided(text, w)
+        if elide or elide_start:
+            text = self._elided(text, w, at_start=elide_start)
         if horizontally:
             x += (w - self._measure_text_pixels(text)[0]) // 2
         # The capitals centred, as drawn; a pixel left over goes below them, where lowercase
@@ -359,19 +361,26 @@ class DrawingContext:
         baseline_y = y + (h - cap_height) // 2 + cap_height
         self._draw_text_at_surface_pixels(text, (x, baseline_y - baseline))
 
-    def _elided(self, text: str, width: int) -> str:
-        """The text, or as much of it as fits in width pixels followed by an ellipsis."""
+    def _elided(self, text: str, width: int, *, at_start: bool = False) -> str:
+        """The text, or as much of it as fits in width pixels followed by an ellipsis (at_start:
+        as much of its end as fits, after an ellipsis)."""
         if self._measure_text_pixels(text)[0] <= width:
             return text
-        # The longest start that fits, by bisection on its length.
+
+        def shortened(length: int) -> str:
+            if at_start:
+                return "\u2026" + text[len(text) - length :].lstrip()
+            return text[:length].rstrip() + "\u2026"
+
+        # The longest part that fits, by bisection on its length.
         low, high = 0, len(text)
         while low < high:
             middle = (low + high + 1) // 2
-            if self._measure_text_pixels(text[:middle].rstrip() + "\u2026")[0] <= width:
+            if self._measure_text_pixels(shortened(middle))[0] <= width:
                 low = middle
             else:
                 high = middle - 1
-        return text[:low].rstrip() + "\u2026"
+        return shortened(low)
 
     def _draw_text_at_surface_pixels(self, text: str, point: PixelPosition) -> None:
         # FIXME: For later - we also need to send a bounding box... for clipping!

@@ -38,6 +38,7 @@ from uae.config.settings import (
 
 from fsuae.configrows import EJECT_ICON, FloppyRow, RowWindow, SettingRow, WideLabel
 from fsuae.configsidebar import find_image
+from fsuae.gui.settingsbox import BOX_RADIUS as SETTINGS_BOX_RADIUS
 from fsuae.gui.theme import (
     accent_foreground,
     flat_outline,
@@ -55,7 +56,8 @@ logger = logging.getLogger(__name__)
 
 GAP = 12
 CARD_PADDING = 12
-CARD_RADIUS = 2
+# As the boxes on the Settings window's Appearance page.
+CARD_RADIUS = SETTINGS_BOX_RADIUS
 # A dashed outline's dashes and the gaps between them (the outline that says a file can be dropped).
 # REVIEW: The design gives no dash length; these are close to a browser's 1 px dashed border.
 DASH = 4

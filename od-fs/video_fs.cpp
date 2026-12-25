@@ -2493,6 +2493,7 @@ void toggle_fullscreen(int monid, int mode)
 #include "fs/emu/layout.h"
 #include "fs/emu/video.h"
 #include "uae/fs.h"
+#include <vector>
 
 struct uae_fs_slice uae_fs_slice;
 
@@ -2520,6 +2521,73 @@ static int uae_fs_get_rows_per_line(struct AmigaMonitor *mon)
 		logged_rows_per_line = rows_per_line;
 	}
 	return rows_per_line;
+}
+
+// The monitor scaling mode's crop (fs/emu/layout.h): the knobs count hires pixels and lines from the
+// standard screen area, PAL's 640x512 and NTSC's 640x400, and a size step takes a pixel or line off
+// each side, so that the crop grows and shrinks about its centre. The crop is kept inside the frame
+// (a crop that would reach past an edge is moved in). The top's monitor knobs
+// (od-fs/Python/fsuae/monitorknobs.py) repeat the sizes.
+// The core draws a standard screen (DIWSTRT $2C81) at (76, 38) in PAL and (76, 48) in NTSC, on
+// every chipset, and the frame keeps the core's origin (measured, and checked by od-fs/tests/crop).
+#define UAE_FS_STANDARD_X 76
+#define UAE_FS_STANDARD_Y(ntsc) ((ntsc) ? 48 : 38)
+#define UAE_FS_STANDARD_W 640
+#define UAE_FS_STANDARD_H(ntsc) ((ntsc) ? 400 : 512)
+
+static void uae_fs_get_monitor_crop(const fsemu_video_frame_t *frame, bool ntsc,
+	const fsemu_layout_monitor_knobs_t *knobs, fsemu_rect_t *crop)
+{
+	const int standard_x = UAE_FS_STANDARD_X;
+	const int standard_y = UAE_FS_STANDARD_Y(ntsc);
+	const int standard_w = UAE_FS_STANDARD_W;
+	const int standard_h = UAE_FS_STANDARD_H(ntsc);
+	const int min_w = 64;
+	const int min_h = 48;
+	int w = SDL_clamp(standard_w - 2 * knobs->h_size, min_w, SDL_max(frame->width, min_w));
+	int h = SDL_clamp(standard_h - 2 * knobs->v_size, min_h, SDL_max(frame->height, min_h));
+	// Positive positions move the picture right and down, so the crop left and up.
+	int x = standard_x + (standard_w - w) / 2 - knobs->h_position;
+	int y = standard_y + (standard_h - h) / 2 - knobs->v_position;
+	crop->x = SDL_clamp(x, 0, SDL_max(frame->width - w, 0));
+	crop->y = SDL_clamp(y, 0, SDL_max(frame->height - h, 0));
+	crop->w = w;
+	crop->h = h;
+}
+
+// Merges uaegfx's hardware sprite into an RTG frame as the frame's patch (fs/emu/video.h): the
+// picture's pixels under the sprite with the sprite's opaque pens drawn over them, uploaded over
+// the picture before the frame is committed. video_memory itself is not changed, so nothing needs
+// to be restored, and the next frame (posted whole) overwrites where the sprite was.
+static void uae_fs_set_hardware_sprite_patch(fsemu_video_frame_t *frame)
+{
+	int x, y, width, height;
+	const uae_u8 *pens;
+	const uae_u32 *colours;
+	if (frame->depth != 32 ||
+		!picasso_get_hardware_sprite(&x, &y, &width, &height, &pens, &colours)) {
+		return;
+	}
+	SDL_Rect sprite = {x, y, width, height};
+	SDL_Rect picture = {0, 0, frame->width, frame->height};
+	SDL_Rect patch;
+	if (!SDL_GetRectIntersection(&sprite, &picture, &patch)) {
+		return;
+	}
+	static std::vector<uae_u32> pixels;
+	pixels.resize((size_t)patch.w * patch.h);
+	for (int row = 0; row < patch.h; row++) {
+		const uae_u32 *src =
+			(const uae_u32 *)(frame->buffer + (size_t)(patch.y + row) * frame->stride) + patch.x;
+		const uae_u8 *pen = pens + (size_t)(patch.y - y + row) * width + (patch.x - x);
+		uae_u32 *dst = pixels.data() + (size_t)row * patch.w;
+		for (int col = 0; col < patch.w; col++) {
+			// The colours are 0xAARRGGBB, which is BGRA in memory on little-endian hosts, as
+			// video_memory's RTG pixels are (RGBFB_B8G8R8A8).
+			dst[col] = pen[col] > 0 && pen[col] < 4 ? colours[pen[col]] : src[col];
+		}
+	}
+	fsemu_video_set_frame_patch(frame, &patch, pixels.data(), patch.w * 4);
 }
 
 bool uae_fsvideo_renderframe(int monid, int mode, bool immediate)
@@ -2712,18 +2780,14 @@ bool uae_fsvideo_renderframe(int monid, int mode, bool immediate)
 	if (currprefs.turbo_emulation) {
 		frame->flags |= FSEMU_FRAME_FLAG_TURBO;
 	}
-	// The fixed crops (below) at exactly 4:3: PAL's 692x540 at a PAR of 720/692 (1.0405, the
-	// real PAR is 1.0396), NTSC's 672x432 at 6/7 (the real PAR). Auto-crop has the same PAR, and
-	// RTG square pixels.
+	// The monitor scaling mode: the knobs' crop (below) at exactly 4:3, so PAL's default 692x540
+	// has a PAR of 720/692 (close to the real PAR) and NTSC's 672x432 6/7 (the real PAR).
+	// Auto-crop has the PAR of the knobs' crop, and RTG square pixels.
 	bool ntsc = (beamcon0 & BEAMCON0_PAL) == 0;
 	frame->rows_per_line = uae_fs_get_rows_per_line(mon);
-	if (mon->screen_is_picasso) {
-		frame->pixel_aspect_ratio = 1.0;
-	} else if (ntsc) {
-		frame->pixel_aspect_ratio = 6.0 / 7.0;
-	} else {
-		frame->pixel_aspect_ratio = 720.0 / 692.0;
-	}
+	// The core's buffer is hires and line-doubled; RTG screens are as they are.
+	frame->half_steps = !mon->screen_is_picasso;
+	frame->pixel_aspect_ratio = 1.0;
 	if (mon->screen_is_picasso) {
 		// RTG pixels are written to video_memory via D3D_locktexture (see gfx_lock_picasso2), a
 		// VIDEO_MEMORY_SIZE x VIDEO_MEMORY_SIZE buffer, so clamp to that (fsapp's textures grow with
@@ -2738,6 +2802,7 @@ bool uae_fsvideo_renderframe(int monid, int mode, bool immediate)
 		frame->limits.y = 0;
 		frame->limits.w = frame->width;
 		frame->limits.h = frame->height;
+		uae_fs_set_hardware_sprite_patch(frame);
 #if 0
 		frame->buffer = uae_fsvideo.picasso_framebuffer;
 		frame->stride =
@@ -2769,18 +2834,12 @@ bool uae_fsvideo_renderframe(int monid, int mode, bool immediate)
 		frame->width = avidinfo->outbuffer->outwidth;
 		frame->height = avidinfo->outbuffer->outheight;
 
-		// Compensate for (Win)UAE adding 2 pixels to the left and the right of the "Overscan"
-		// buffer (don't know why it's there), and make the "full frame" also compatible with
-		// older FS-UAE versions and viewport specifications.
-
+		// The frame keeps the core's origin, as WinUAE and Amiberry have it: a standard screen is at
+		// x 76 on every chipset. ECS and AGA frames are 756 wide where OCS frames are 752 (both
+		// with 2 black columns on the left); the wider frame is cut at the right, 2 columns of
+		// border and 2 black ones, so that every frame is 752 wide and the same.
 		if (frame->width == 756) {
-			// printf("width 756 - \"correcting\" to 752\n");
-			frame->buffer += 2 * 4; // Advance 2 pixels
-			frame->width = 752; // Stride is already correct
-
-			if (custom_x >= 2) {
-				custom_x -= 2;
-			}
+			frame->width = 752;
 		}
 		if (frame->height >= 574) {
 			// printf("height %d - \"correcting\" to 752\n", frame->height);
@@ -2860,32 +2919,47 @@ bool uae_fsvideo_renderframe(int monid, int mode, bool immediate)
 		// frame->limits.h = frame->height;
 
 
-		// The frame's crop policy, read once at its first slice.
-		if (fsemu_video_get_frame_crop_policy(frame->number) == FSEMU_LAYOUT_CROP_POLICY_AUTO) {
+		// The frame's crop policy and monitor knobs, read once at its first slice.
+		fsemu_layout_monitor_knobs_t knobs;
+		fsemu_video_get_frame_monitor_knobs(frame->number,
+			ntsc ? FSEMU_LAYOUT_VIDEO_STANDARD_NTSC : FSEMU_LAYOUT_VIDEO_STANDARD_PAL, &knobs);
+		fsemu_rect_t monitor_crop;
+		uae_fs_get_monitor_crop(frame, ntsc, &knobs, &monitor_crop);
+		frame->pixel_aspect_ratio = 4.0 / 3.0 * monitor_crop.h / monitor_crop.w;
+		// The area fit (fs/emu/layout.h), when a picture is set: the area is counted
+		// from the standard screen area, as the knobs are, and a standard without a picture gets
+		// the standard screen area at the knobs' pixel aspect ratio. The whole frame is uploaded,
+		// and fsemu decides the part shown from the window (fsemu_fit_area).
+		fsemu_layout_area_picture_t area_picture;
+		if (fsemu_video_get_frame_area_picture(frame->number,
+				ntsc ? FSEMU_LAYOUT_VIDEO_STANDARD_NTSC : FSEMU_LAYOUT_VIDEO_STANDARD_PAL,
+				&area_picture)) {
+			if (!area_picture.set) {
+				area_picture.x = 0;
+				area_picture.y = 0;
+				area_picture.w = UAE_FS_STANDARD_W;
+				area_picture.h = UAE_FS_STANDARD_H(ntsc);
+				area_picture.pixel_aspect_ratio = 0.0;
+			}
+			if (area_picture.pixel_aspect_ratio > 0.0) {
+				frame->pixel_aspect_ratio = area_picture.pixel_aspect_ratio;
+			}
+			frame->area_fit = true;
+			frame->area.x = UAE_FS_STANDARD_X + area_picture.x;
+			frame->area.y = UAE_FS_STANDARD_Y(ntsc) + area_picture.y;
+			frame->area.w = area_picture.w;
+			frame->area.h = area_picture.h;
+			frame->limits.x = 0;
+			frame->limits.y = 0;
+			frame->limits.w = frame->width;
+			frame->limits.h = frame->height;
+		} else if (fsemu_video_get_frame_crop_policy(frame->number) == FSEMU_LAYOUT_CROP_POLICY_AUTO) {
 			frame->limits.x = custom_x;
 			frame->limits.y = custom_y;
 			frame->limits.w = custom_w;
 			frame->limits.h = custom_h;
 		} else {
-
-			int center_x = 74 + 640 / 2;
-			int center_y;
-
-			if (ntsc) {
-				center_y = 46 + 400 / 2;
-
-				// At (58, 30): 4:3 at NTSC's PAR, and 432 lines scale 2.5x to 1080.
-				frame->limits.w = 672;
-				frame->limits.h = 432;
-			} else {
-				center_y = 36 + 512 / 2;
-
-				frame->limits.w = 692;
-				frame->limits.h = 540;
-			}
-
-			frame->limits.x = center_x - frame->limits.w / 2;
-			frame->limits.y = center_y - frame->limits.h / 2;
+			frame->limits = monitor_crop;
 		}
 	}
 

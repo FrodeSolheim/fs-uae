@@ -1,29 +1,29 @@
 # Emulation API
 
-The emulation API is the Python API of a plugin's emulation half: handlers called at the end of every emulated frame, on the emulation thread, that read the emulated Amiga's memory and rumble game controllers. It is the part of FS-UAE's [plugin API](Plugin%20API.md) for the emulation interpreter, the one a plugin's emulation half runs in; a plugin's UI half runs in the main interpreter, with other parts, such as the [surface API](Surface%20API.md). A plugin gets it from the plugin object its emulation half's `setup` is given: `plugin.emulation_api(1)`. Its version 1, the module `fsuae_plugin.emulation.v1`, is **provisional**: it may still change until it is declared stable.
+The emulation API is the Python API of a plugin's emulation half: handlers called at the end of every emulated frame, on the emulation thread, that read the emulated Amiga's memory and rumble game controllers. It is the part of FS-UAE's [plugin API](Plugin%20API.md) for the emulation interpreter, the one a plugin's emulation half runs in; a plugin's UI half runs in the main interpreter, with other parts, such as the [surface API](Surface%20API.md). A plugin gets it from the plugin object its emulation half's `setup` is given: `plugin.emulation_api(1)`. Its version 1, the module `fsuae.api.emulation.v1`, is **provisional**: it may still change until it is declared stable.
 
-Paths on this page are relative to `od-fs`. The docstrings in `Python/fsuae_plugin` are the reference for each call. How plugins are found and loaded is in [Plugin API](Plugin%20API.md).
+Paths on this page are relative to `od-fs`. The docstrings in `Python/fsuae.api.plugin` are the reference for each call. How plugins are found and loaded is in [Plugin API](Plugin%20API.md).
 
 ## What is public
 
-- **The plugin API's core**, `fsuae_plugin`: `EmulationPlugin`, the plugin object an emulation half's `setup(plugin)` is given, with the plugin's `name`, `folder` and `version` (from `Plugin.ini`) and `emulation_api(version)`. The core changes only by addition.
-- **Version 1 of the emulation API**, `fsuae_plugin.emulation.v1`, what its `__all__` exports: the interfaces FS-UAE implements, `EmulationAPI`, `Memory`, `Input` and `Registration` (`typing.Protocol`s), the values `Frame` and `Region`, `FrameHandler`, and the exception `UnreadableAddress`.
+- **The plugin API's core**, `fsuae.api.plugin`: `EmulationPlugin`, the plugin object an emulation half's `setup(plugin)` is given, with the plugin's `name`, `folder` and `version` (from `Plugin.ini`) and `emulation_api(version)`. The core changes only by addition.
+- **Version 1 of the emulation API**, `fsuae.api.emulation.v1`, what its `__all__` exports: the interfaces FS-UAE implements, `EmulationAPI`, `Memory`, `Input` and `Registration` (`typing.Protocol`s), the values `Frame` and `Region`, `FrameHandler`, and the exception `UnreadableAddress`.
 
-Both import in plain Python, without FS-UAE, so a plugin's logic can be tested outside FS-UAE with the real types and fakes of the interfaces (as `tests/plugins/test_rumble.py` tests the Rumble plugin's). The rest is private and may change in any release: `fsuae_plugin._host`, which implements the interfaces, loads the plugins and calls their handlers, `fsuae_plugin._discovery`, and the `_fsuae_plugin` extension module under them.
+Both import in plain Python, without FS-UAE, so a plugin's logic can be tested outside FS-UAE with the real types and fakes of the interfaces (as `tests/plugins/test_rumble.py` tests the Rumble plugin's). The rest is private and may change in any release: `fsuae.api.plugin._host`, which implements the interfaces, loads the plugins and calls their handlers, `fsuae.api.plugin._discovery`, and the `_fsuae_plugin` extension module under them.
 
 ## The emulation interpreter
 
 The emulation halves run in an interpreter of their own, a subinterpreter with its own GIL (PEP 684), on the emulation thread. The emulation thread never waits for the GIL that the UI thread holds while it runs UI frames, so a slow UI frame does not make an emulated frame late, and a plugin cannot hold up the UI.
 
 - **Its lifetime is the session's.** FS-UAE creates it at the first frame boundary of an emulation session, when a plugin chosen to run has an emulation half (the plugins are chosen once a run, at FS-UAE's start-up; see [Plugin API](Plugin%20API.md)), loads the plugins, and calls each plugin's `setup`; if none of them loads, it ends it again, and nothing runs in later frames. It ends the interpreter when the session ends, so each session starts with fresh plugin state. Creating it takes some tens of milliseconds, once.
-- **What a plugin can import:** the standard library, `fsuae_plugin`, its own package, and extension modules that support an interpreter with its own GIL (multi-phase initialisation, `Py_MOD_PER_INTERPRETER_GIL_SUPPORTED`). FS-UAE's other modules cannot be imported there, by design: the emulation API is the only way into FS-UAE.
+- **What a plugin can import:** the standard library, `fsuae.api.plugin`, its own package, and extension modules that support an interpreter with its own GIL (multi-phase initialisation, `Py_MOD_PER_INTERPRETER_GIL_SUPPORTED`). FS-UAE's other modules cannot be imported there, by design: the emulation API is the only way into FS-UAE.
 - **No threads:** the interpreter is created without threads, so starting one raises `RuntimeError` (a thread waiting for work would keep the session from ending). The API's functions work only in `setup` and in the handlers, on the emulation thread; elsewhere they raise `RuntimeError`.
 
 ## Setup and frame handlers
 
 ```python
-from fsuae_plugin import EmulationPlugin
-from fsuae_plugin.emulation.v1 import Frame
+from fsuae.api.plugin import EmulationPlugin
+from fsuae.api.emulation.v1 import Frame
 
 
 def setup(plugin: EmulationPlugin) -> None:
@@ -70,8 +70,8 @@ A plugin whose `setup` raises is not loaded; one whose handler raises is logged 
 The Rumble plugin in `Plugins/Rumble` rumbles the controller in the joystick port at events in a game. A smaller one, which rumbles when a byte that a game counts down (lives, energy) goes down:
 
 ```python
-from fsuae_plugin import EmulationPlugin
-from fsuae_plugin.emulation.v1 import Frame
+from fsuae.api.plugin import EmulationPlugin
+from fsuae.api.emulation.v1 import Frame
 
 COUNTER = 0x1000  # where the game keeps the count: an example
 PORT = 1  # the joystick port
@@ -101,9 +101,9 @@ Version 1 is provisional, so none of this applies yet. Once declared stable, the
 
 | Topic | File |
 |---|---|
-| The plugin object (`EmulationPlugin`) | `Python/fsuae_plugin/__init__.py` |
-| The emulation API's version 1 | `Python/fsuae_plugin/emulation/v1.py` |
-| Its implementation, and calling the handlers | `Python/fsuae_plugin/_host.py` |
+| The plugin object (`EmulationPlugin`) | `Python/fsuae/api/plugin/__init__.py` |
+| The emulation API's version 1 | `Python/fsuae/api/emulation/v1.py` |
+| Its implementation, and calling the handlers | `Python/fsuae/api/plugin/_host.py` |
 | The emulation interpreter, the frame hook and the `_fsuae_plugin` module | `fs/uae/pythonplugins.cpp`, called from `uae_fs_end_frame` in `bridge.cpp` |
 | `Frame.restored` | `uae_fs_on_state_restored` in `bridge.cpp`, from `savestate_restore_finish` (`savestate.cpp`) |
 | Rumble on the main thread | `fs/emu/input.h` (`fsemu_input_rumble_port`) |

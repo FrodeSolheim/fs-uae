@@ -71,7 +71,7 @@ extern "C" {
 #define FSAPP_NAVIGATION_KEY_END 0x4000004du
 #define FSAPP_NAVIGATION_KEY_APPLICATION 0x40000065u
 
-// The navigation values, also Python's fsapp.surfaceapi.v1.Navigation (generated from this enum by
+// The navigation values, also Python's fsapp.api.surface.v1.Navigation (generated from this enum by
 // od-fs/tools/gen_surface_enums.py: keep one value per line).
 typedef enum fsapp_navigation_value {
     FSAPP_NAVIGATION_UP = 1,

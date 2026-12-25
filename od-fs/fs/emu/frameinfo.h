@@ -55,6 +55,10 @@ typedef struct {
     int64_t deadline_ns;
     int64_t slot_margin_ns;
 
+    // When the frame is planned to be swapped while the emulation keeps time on its own
+    // (fs/emu/freerun.h), 0 for as soon as it is ready. Written at the frame's start.
+    int64_t planned_swap_ns;
+
     // When the frame's last slice (the whole picture) was posted (written on the emulation thread,
     // before the push that hands it over), and frame ready: when the drawing side had taken it in
     // and committed it (written there).

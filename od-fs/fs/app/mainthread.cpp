@@ -9,6 +9,11 @@
 
 #include <SDL3/SDL_opengl.h>
 
+#ifndef _WIN32
+#include <pthread.h>
+#include <signal.h>
+#endif
+
 #include <utility>
 #include <vector>
 
@@ -168,6 +173,8 @@ static struct {
     // FSAPP_SIMULATED_DISPLAY_LEAD_US), or 0 when it was not held, and the tick itself.
     int64_t simulated_vertical_blank_ns;
     int64_t simulated_tick_ns;
+    // The last tick a swap was held for (0 for none).
+    int64_t last_simulated_tick_ns;
     // The last record taken in (for the UI frame lag): the swap of the frame that took it in, and
     // when that frame's UI upload started; swap number 0 when none has been.
     int64_t ui_frame_swap_number;
@@ -819,7 +826,7 @@ static void frame_update_display(void)
             refresh_rate_hz, refresh_rate_known ? "" : " (not known, assumed)",
             every_swap_waits ? "yes" : "no");
     for (fsapp_mainthread_display_hook_t hook : hooks.display) {
-        hook(refresh_rate_hz, every_swap_waits);
+        hook(refresh_rate_hz, refresh_rate_known, every_swap_waits);
     }
 }
 
@@ -1360,7 +1367,8 @@ static void frame_rendering_finished(fsapp_frame_record_t *record)
     // This glFinish() stays, for two reasons: its return is the frame's rendering finished in the
     // record, and the slot margin (how long before the swap deadline rendering must start) will
     // adapt from it. Without it the time rendering takes would be hidden in the swap. (No fence
-    // instead until there is a render thread.)
+    // instead until there is a render thread.) On macOS it can also have a wait for the window
+    // compositor in it (od-fs/Docs/Development/macOS rendering notes.md).
     glFinish();
     int64_t now_ns = (int64_t)SDL_GetTicksNS();
     // The swap about to be made gets the next swap number (frame_swap).
@@ -1369,6 +1377,25 @@ static void frame_rendering_finished(fsapp_frame_record_t *record)
         now_ns = fsapp_time_wait_until_ns(now_ns + delay_ns);
     }
     record->rendering_finished_ns = now_ns;
+}
+
+// Waits until the pacer wants the frame swapped (fs/app/pacer.h).
+static void frame_wait_for_planned_swap(void)
+{
+    const fsapp_snapshot_pacer_t *pacer = &drawing.taken.snapshot.pacer;
+    if (!pacer->set || pacer->pacer.get_swap_time_ns == NULL) {
+        return;
+    }
+    int64_t swap_ns = pacer->pacer.get_swap_time_ns();
+    int64_t now_ns = (int64_t)SDL_GetTicksNS();
+    if (swap_ns <= now_ns) {
+        return;
+    }
+    int64_t waited_ns = fsapp_time_wait_until_ns(swap_ns);
+    if (FS_IsTraceEnabled()) {
+        FS_AddTraceSpan("planned swap wait", now_ns, waited_ns, FS_TRACE_NO_FRAME,
+                        FS_TRACE_NO_VALUE, 0);
+    }
 }
 
 // Applies the swap interval, then swaps, and fills in the swap in the frame's record. With the
@@ -1393,6 +1420,17 @@ static void frame_swap(fsapp_frame_record_t *record)
         int64_t lead_ns = fsapp_testaids_get_simulated_lead_ns();
         int64_t tick_ns =
             fsapp_testaids_get_next_simulated_tick_ns((int64_t)SDL_GetTicksNS() + lead_ns);
+        // A swap interval above 1 waits for a tick that many after the last one waited for (or
+        // twice as many, and so on), as SDL's cocoa driver does.
+        double period_ns =
+            (double)SDL_NS_PER_SECOND / fsapp_testaids_get_simulated_refresh_rate_hz();
+        while (drawing.last_simulated_tick_ns != 0 &&
+               SDL_lround((double)(tick_ns - drawing.last_simulated_tick_ns) / period_ns) %
+                       swap_interval !=
+                   0) {
+            tick_ns = fsapp_testaids_get_next_simulated_tick_ns(tick_ns);
+        }
+        drawing.last_simulated_tick_ns = tick_ns;
         // A late swap returns after the tick, and its host vertical blank is taken then, as when
         // it is observed from the swap's return.
         int64_t returns_ns = tick_ns - lead_ns + fsapp_testaids_get_simulated_late_swap_ns(tick_ns);
@@ -1472,6 +1510,10 @@ static void frame_presented(fsapp_frame_record_t *record)
 {
     record->display_refresh_count = fsapp_presentation_take_display_refreshes(
         record->display_refreshes, FSAPP_FRAME_MAX_DISPLAY_REFRESHES);
+    if (record->display_refresh_count == 0) {
+        record->display_refresh_count = fsapp_testaids_take_simulated_refreshes(
+            record->swap_ns, record->display_refreshes, FSAPP_FRAME_MAX_DISPLAY_REFRESHES);
+    }
     if (fsapp_testaids_get_simulated_lead_ns() != 0) {
         record->presented_count =
             fsapp_testaids_take_simulated_presentation(
@@ -1606,14 +1648,18 @@ static void trace_frame_record(const fsapp_frame_record_t *record, int64_t drawi
         FS_TraceValue waiting = {"swaps", record->presentation_waiting};
         FS_AddTraceCounter("swaps waiting for presentation", record->swap_ns, &waiting, 1);
     }
-    // The display's refreshes reported since the frame before, at their times, with the period
-    // and how long after the refresh the windowing system expected a frame drawn then to be shown.
+    // The display's refreshes reported since the frame before, at their times, with the period, how
+    // long after the refresh the windowing system called about it, and when it expected a frame
+    // drawn then to be shown.
     for (int i = 0; i < record->display_refresh_count; i++) {
         const fsapp_frame_display_refresh_t *refresh = &record->display_refreshes[i];
-        FS_TraceValue values[2];
+        FS_TraceValue values[3];
         int count = 0;
         if (refresh->period_ns > 0) {
             values[count++] = {"period_us", refresh->period_ns};
+        }
+        if (refresh->called_ns != 0) {
+            values[count++] = {"called_after_us", refresh->called_ns - refresh->refresh_ns};
         }
         if (refresh->output_ns != 0) {
             values[count++] = {"output_after_us", refresh->output_ns - refresh->refresh_ns};
@@ -1697,6 +1743,10 @@ static void fsapp_mainthread_draw_frame(void)
 
     record.phase_ns[FSAPP_FRAME_PHASE_RENDERING_FINISHED] = (int64_t)SDL_GetTicksNS();
     frame_rendering_finished(&record);
+
+    // The pacer's planned swap.
+
+    frame_wait_for_planned_swap();
 
     // The swap.
 
@@ -1880,11 +1930,56 @@ static void trace_host_window_pass(int64_t events_ns, int64_t frame_work_ns, boo
                     FS_TRACE_NO_FRAME, FS_TRACE_NO_VALUE, 0);
 }
 
+#ifndef _WIN32
+// WORKAROUND for macOS: unblocks SIGINT (Ctrl+C) and SIGTERM (kill) in the main thread, where
+// other threads' longjmp calls can have blocked them, so that they still quit FS-UAE.
+//
+// SDL's handler turns the two signals into a quit event. Only the main thread can take them: SDL
+// blocks them in every thread it starts (SDL_SYS_SetupThread: also SIGHUP, SIGQUIT, SIGPIPE,
+// SIGALRM, SIGWINCH, SIGVTALRM and SIGPROF), and the system's threads block them too. Each thread
+// has a signal mask of its own, but on macOS:
+//
+// - setjmp saves the calling thread's mask, and longjmp restores it with sigprocmask (libplatform,
+//   setjmp.s; on Linux they leave the mask alone), and
+// - sigprocmask sets the mask of all the process's threads, not only the caller's (xnu,
+//   bsd/kern/kern_sig.c, set_procsigmask; pthread_sigmask sets only the caller's).
+//
+// So any longjmp in a thread SDL started (the UI, emulation and render threads) gives the main
+// thread that thread's mask, and Ctrl+C and kill then reach no thread and do nothing. It is normal
+// for libraries to do so: plutovg (the icons) and FreeType start a shape over in smaller pieces
+// with longjmp when their buffer is full, as happens with the workspace's icons at display scale
+// 2, libpng reports errors with it, and emulator plugins end a run with it (DOSBox, VICE, Hatari).
+// We cannot keep them all from it (_setjmp and _longjmp leave the mask alone, but most of the calls
+// are not in our code), so the main loop undoes it, in each pass. A signal that came meanwhile is
+// pending, and is taken when it is unblocked here.
+static void unblock_quit_signals(void)
+{
+    sigset_t quit_signals, before;
+    sigemptyset(&quit_signals);
+    sigaddset(&quit_signals, SIGINT);
+    sigaddset(&quit_signals, SIGTERM);
+    // pthread_sigmask, not sigprocmask: only for this thread (see above).
+    if (pthread_sigmask(SIG_UNBLOCK, &quit_signals, &before) != 0) {
+        return;
+    }
+    static bool logged = false;
+    if (!logged && (sigismember(&before, SIGINT) || sigismember(&before, SIGTERM))) {
+        logged = true;
+        SDL_Log("SIGINT or SIGTERM was blocked in the main thread, and is unblocked again (logged "
+                "once)");
+    }
+}
+#endif
+
 static void fsapp_mainthread_frame(void)
 {
     // The host window side.
 
     FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE();
+
+#ifndef _WIN32
+    unblock_quit_signals();
+#endif
 
     // The events.
 

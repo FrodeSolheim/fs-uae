@@ -18,9 +18,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from fsapp.surfaceapi import automation
-from fsapp.surfaceapi.v1 import Font as LoadedFont
-from fsapp.surfaceapi.v1 import LineCap, Role
+from fsapp.api.surface import automation
+from fsapp.api.surface.v1 import Font as LoadedFont
+from fsapp.api.surface.v1 import LineCap, Role
 from fsapp.timerservice import Timer, TimerService
 from fsgui.borderlesswindow import BorderlessWindow
 from fsgui.drawingcontext import DrawingContext

@@ -31,16 +31,26 @@ static struct {
     int video_height;
     // The source's pixel aspect ratio (a pixel's width divided by its height; 0: square).
     double pixel_aspect_ratio;
+    bool half_steps;
     int stretch_mode;
     // Atomic, as fsemu_layout_fit_picture reads it on any thread.
     SDL_AtomicInt zoom_mode;
     // The picture policies (fsemu_layout_crop_policy_t, fsemu_layout_fit_policy_t,
-    // fsemu_layout_filter_t), set from any thread (fsemu's shortcuts: Mod+S, Mod+K) and read by
-    // the emulation thread (the crop) and the drawing side (the fit and the filter), so they are
+    // fsemu_layout_filter_t), set from any thread (fsemu's shortcuts: Mod+S, Mod+Z, Mod+I) and read
+    // by the emulation thread (the crop) and the drawing side (the fit and the filter), so they are
     // atomic.
     SDL_AtomicInt crop_policy;
     SDL_AtomicInt fit_policy;
     SDL_AtomicInt filter;
+    // The monitor knobs (fsemu_layout_monitor_knobs_t): the positions, each standard's sizes and
+    // the standard the shortcuts change, set from any thread and read by the emulation thread.
+    SDL_AtomicInt monitor_h_position;
+    SDL_AtomicInt monitor_v_position;
+    SDL_AtomicInt monitor_h_size[FSEMU_LAYOUT_VIDEO_STANDARD_COUNT];
+    SDL_AtomicInt monitor_v_size[FSEMU_LAYOUT_VIDEO_STANDARD_COUNT];
+    SDL_AtomicInt monitor_standard;
+    // The area fit's integer scaling (fsemu_layout_get_integer_scaling).
+    SDL_AtomicInt integer_scaling;
     // FIXME: Not currently used
     int client_margins[4];
     // The emulation surface's rectangle in the host window (pixels).
@@ -67,10 +77,20 @@ static void fsemu_layout_read_options(void)
     }
 }
 
+// The area fit's pictures (fsemu_layout_set_area_pictures), set from any thread (the UI thread)
+// and read by the emulation thread, under the lock.
+static struct {
+    SDL_SpinLock lock;
+    fsemu_layout_area_picture_t pictures[FSEMU_LAYOUT_VIDEO_STANDARD_COUNT];
+} fsemu_layout_area;
+
 void fsemu_layout_init(void)
 {
     fsemu_return_if_already_initialized();
 
+    SDL_SetAtomicInt(&fsemu_layout.integer_scaling, 1);
+
+    fsemu_layout_set_filter(FSEMU_LAYOUT_FILTER_SHARP);
     // Default to zoom mode 1 for now
     SDL_SetAtomicInt(&fsemu_layout.zoom_mode, 1);
     fsemu_layout_read_options();
@@ -170,6 +190,11 @@ void fsemu_layout_set_pixel_aspect_ratio(double pixel_aspect_ratio)
     fsemu_layout.pixel_aspect_ratio = pixel_aspect_ratio;
 }
 
+void fsemu_layout_set_half_steps(bool half_steps)
+{
+    fsemu_layout.half_steps = half_steps;
+}
+
 fsemu_layout_crop_policy_t fsemu_layout_get_crop_policy(void)
 {
     return (fsemu_layout_crop_policy_t)SDL_GetAtomicInt(&fsemu_layout.crop_policy);
@@ -198,6 +223,81 @@ fsemu_layout_filter_t fsemu_layout_get_filter(void)
 void fsemu_layout_set_filter(fsemu_layout_filter_t filter)
 {
     SDL_SetAtomicInt(&fsemu_layout.filter, filter);
+}
+
+static int fsemu_layout_clamp_monitor_knob(int value)
+{
+    return SDL_clamp(value, FSEMU_LAYOUT_MONITOR_KNOB_MIN, FSEMU_LAYOUT_MONITOR_KNOB_MAX);
+}
+
+static int fsemu_layout_monitor_standard_index(fsemu_layout_video_standard_t standard)
+{
+    return standard == FSEMU_LAYOUT_VIDEO_STANDARD_NTSC ? FSEMU_LAYOUT_VIDEO_STANDARD_NTSC
+                                                        : FSEMU_LAYOUT_VIDEO_STANDARD_PAL;
+}
+
+void fsemu_layout_get_monitor_knobs(fsemu_layout_video_standard_t standard,
+                                    fsemu_layout_monitor_knobs_t *knobs)
+{
+    int index = fsemu_layout_monitor_standard_index(standard);
+    knobs->h_position = SDL_GetAtomicInt(&fsemu_layout.monitor_h_position);
+    knobs->v_position = SDL_GetAtomicInt(&fsemu_layout.monitor_v_position);
+    knobs->h_size = SDL_GetAtomicInt(&fsemu_layout.monitor_h_size[index]);
+    knobs->v_size = SDL_GetAtomicInt(&fsemu_layout.monitor_v_size[index]);
+}
+
+void fsemu_layout_set_monitor_position(int h_position, int v_position)
+{
+    SDL_SetAtomicInt(&fsemu_layout.monitor_h_position, fsemu_layout_clamp_monitor_knob(h_position));
+    SDL_SetAtomicInt(&fsemu_layout.monitor_v_position, fsemu_layout_clamp_monitor_knob(v_position));
+}
+
+void fsemu_layout_set_monitor_size(fsemu_layout_video_standard_t standard, int h_size, int v_size)
+{
+    int index = fsemu_layout_monitor_standard_index(standard);
+    SDL_SetAtomicInt(&fsemu_layout.monitor_h_size[index], fsemu_layout_clamp_monitor_knob(h_size));
+    SDL_SetAtomicInt(&fsemu_layout.monitor_v_size[index], fsemu_layout_clamp_monitor_knob(v_size));
+}
+
+fsemu_layout_video_standard_t fsemu_layout_get_monitor_standard(void)
+{
+    return (fsemu_layout_video_standard_t)SDL_GetAtomicInt(&fsemu_layout.monitor_standard);
+}
+
+void fsemu_layout_set_monitor_standard(fsemu_layout_video_standard_t standard)
+{
+    SDL_SetAtomicInt(&fsemu_layout.monitor_standard, fsemu_layout_monitor_standard_index(standard));
+}
+
+void fsemu_layout_set_area_pictures(const fsemu_layout_area_picture_t *pal,
+                                    const fsemu_layout_area_picture_t *ntsc)
+{
+    fsemu_layout_area_picture_t none = {};
+    SDL_LockSpinlock(&fsemu_layout_area.lock);
+    fsemu_layout_area.pictures[FSEMU_LAYOUT_VIDEO_STANDARD_PAL] = pal ? *pal : none;
+    fsemu_layout_area.pictures[FSEMU_LAYOUT_VIDEO_STANDARD_NTSC] = ntsc ? *ntsc : none;
+    SDL_UnlockSpinlock(&fsemu_layout_area.lock);
+}
+
+bool fsemu_layout_get_area_picture(fsemu_layout_video_standard_t standard,
+                                   fsemu_layout_area_picture_t *picture)
+{
+    SDL_LockSpinlock(&fsemu_layout_area.lock);
+    *picture = fsemu_layout_area.pictures[fsemu_layout_monitor_standard_index(standard)];
+    bool on = fsemu_layout_area.pictures[FSEMU_LAYOUT_VIDEO_STANDARD_PAL].set ||
+              fsemu_layout_area.pictures[FSEMU_LAYOUT_VIDEO_STANDARD_NTSC].set;
+    SDL_UnlockSpinlock(&fsemu_layout_area.lock);
+    return on;
+}
+
+bool fsemu_layout_get_integer_scaling(void)
+{
+    return SDL_GetAtomicInt(&fsemu_layout.integer_scaling) != 0;
+}
+
+void fsemu_layout_set_integer_scaling(bool integer_scaling)
+{
+    SDL_SetAtomicInt(&fsemu_layout.integer_scaling, integer_scaling ? 1 : 0);
 }
 
 void fsemu_layout_set_client_area(const fsemu_rect_t *rect)
@@ -327,7 +427,7 @@ static void dst_rect_from_dst_crop(fsemu_rect_t *src_rect, fsemu_rect_t *src_cro
 }
 
 void fsemu_layout_fit_picture(const fsemu_rect_t *area, int source_width, int source_height,
-                              double pixel_aspect_ratio, fsemu_rect_t *picture)
+                              double pixel_aspect_ratio, bool half_steps, fsemu_rect_t *picture)
 {
     // Read once, so that the whole layout follows one mode when another thread changes it.
     int zoom_mode = fsemu_layout_zoom_mode();
@@ -362,6 +462,9 @@ void fsemu_layout_fit_picture(const fsemu_rect_t *area, int source_width, int so
 
     fsemu_fit_policy_t policy;
     switch (fsemu_layout_get_fit_policy()) {
+    case FSEMU_LAYOUT_FIT_POLICY_LINES:
+        policy = FSEMU_FIT_POLICY_LINES;
+        break;
     case FSEMU_LAYOUT_FIT_POLICY_INTEGER:
         policy = FSEMU_FIT_POLICY_INTEGER;
         break;
@@ -374,7 +477,8 @@ void fsemu_layout_fit_picture(const fsemu_rect_t *area, int source_width, int so
     }
     fsemu_fit_rect_t fit_area = {video_area.x, video_area.y, video_area.w, video_area.h};
     fsemu_fit_rect_t fitted;
-    fsemu_fit_picture(&fit_area, fit_width, fit_height, pixel_aspect_ratio, policy, &fitted);
+    fsemu_fit_picture(&fit_area, fit_width, fit_height, pixel_aspect_ratio, half_steps, policy,
+                      &fitted);
     picture->x = fitted.x;
     picture->y = fitted.y;
     picture->w = fitted.w;
@@ -405,7 +509,8 @@ void fsemu_layout_fit_picture(const fsemu_rect_t *area, int source_width, int so
 void fsemu_layout_video_rect(fsemu_rect_t *rect)
 {
     fsemu_layout_fit_picture(&fsemu_layout.client_area, fsemu_layout.video_width,
-                             fsemu_layout.video_height, fsemu_layout.pixel_aspect_ratio, rect);
+                             fsemu_layout.video_height, fsemu_layout.pixel_aspect_ratio,
+                             fsemu_layout.half_steps, rect);
 }
 
 int fsemu_scale_mode(void)

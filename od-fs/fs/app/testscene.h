@@ -38,9 +38,9 @@
  *         raise                          raised when created (in the order of the file)
  *       Without any, it is a top-level in the normal band, so the surfaces are stacked in the order
  *       of the file, later ones in front.
- *   emulation <x> <y> <w> <h> [<stacking>...] [linear|nearest] [rgb565] [filled-while-empty]
+ *   emulation <x> <y> <w> <h> [<stacking>...] [linear|nearest|sharp] [rgb565] [filled-while-empty]
  *       The emulation surface, at its place in the stacking order: a surface with streamed
- *       content in BGRA (or RGB565 with rgb565), drawn with linear (the default) or nearest
+ *       content in BGRA (or RGB565 with rgb565), drawn with linear (the default), nearest or sharp
  *       filtering, with no content until a frame line commits one, so until then nothing is drawn
  *       for it, or with filled-while-empty its whole rectangle shows the fill colour. At most one.
  *   adornment <surface index|all> <x> <y> <w> <h> <r> <g> <b> <a> [translucent] [behind]

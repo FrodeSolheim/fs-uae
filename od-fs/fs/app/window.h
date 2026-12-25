@@ -41,6 +41,9 @@ struct fsapp_window {
     SDL_SpinLock background_dots_lock;
     const char *title;
     bool fullscreen;
+    // The desktop's own title bar and borders (the window_decorations setting "native") instead of
+    // a borderless window with FS-UAE's, drawn by the UI and dragged and resized by the hit test.
+    bool native_decorations;
     // bool mousegrab;
     bool relative_mouse;
 };

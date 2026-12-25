@@ -90,9 +90,12 @@
  *
  * The input grab has a wanted state, which the user turns on (the click on the Amiga), off (the
  * middle button, while the grab is applied) or toggles (Mod+G, which does nothing while the key
- * target is a surface other than the emulation surface), and an applied state
+ * target is a surface other than the emulation surface), which the program asks for
+ * (fsapp_input_request_grab, ignored while the host window does not have the focus), and which
+ * the host window losing the focus (Alt-Tab) turns off, and an applied state
  * (relative mouse mode, which the program sets): applied only while wanted and the emulation
- * surface is the key target. Turning it on focuses the emulation surface's tree.
+ * surface is the key target. Turning it on focuses the emulation surface's tree. The program lets
+ * go of it, applied or suspended, with fsapp_input_release_grab (_fsapp.release_input_grab).
  *
  * The host window's configure (fs/app/pixels.h) is sent by the host window side
  * (fsapp_input_send_configure) and delivered in the UI frame, before the other surface events, to
@@ -172,6 +175,14 @@ const void *fsapp_input_find_drop_target(float x, float y, float *relative_x, fl
 // Toggles the input grab (Mod+G), as described at the top.
 void fsapp_input_toggle_grab(void);
 
+// Lets go of the input grab, applied or suspended, on the main thread, soon. Any thread.
+void fsapp_input_release_grab(void);
+
+// Asks for the input grab (the automatic grab at a session's start), on the main thread, soon (at
+// once on it): wanted, and applied when the emulation surface is the key target, else suspended.
+// Ignored while the host window does not have the focus. Any thread.
+void fsapp_input_request_grab(void);
+
 // Whether the user wants the input grab (it may be suspended). Any thread. When it changes, fsapp
 // pushes the app event FSAPP_MOUSE_GRAB, with intdata 1 when wanted and 0 when not
 // (fs/app/events.h).
@@ -179,6 +190,11 @@ bool fsapp_input_is_grab_wanted(void);
 
 // Whether the input grab is applied: the program sets relative mouse mode to it.
 bool fsapp_input_is_grab_applied(void);
+
+// Whether the emulation has the input: the input grab is applied, or the emulation surface is the
+// key target. When it changes, routing calls fsapp_main_on_emulation_input_changed (full keyboard
+// emulation applies only meanwhile). Host window side.
+bool fsapp_input_has_emulation_input(void);
 
 // The pointer's last position in pixels, from the events (real and synthetic; routing keeps it),
 // not from SDL's mouse state, which synthetic input does not change. Returns false when the pointer

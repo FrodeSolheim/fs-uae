@@ -31,6 +31,8 @@ struct fsapp_routing {
     const void *key_target = nullptr;
     bool grab_wanted = false;
     bool grab_applied = false;
+    // Whether the host window has the focus (from its focus events; without until the first).
+    bool window_focused = false;
     std::vector<held_press> held;
     const void *pointer_focus = nullptr;
     // Whether the pointer is in the host window (known from an event with a position), and its
@@ -435,6 +437,24 @@ void fsapp_routing_handle_event(fsapp_routing_t *routing, const fsapp_routing_in
         break;
     case FSAPP_ROUTING_GRAB_TOGGLE:
         toggle_grab(routing, input);
+        break;
+    case FSAPP_ROUTING_GRAB_RELEASE:
+        routing->grab_wanted = false;
+        apply_grab(routing, input);
+        break;
+    case FSAPP_ROUTING_GRAB_REQUEST:
+        if (routing->window_focused) {
+            routing->grab_wanted = true;
+            apply_grab(routing, input);
+        }
+        break;
+    case FSAPP_ROUTING_WINDOW_FOCUS_GAINED:
+        routing->window_focused = true;
+        break;
+    case FSAPP_ROUTING_WINDOW_FOCUS_LOST:
+        routing->window_focused = false;
+        routing->grab_wanted = false;
+        apply_grab(routing, input);
         break;
     case FSAPP_ROUTING_KEY:
         if (event->shortcut) {

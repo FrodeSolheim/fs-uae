@@ -541,6 +541,34 @@ static void fsemu_sdlinput_add_gamepad_mappings(void)
     fsemu_sdlinput_add_database_gamepad_mappings();
 }
 
+bool fsemu_sdlinput_get_default_controllers_in_background(void)
+{
+    // SDL_GetHint gives the value set instead, once there is one. Read as SDL reads a boolean hint.
+    const char *value = SDL_getenv(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
+    return value != NULL && value[0] != '\0' && value[0] != '0' &&
+           SDL_strcasecmp(value, "false") != 0;
+}
+
+void fsemu_sdlinput_set_controllers_in_background(fsemu_sdlinput_background_t in_background)
+{
+    // SDL watches the hint, and checks it for each event. With it off, SDL still sends the releases
+    // of what is held when the focus is lost, so nothing stays pressed.
+    const char *name = SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS;
+    if (in_background == FSEMU_SDLINPUT_BACKGROUND_DEFAULT) {
+        // Back to the environment variable's value. Fails when the hint was never set, which is
+        // the default already.
+        SDL_ResetHint(name);
+    } else {
+        const char *value = in_background == FSEMU_SDLINPUT_BACKGROUND_ON ? "1" : "0";
+        if (!SDL_SetHintWithPriority(name, value, SDL_HINT_OVERRIDE)) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not set %s: %s", name, SDL_GetError());
+        }
+    }
+    SDL_Log("Controllers without window focus: %s%s",
+            SDL_GetHintBoolean(name, false) ? "on" : "off",
+            in_background == FSEMU_SDLINPUT_BACKGROUND_DEFAULT ? " (default)" : "");
+}
+
 void fsemu_sdlinput_init(void)
 {
     if (fsemu_sdlinput.initialized) {

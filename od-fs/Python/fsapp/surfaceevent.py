@@ -1,5 +1,5 @@
 """Surface events' delivery: what fsapp delivers to a surface's handler (the events are version 1's,
-fsapp.surfaceapi.v1), and the host window's handler (unstable, for the top).
+fsapp.api.surface.v1), and the host window's handler (unstable, for the top).
 
 The surface with keyboard focus gets the keys that do not go to a shortcut or the emulation, as
 KeyDown and KeyUp, and navigation as NavigationEvent: from gamepads (the d-pad and the left stick,
@@ -45,9 +45,9 @@ from dataclasses import dataclass
 
 import _fsapp_surface
 
-from fsapp.surfaceapi._capsule import SurfaceCapsule
-from fsapp.surfaceapi._enums_v1 import Keycode, Keymod, MouseButton, Navigation, Scancode
-from fsapp.surfaceapi._events_v1 import (
+from fsapp.api.surface._capsule import SurfaceCapsule
+from fsapp.api.surface._enums_v1 import Keycode, Keymod, MouseButton, Navigation, Scancode
+from fsapp.api.surface._events_v1 import (
     ClipboardText,
     Configure,
     DeviceKind,

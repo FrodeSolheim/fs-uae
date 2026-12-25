@@ -11,6 +11,7 @@
 #include "fs/trace.h"
 #include "fs/app/util.h"
 #include "fs/emu/emuthread.h"
+#include "fs/emu/fit.h"
 #include "fs/emu/frame.h"
 #include "fs/emu/frameinfo.h"
 #include "fs/emu/layout.h"
@@ -26,6 +27,7 @@
 #include <algorithm>
 #include <atomic>
 #include <deque>
+#include <string.h>
 #include <vector>
 
 int fsemu_video_log_level = SDL_LOG_PRIORITY_INFO;
@@ -94,7 +96,28 @@ void fsemu_video_finalize_and_free_frame(fsemu_video_frame_t *frame)
         // printf("finalize\n");
         frame->finalize(frame);
     }
+    free(frame->patch);
     free(frame);
+}
+
+void fsemu_video_set_frame_patch(fsemu_video_frame_t *frame, const fsemu_rect_t *rect,
+                                 const void *pixels, int stride)
+{
+    // The posting side always posts BGRA (4 bytes per pixel), as fsemu_video_take_in_slice expects.
+    const int bytes_per_pixel = 4;
+    free(frame->patch);
+    frame->patch = NULL;
+    if (rect->w <= 0 || rect->h <= 0) {
+        return;
+    }
+    int row_size = rect->w * bytes_per_pixel;
+    frame->patch = (uint8_t *)malloc((size_t)row_size * rect->h);
+    for (int y = 0; y < rect->h; y++) {
+        memcpy(frame->patch + (size_t)y * row_size, (const uint8_t *)pixels + (size_t)y * stride,
+               row_size);
+    }
+    frame->patch_rect = *rect;
+    frame->patch_stride = row_size;
 }
 
 // ----------------------------------------------------------------------------
@@ -175,6 +198,11 @@ static struct {
     bool has_content;
     SDL_Rect source;
     double pixel_aspect_ratio;
+    bool half_steps;
+    // Whether the content is shown with the area fit, and its area (in the upload region): the
+    // source rectangle is then the fit's, and changes with the surface's size.
+    bool area_fit;
+    SDL_Rect area;
     // The frame number (fsemu_frame_get_emulated_frame_number) of the emulated frame whose picture
     // the content is, from its frame's info when it was committed (the info ring is overwritten
     // later, also by frames used up by a pause).
@@ -227,9 +255,26 @@ bool fsemu_video_get_picture_rectangle(SDL_Rect *surface, SDL_Rect *picture)
     return has_picture;
 }
 
+// The area fit (fs/emu/fit.h) of the content shown in the emulation surface's rectangle: its
+// picture rectangle (the surface rectangle's coordinates, as fsemu_layout_video_rect gives them),
+// and the source rectangle it shows, which it sets.
+static SDL_Rect fsemu_video_fit_area(const SDL_Rect *surface_rect)
+{
+    fsemu_fit_rect_t window = {surface_rect->x, surface_rect->y, surface_rect->w, surface_rect->h};
+    fsemu_fit_rect_t area = {fsemu_video_stream.area.x, fsemu_video_stream.area.y,
+                             fsemu_video_stream.area.w, fsemu_video_stream.area.h};
+    fsemu_fit_area_t fit;
+    fsemu_fit_area(&window, fsemu_video_stream.region.w, fsemu_video_stream.region.h, &area,
+                   fsemu_video_stream.pixel_aspect_ratio, fsemu_video_stream.half_steps,
+                   fsemu_layout_get_integer_scaling(), &fit);
+    fsemu_video_stream.source = {fit.source.x, fit.source.y, fit.source.w, fit.source.h};
+    return {fit.picture.x, fit.picture.y, fit.picture.w, fit.picture.h};
+}
+
 // The picture rectangle for the content shown (its source size and pixel aspect ratio) in the
-// emulation surface's rectangle, by fsemu's layout code under the fit policy, in the surface's
-// pixels. Places the performance graph's sidebars from it when the surface is in this frame.
+// emulation surface's rectangle, by fsemu's layout code under the fit policy (or the area fit,
+// which also sets the source rectangle), in the surface's pixels. Places the performance graph's
+// sidebars from it when the surface is in this frame.
 static SDL_Rect fsemu_video_fit_picture(void)
 {
     SDL_Rect picture = {0, 0, 0, 0};
@@ -238,12 +283,22 @@ static SDL_Rect fsemu_video_fit_picture(void)
         return picture;
     }
     const SDL_Rect *surface_rect = &fsemu_video_stream.surface_rect;
+    if (fsemu_video_stream.area_fit) {
+        picture = fsemu_video_fit_area(surface_rect);
+        if (fsemu_video_stream.surface_visible) {
+            fsemu_perfgui_place_sidebars(surface_rect, &picture);
+        }
+        picture.x -= surface_rect->x;
+        picture.y -= surface_rect->y;
+        return picture;
+    }
     const SDL_Rect *source = &fsemu_video_stream.source;
     // The layout is made in the emulation surface's rectangle (pixels).
     fsemu_layout_set_client_area(surface_rect);
     fsemu_layout_set_size_2(surface_rect->w, surface_rect->h);
     fsemu_layout_set_video_size(source->w, source->h);
     fsemu_layout_set_pixel_aspect_ratio(fsemu_video_stream.pixel_aspect_ratio);
+    fsemu_layout_set_half_steps(fsemu_video_stream.half_steps);
     fsemu_layout_video_rect(&picture);
     if (fsemu_video_stream.surface_visible) {
         fsemu_perfgui_place_sidebars(surface_rect, &picture);
@@ -324,6 +379,18 @@ static void fsemu_video_take_in_slice(fsemu_video_frame_t *frame)
         return;
     }
 
+    // The frame's patch (fsemu_video_set_frame_patch) over the rows uploaded, before the commit.
+    if (frame->patch) {
+        fsemu_rect_t patch;
+        if (SDL_GetRectIntersection(&frame->patch_rect, region, &patch)) {
+            const uint8_t *pixels = frame->patch +
+                                    (size_t)(patch.y - frame->patch_rect.y) * frame->patch_stride +
+                                    (size_t)(patch.x - frame->patch_rect.x) * bytes_per_pixel;
+            SDL_Rect rect = {patch.x - region->x, patch.y - region->y, patch.w, patch.h};
+            fsapp_surface_upload_streamed_rect(surface, &rect, pixels, frame->patch_stride);
+        }
+    }
+
     // Frame ready: the source rectangle is the whole region with a fixed crop, and the last
     // slice's crop (relative to the region) with auto-crop.
     fsemu_video_stream.begun = false;
@@ -347,12 +414,21 @@ static void fsemu_video_take_in_slice(fsemu_video_frame_t *frame)
     }
     fsemu_video_stream.source = source;
     fsemu_video_stream.pixel_aspect_ratio = frame->pixel_aspect_ratio;
+    fsemu_video_stream.half_steps = frame->half_steps;
+    // The area fit's area, in the upload region. A frame that could not be fitted (not yet seen
+    // the surface) shows the whole region until the drawing hook refits.
+    fsemu_video_stream.area_fit = frame->area_fit && !fsemu_video_stream.auto_crop;
+    if (fsemu_video_stream.area_fit) {
+        fsemu_video_stream.area = {frame->area.x - region->x, frame->area.y - region->y,
+                                   frame->area.w, frame->area.h};
+    }
     fsemu_video_stream.has_content = true;
     fsemu_video_stream.emulated_frame_number = FSEMU_FRAMEINFO(frame->number).emulated_frame_number;
     fsemu_video_stream.picture = fsemu_video_fit_picture();
     fsemu_video_update_shown();
-    fsapp_surface_commit_streamed_frame(surface, &source, &fsemu_video_stream.picture,
-                                        frame->rows_per_line, frame->number);
+    fsapp_surface_commit_streamed_frame(surface, &fsemu_video_stream.source,
+                                        &fsemu_video_stream.picture, frame->rows_per_line,
+                                        frame->number);
 
     fsemu_frame_number_posted = frame->number;
     fsemu_video_set_ready(true);
@@ -392,9 +468,13 @@ void fsemu_video_update_picture(bool session_stopped)
 
     fsemu_layout_filter_t filter = fsemu_layout_get_filter();
     if (filter != fsemu_video_stream.filter) {
-        fsapp_surface_set_streamed_filter(surface, filter == FSEMU_LAYOUT_FILTER_NEAREST
-                                                       ? FSAPP_SURFACE_STREAM_FILTER_NEAREST
-                                                       : FSAPP_SURFACE_STREAM_FILTER_LINEAR);
+        fsapp_surface_stream_filter_t stream_filter = FSAPP_SURFACE_STREAM_FILTER_LINEAR;
+        if (filter == FSEMU_LAYOUT_FILTER_NEAREST) {
+            stream_filter = FSAPP_SURFACE_STREAM_FILTER_NEAREST;
+        } else if (filter == FSEMU_LAYOUT_FILTER_SHARP) {
+            stream_filter = FSAPP_SURFACE_STREAM_FILTER_SHARP;
+        }
+        fsapp_surface_set_streamed_filter(surface, stream_filter);
         fsemu_video_stream.filter = filter;
     }
 
@@ -417,8 +497,13 @@ void fsemu_video_update_picture(bool session_stopped)
         fsemu_perfgui_place_sidebars(&surface_rect, &surface_rect);
         return;
     }
-    // A refit to the surface's rectangle in this frame (a resize, Alt+S, also while paused).
+    // A refit to the surface's rectangle in this frame (a resize, Alt+S, also while paused). The
+    // area fit's source rectangle follows the surface's size too.
+    SDL_Rect source = fsemu_video_stream.source;
     SDL_Rect picture = fsemu_video_fit_picture();
+    if (!SDL_RectsEqual(&source, &fsemu_video_stream.source)) {
+        fsapp_surface_set_streamed_source(surface, &fsemu_video_stream.source);
+    }
     if (!SDL_RectsEqual(&picture, &fsemu_video_stream.picture)) {
         fsapp_surface_set_streamed_picture(surface, &picture);
         fsemu_video_stream.picture = picture;
@@ -489,6 +574,56 @@ fsemu_layout_crop_policy_t fsemu_video_get_frame_crop_policy(int number)
     return fsemu_video_posting_crop.policy;
 }
 
+// The monitor knobs of the frame being posted, its frame number and standard (emulation thread
+// only).
+static struct {
+    bool read;
+    int number;
+    fsemu_layout_video_standard_t standard;
+    fsemu_layout_monitor_knobs_t knobs;
+} fsemu_video_posting_knobs;
+
+void fsemu_video_get_frame_monitor_knobs(int number, fsemu_layout_video_standard_t standard,
+                                         fsemu_layout_monitor_knobs_t *knobs)
+{
+    if (!fsemu_video_posting_knobs.read || number != fsemu_video_posting_knobs.number ||
+        standard != fsemu_video_posting_knobs.standard) {
+        fsemu_video_posting_knobs.read = true;
+        fsemu_video_posting_knobs.number = number;
+        fsemu_video_posting_knobs.standard = standard;
+        fsemu_layout_get_monitor_knobs(standard, &fsemu_video_posting_knobs.knobs);
+        if (fsemu_layout_get_monitor_standard() != standard) {
+            fsemu_layout_set_monitor_standard(standard);
+        }
+    }
+    *knobs = fsemu_video_posting_knobs.knobs;
+}
+
+// The area picture of the frame being posted, its frame number and standard (emulation thread
+// only).
+static struct {
+    bool read;
+    int number;
+    fsemu_layout_video_standard_t standard;
+    bool on;
+    fsemu_layout_area_picture_t picture;
+} fsemu_video_posting_area;
+
+bool fsemu_video_get_frame_area_picture(int number, fsemu_layout_video_standard_t standard,
+                                        fsemu_layout_area_picture_t *picture)
+{
+    if (!fsemu_video_posting_area.read || number != fsemu_video_posting_area.number ||
+        standard != fsemu_video_posting_area.standard) {
+        fsemu_video_posting_area.read = true;
+        fsemu_video_posting_area.number = number;
+        fsemu_video_posting_area.standard = standard;
+        fsemu_video_posting_area.on =
+            fsemu_layout_get_area_picture(standard, &fsemu_video_posting_area.picture);
+    }
+    *picture = fsemu_video_posting_area.picture;
+    return fsemu_video_posting_area.on;
+}
+
 void fsemu_video_post_frame(fsemu_video_frame_t *frame)
 {
     // printf("Posted frame %d %d\n", frame->width, frame->height);
@@ -513,7 +648,9 @@ void fsemu_video_post_frame(fsemu_video_frame_t *frame)
     // frame->number = fsemu_frame_counter();
 
     int frame_number = frame->number;
-    if (fsemu_video_get_frame_crop_policy(frame_number) == FSEMU_LAYOUT_CROP_POLICY_AUTO) {
+    // The area fit uploads the whole frame (its limits), whatever the crop policy.
+    if (!frame->area_fit &&
+        fsemu_video_get_frame_crop_policy(frame_number) == FSEMU_LAYOUT_CROP_POLICY_AUTO) {
         frame->flags |= FSEMU_FRAME_FLAG_AUTO_CROP;
     }
 
@@ -685,10 +822,30 @@ void fsemu_video_set_frame_rendered(int frame, int64_t rendered_ns)
 static std::deque<int64_t> fsemu_video_vsync_intervals_ns;
 static std::vector<int64_t> fsemu_video_vsync_intervals_sorted_ns;
 
+// Counted up by fsemu_video_restart_vsync_interval, and the restarts the drawing side has seen.
+static SDL_AtomicInt fsemu_video_vsync_interval_restarts;
+static int fsemu_video_vsync_interval_restarted;
+
+void fsemu_video_restart_vsync_interval(void)
+{
+    SDL_AddAtomicInt(&fsemu_video_vsync_interval_restarts, 1);
+    SDL_LockSpinlock(&fsemu_video.vsync_interval_lock);
+    fsemu_video.vsync_interval_avg_ns = 0.0;
+    SDL_UnlockSpinlock(&fsemu_video.vsync_interval_lock);
+}
+
 static void fsemu_video_update_vsync_interval(int64_t vsync_interval_ns)
 {
     std::deque<int64_t> &intervals = fsemu_video_vsync_intervals_ns;
     std::vector<int64_t> &sorted = fsemu_video_vsync_intervals_sorted_ns;
+    int restarts = SDL_GetAtomicInt(&fsemu_video_vsync_interval_restarts);
+    if (restarts != fsemu_video_vsync_interval_restarted) {
+        // This interval began before the restart.
+        fsemu_video_vsync_interval_restarted = restarts;
+        intervals.clear();
+        sorted.clear();
+        return;
+    }
     if (intervals.size() == FSEMU_VIDEO_VSYNC_INTERVALS) {
         // The oldest interval goes (one of its value from the sorted ones).
         sorted.erase(std::lower_bound(sorted.begin(), sorted.end(), intervals.front()));

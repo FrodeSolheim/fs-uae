@@ -4,6 +4,7 @@
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
+#include "fs/emu/emulatorplugin.h"
 #include "fs/emu/emuthread.h"
 #endif
 
@@ -198,13 +199,16 @@ static int emulation_thread_function(void *ptr)
     crash_for_test_if_asked();
     read_test_log_lines();
 
+    // The early messages wait for the first configuration, and emulator plugins' sessions run among
+    // them (fs/uae/messages.h); the core starts with the first configuration, unless FS-UAE quits
+    // first.
     printf("Process early messages\n");
-    fsuae_messages_process_early();
+    if (fsuae_messages_process_early()) {
+        printf("Calling amiga_main\n");
+        amiga_main();
 
-    printf("Calling amiga_main\n");
-    amiga_main();
-
-    printf("Returned from amiga_main\n");
+        printf("Returned from amiga_main\n");
+    }
     // The session's last frame has been posted (unless the core was waiting between sessions,
     // where fsemu has been told already).
     fsuae_messages_on_session_ended();
@@ -342,12 +346,8 @@ static PyObject *fsuae_main_python_set_exit_handler(PyObject *self, PyObject *ar
 
 // -------------------------------------------------------------------------------------------------
 
-static PyObject *fsuae_main_python_start(PyObject *self, PyObject *args)
+static void start_emulation_thread(void)
 {
-    if (!PyArg_ParseTuple(args, ":start")) {
-        return NULL;
-    }
-
     SDL_LockMutex(g_emulation_thread_mutex);
     if (g_emulation_thread_refused) {
         SDL_Log("Not starting emulation thread: FS-UAE is quitting");
@@ -361,7 +361,65 @@ static PyObject *fsuae_main_python_start(PyObject *self, PyObject *args)
         }
     }
     SDL_UnlockMutex(g_emulation_thread_mutex);
+}
 
+static PyObject *fsuae_main_python_start(PyObject *self, PyObject *args)
+{
+    if (!PyArg_ParseTuple(args, ":start")) {
+        return NULL;
+    }
+    start_emulation_thread();
+    Py_RETURN_NONE;
+}
+
+// The path of an emulator plugin's module ("vice", "hatari", "fuse", "caprice32", "dosbox",
+// "mednafen" or "mame"), looked up as UAE's plugins are, or None if it was not found
+// (fs/emu/emulatorplugin.h). Python starts the plugin's session with it
+// (FSUAE_MESSAGES_START_PLUGIN).
+static PyObject *fsuae_main_python_find_emulator_plugin(PyObject *self, PyObject *args)
+{
+    const char *name;
+    if (!PyArg_ParseTuple(args, "s:find_emulator_plugin", &name)) {
+        return NULL;
+    }
+    const fsemu_emulatorplugin_t *plugin = fsemu_emulatorplugin_find(name);
+    if (plugin == NULL) {
+        PyErr_Format(PyExc_ValueError, "No emulator plugin named %s", name);
+        return NULL;
+    }
+    char *module_path = fsuae_plugins_find_module(plugin->module);
+    if (module_path == NULL) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "The %s plugin (%s) was not found", plugin->name,
+                     plugin->module);
+        Py_RETURN_NONE;
+    }
+    PyObject *result = PyUnicode_DecodeFSDefault(module_path);
+    SDL_free(module_path);
+    return result;
+}
+
+// Stops the launch's emulator plugin session, or asks it to reset
+// (fsemu_emulatorplugin_request_stop and fsemu_emulatorplugin_request_reset): the launch number is
+// the run's id.
+static PyObject *fsuae_main_python_stop_emulator_plugin(PyObject *self, PyObject *args)
+{
+    int launch;
+    if (!PyArg_ParseTuple(args, "i:stop_emulator_plugin", &launch)) {
+        return NULL;
+    }
+    fsemu_emulatorplugin_request_stop(launch);
+    // The emulation thread may be waiting for a message before the plugin has started.
+    fsuae_messages_wake();
+    Py_RETURN_NONE;
+}
+
+static PyObject *fsuae_main_python_reset_emulator_plugin(PyObject *self, PyObject *args)
+{
+    int launch;
+    if (!PyArg_ParseTuple(args, "i:reset_emulator_plugin", &launch)) {
+        return NULL;
+    }
+    fsemu_emulatorplugin_request_reset(launch);
     Py_RETURN_NONE;
 }
 
@@ -491,6 +549,9 @@ static PyObject *fsuae_main_python_get_plugin_folders(PyObject *self, PyObject *
 static PyMethodDef fsuae_main_python_methods[] = {
     {"init", fsuae_main_python_init, METH_VARARGS, "..."},
     {"start", fsuae_main_python_start, METH_VARARGS, "..."},
+    {"find_emulator_plugin", fsuae_main_python_find_emulator_plugin, METH_VARARGS, "..."},
+    {"stop_emulator_plugin", fsuae_main_python_stop_emulator_plugin, METH_VARARGS, "..."},
+    {"reset_emulator_plugin", fsuae_main_python_reset_emulator_plugin, METH_VARARGS, "..."},
     {"run_without_emulation", fsuae_main_python_run_without_emulation, METH_VARARGS,
      "Do not start emulation; the window shows the GUI only (for example error notifications)."},
     {"set_exit_handler", fsuae_main_python_set_exit_handler, METH_VARARGS,
@@ -514,10 +575,11 @@ static PyMethodDef fsuae_main_python_methods[] = {
     {"clear_roms", fsuae_hardware_python_clear_roms, METH_VARARGS,
      "Empty the core's ROM list (add_rom adds the ROMs again)."},
     {"get_directories", fsuae_main_python_get_directories, METH_VARARGS,
-     "The directories resolved at startup: default_data_dir (the default data directory, also in "
-     "a chosen or portable run; empty when it was not found), paths_ini (empty in a chosen or "
-     "portable run), base_dir (the data directory), settings_file and every known directory by its "
-     "key, absolute; base_dir_source (option, environment, portable or default_data_dir); and "
+     "The directories resolved at startup: default_data_dir (the default data directory, the "
+     "portable directory in portable mode, also in a chosen run; empty when it was not found), "
+     "paths_ini (empty in a chosen run), base_dir (the data directory), settings_file and every "
+     "known directory by its key, absolute; base_dir_source (option, environment, portable or "
+     "default_data_dir); and "
      "log_file and previous_log_file (fs/log.h) when there are."},
     {"get_rom_dirs", fsuae_main_python_get_rom_dirs, METH_VARARGS,
      "The ROM search list resolved at startup, absolute: the ROMs directory, then Kickstarts when "

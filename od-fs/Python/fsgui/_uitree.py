@@ -1,7 +1,7 @@
 """fsgui's part of the automation channel's UI tree (od-fs/Docs/Development/Automation
 channel.md): widget paths, and the description of a window's widget tree, which each window gives
 for its surface (Window.describe_surface, the describer it registers with
-fsapp.surfaceapi.automation).
+fsapp.api.surface.automation).
 
 A widget's path is its window's class, then each widget's class and index among its siblings of
 that class (counted from 0, named siblings too), down to it: SettingsWindow/Group[1]/Button[0]. A
@@ -15,7 +15,7 @@ what was last painted, so that windows that were not painted again are right too
 
 from typing import TYPE_CHECKING, Any
 
-from fsapp.surfaceapi.automation import DescribeContext
+from fsapp.api.surface.automation import DescribeContext
 
 from .scale import get_scale, rect_to_pixels
 from .widget import Widget

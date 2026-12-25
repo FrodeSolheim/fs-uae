@@ -43,6 +43,11 @@ typedef struct fsapp_pacer {
     // not enforce it, but the window stops updating while it waits. Wait with fsapp_frame_wait,
     // which pumps the events, and return FSAPP_PACER_QUIT when it says quit.
     fsapp_pacer_wait_result_t (*wait)(void);
+    // Called on the drawing side when the frame's rendering is finished, before the swap, while the
+    // pacer is set: when to swap (on SDL's clock). fsapp waits until then, and swaps at once when
+    // it has passed or is 0. It must be near (less than a frame): nothing else happens meanwhile,
+    // and in one-thread mode no events are pumped. Can be NULL.
+    int64_t (*get_swap_time_ns)(void);
     // Called after each swap on the drawing side while the pacer is set, with the frame's record
     // (only valid during the call), in the phase after the swap. Can be NULL.
     void (*swapped)(const fsapp_frame_record_t *record);

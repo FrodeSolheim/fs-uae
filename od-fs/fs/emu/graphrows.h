@@ -1,6 +1,8 @@
 /*
  * The performance graph's rows: the video part's history, one row per emulated frame on a
- * timeline with x = 0 at the frame's origin, drawn into an RGBA image.
+ * timeline with x = 0 at the frame's origin, drawn into an RGBA image. The rows can be drawn in two
+ * ways: in detail, or simply (fsemu_graphrows_set_simple), on a timeline of their own from the
+ * frame's planned start to a little after its end, with only what takes time.
  *
  * Fed each emulated frame's points in time, each swap and the events (pause, resume, session
  * start, timeline reset), it works out each frame's fate (presented, dropped, repeated) and writes
@@ -35,6 +37,14 @@ extern "C" {
 #define FSEMU_GRAPHROWS_COLUMNS_PER_PERIOD 120
 #define FSEMU_GRAPHROWS_ZERO_COLUMN 60
 #define FSEMU_GRAPHROWS_TARGET_COLUMN 180
+
+// The simple rows' x axis: 180 columns per emulated frame period, with the frame's planned start at
+// column 6, so its end is at column 186 and the row ends 0.3 periods after it (a frame whose
+// emulation is spread over it is swapped a planned time after its end).
+#define FSEMU_GRAPHROWS_SIMPLE_COLUMNS_PER_PERIOD 180
+#define FSEMU_GRAPHROWS_SIMPLE_START_COLUMN 6
+#define FSEMU_GRAPHROWS_SIMPLE_END_COLUMN                                                          \
+    (FSEMU_GRAPHROWS_SIMPLE_START_COLUMN + FSEMU_GRAPHROWS_SIMPLE_COLUMNS_PER_PERIOD)
 
 // The flag column: the strip of columns at the left edge that flags problems, each class in columns
 // of its own, so that a row shows all of its problems: from the left, the frame's fate in two
@@ -103,6 +113,26 @@ typedef struct fsemu_graphrows_warning_colors_t {
     // A late presentation.
     fsemu_graphrows_color_t flag_late_presentation;
 } fsemu_graphrows_warning_colors_t;
+
+// The simple rows' colours.
+typedef struct fsemu_graphrows_simple_palette_t {
+    // A row's background (also where the emulation waits), and a late frame's.
+    fsemu_graphrows_color_t background;
+    fsemu_graphrows_color_t late;
+    // The frame's planned start and end.
+    fsemu_graphrows_color_t guide;
+    // What takes time: emulating, extra CPU time, the emulation thread's other work, and drawing.
+    fsemu_graphrows_color_t emulating;
+    fsemu_graphrows_color_t extra_cpu;
+    fsemu_graphrows_color_t other_work;
+    fsemu_graphrows_color_t drawing;
+    // The swap.
+    fsemu_graphrows_color_t swap;
+    // A warped frame (the columns before its start).
+    fsemu_graphrows_color_t warp;
+} fsemu_graphrows_simple_palette_t;
+
+extern const fsemu_graphrows_simple_palette_t fsemu_graphrows_simple_palette;
 
 // The colours of one mode (detailed or sidebars).
 typedef struct fsemu_graphrows_palette_t {
@@ -180,6 +210,11 @@ typedef struct fsemu_graphrows_frame_t {
     // others, which draw neither.
     int64_t deadline_ns;
     int64_t slot_margin_ns;
+    // The emulated frame period, for the simple rows (0 when not known: they are then empty).
+    int64_t period_ns;
+    // How much of the frame's time was spent emulating (not extra CPU time). Set by
+    // fsemu_graphrows_on_frame_ended from the frame's spans, 0 until then.
+    int64_t emulation_ns;
 } fsemu_graphrows_frame_t;
 
 // A swap, from its frame record. Times as above, 0 when not known.
@@ -247,6 +282,8 @@ typedef struct fsemu_graphrows_row_t {
     int64_t display_refresh_ns[FSEMU_GRAPHROWS_ROW_DISPLAY_REFRESHES];
     int display_refresh_count;
     uint8_t stripe[FSEMU_GRAPHROWS_WIDTH];
+    // The same on the simple rows' axis.
+    uint8_t simple_stripe[FSEMU_GRAPHROWS_WIDTH];
 } fsemu_graphrows_row_t;
 
 // The history (caller-owned; set up with fsemu_graphrows_init). Not thread safe: fed and drawn on
@@ -255,6 +292,8 @@ typedef struct fsemu_graphrows_t {
     uint8_t *pixels;
     int stride;
     const fsemu_graphrows_palette_t *palette;
+    // Whether the rows are drawn simply (fsemu_graphrows_set_simple).
+    bool simple;
     fsemu_graphrows_axis_t axis;
     fsemu_graphrows_row_t rows[FSEMU_GRAPHROWS_HEIGHT];
     // The image row the next frame's row is written to, and the newest written one (-1 for none).
@@ -289,6 +328,10 @@ void fsemu_graphrows_init(fsemu_graphrows_t *rows, uint8_t *pixels, int stride);
 
 // Changes the palette (one of the two above); all rows are drawn again.
 void fsemu_graphrows_set_palette(fsemu_graphrows_t *rows, const fsemu_graphrows_palette_t *palette);
+
+// Draws the rows simply, or in detail (the default); all rows are drawn again when it changes. The
+// simple rows have colours of their own (fsemu_graphrows_simple_palette), but for the cursor.
+void fsemu_graphrows_set_simple(fsemu_graphrows_t *rows, bool simple);
 
 // The prediction the next rows are written on (each row keeps the axis it was written on).
 void fsemu_graphrows_set_axis(fsemu_graphrows_t *rows, const fsemu_graphrows_axis_t *axis);
@@ -336,6 +379,27 @@ void fsemu_graphrows_on_timeline_reset(fsemu_graphrows_t *rows);
 // (*damage_y + i) % FSEMU_GRAPHROWS_HEIGHT). Returns false, with an empty span, when nothing
 // changed.
 bool fsemu_graphrows_draw(fsemu_graphrows_t *rows, int *damage_y, int *damage_height);
+
+// Has the newest count written rows drawn again, for what is drawn beside them (the simple view's
+// right half, which changes after a row was written).
+void fsemu_graphrows_damage_newest(fsemu_graphrows_t *rows, int count);
+
+// What the written rows say together, but for warped ones: how many frames there are whose
+// emulation time is known, its average and longest, the average time to draw a frame, and how many
+// were late (fsemu_graphrows_is_late).
+typedef struct fsemu_graphrows_summary_t {
+    int frames;
+    int64_t average_emulation_ns;
+    int64_t longest_emulation_ns;
+    int64_t average_drawing_ns;
+    int late_frames;
+} fsemu_graphrows_summary_t;
+
+void fsemu_graphrows_get_summary(const fsemu_graphrows_t *rows, fsemu_graphrows_summary_t *summary);
+
+// Whether the frame was late: its emulation was done a tenth of a frame period or more after its
+// planned end.
+bool fsemu_graphrows_is_late(const fsemu_graphrows_frame_t *frame);
 
 // The frame number written in image row y, or -1 when the row has no frame (not written yet, or the
 // cursor after the newest row).

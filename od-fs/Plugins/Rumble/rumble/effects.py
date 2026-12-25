@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Protocol
 
-from fsuae_plugin.emulation.v1 import Frame
+from fsuae.api.emulation.v1 import Frame
 
 # How often a fading effect sends its strength.
 FADE_STEP_FRAMES = 4

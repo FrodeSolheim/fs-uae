@@ -1,8 +1,9 @@
 /*
  * The data directory, Paths.ini and the known directories.
  *
- * Finds the data directory by the lookup order (a chosen data directory, the portable directory,
- * the default data directory and its Paths.ini), and resolves the known directories, the ROM
+ * Finds the data directory by the lookup order (a chosen data directory, else the default data
+ * directory and its Paths.ini, where the portable directory takes the default data directory's
+ * place in portable mode), and resolves the known directories, the ROM
  * search list and the settings file in it, as "Data directory and Paths.ini.md" in
  * od-fs/Docs/Development specifies. Plain C with only the C library and the platform's APIs: no
  * SDL, GLib or FS-UAE modules, no logging, and errors are returned as values for FS-UAE to show
@@ -74,7 +75,10 @@ typedef enum fsuae_directories_known_dir_t {
 typedef enum fsuae_directories_lookup_t {
     /** A chosen data directory (--base-dir, or FS_UAE_BASE_DIR). */
     FSUAE_DIRECTORIES_LOOKUP_CHOSEN,
-    /** The portable directory (a Portable.ini from the executable's directory upwards). */
+    /**
+     * The portable directory (a Portable.ini from the executable's directory upwards), which takes
+     * the default data directory's place: its Paths.ini is read.
+     */
     FSUAE_DIRECTORIES_LOOKUP_PORTABLE,
     /** The default data directory. */
     FSUAE_DIRECTORIES_LOOKUP_DEFAULT_DATA_DIR
@@ -82,7 +86,7 @@ typedef enum fsuae_directories_lookup_t {
 
 /** What resolve did with Paths.ini. */
 typedef enum fsuae_directories_paths_ini_status_t {
-    /** No Paths.ini was read: there is none, or the folder is a chosen or portable directory. */
+    /** No Paths.ini was read: there is none, or the folder is a chosen data directory. */
     FSUAE_DIRECTORIES_PATHS_INI_NONE,
     /** An existing Paths.ini was read. */
     FSUAE_DIRECTORIES_PATHS_INI_READ,
@@ -196,14 +200,14 @@ typedef struct fsuae_directories_result_t {
     fsuae_directories_lookup_t lookup;
     fsuae_directories_paths_ini_status_t paths_ini_status;
     /**
-     * The default data directory's Paths.ini, read or not; with detection, the one read or
-     * written, or, when detected in memory, where it would be. Empty for a chosen or portable
-     * directory.
+     * The default data directory's Paths.ini (the portable directory's in portable mode), read
+     * or not; with detection, the one read or written, or, when detected in memory, where it would
+     * be. Empty for a chosen data directory.
      */
     char paths_ini[FSUAE_DIRECTORIES_PATH_MAX];
     /**
-     * The default data directory, when the lookup order came to it; empty for a chosen or portable
-     * directory, where the per-user locations are not looked up.
+     * The default data directory, which is the portable directory in portable mode; empty for a
+     * chosen data directory. A chosen or portable run does not look up the per-user locations.
      */
     char default_data_dir[FSUAE_DIRECTORIES_PATH_MAX];
     char base_dir[FSUAE_DIRECTORIES_PATH_MAX];

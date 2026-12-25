@@ -4,7 +4,7 @@ draws only the rows in view. An entry is selected with a click or the keys, and 
 double click or Return. A name too long for the room the columns leave (a long filename, deep in
 the tree) is shown in full, with the columns after it, and the list scrolls sideways to them."""
 
-from fsapp.surfaceapi.v1 import Keycode, KeyDown
+from fsapp.api.surface.v1 import Keycode, KeyDown
 from fsgui.drawingcontext import pop_clip
 from fsgui.signal import Signal
 from fsgui.widget import Widget

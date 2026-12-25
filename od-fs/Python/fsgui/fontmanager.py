@@ -2,9 +2,9 @@ import glob
 import os
 from typing import Optional
 
-from fsapp.surfaceapi.v1 import Font as LoadedFont
+from fsapp.api.surface.v1 import Font as LoadedFont
 
-from .font import Font, FontWeight
+from .font import UI_TITLE_FONT_SIZE, Font, FontWeight
 from .internal.api import get_api
 from .resources import get_fonts_dirs
 
@@ -81,9 +81,8 @@ class FontManager:
         return font
 
     def get_bold_ui_font(self) -> Font:
-        # return self.bold_font_14
-        # return self.medium_font_14
-        return self.semi_bold_font_14
+        """The font of windows' titles (fsgui/windowtitlebar.py), at UI_TITLE_FONT_SIZE."""
+        return Font(UI_FONT_NAME, UI_TITLE_FONT_SIZE, FontWeight.SEMI_BOLD)
 
     def get_ui_font(self) -> Font:
         return Font("UI")

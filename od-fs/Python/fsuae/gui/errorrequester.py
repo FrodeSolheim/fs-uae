@@ -2,13 +2,14 @@
 while the F12 workspace is shown, a requester (after the Amiga's) says so at once, and the error
 goes to the alerts' history as a quiet event, since OK has acknowledged it; while it is hidden, the
 error is an open alert instead (fsuae/alertservice.py). Errors that come without the user asking (a
-session that did not stop, missing MT-32 ROMs) stay alerts."""
+session that did not stop, missing MT-32 ROMs) stay alerts. The Clock's alarm, which the user asked
+for in advance and must not miss, is reported the same way, with its information sign."""
 
 import logging
 from collections.abc import Callable
 from typing import ClassVar, Self
 
-from fsapp.surfaceapi.v1 import Keycode, KeyDown
+from fsapp.api.surface.v1 import Keycode, KeyDown
 from fsgui.button import Button
 from fsgui.font import Font
 from fsgui.layout import HorizontalLayout, VerticalLayout

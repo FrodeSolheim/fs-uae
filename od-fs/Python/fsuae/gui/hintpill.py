@@ -16,7 +16,7 @@ import math
 import os
 from collections.abc import Callable
 
-from fsapp.surfaceapi.v1 import Band
+from fsapp.api.surface.v1 import Band
 from fsgui.borderlesswindow import BorderlessWindow
 from fsgui.button import CustomButton
 from fsgui.font import Font, FontWeight

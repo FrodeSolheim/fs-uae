@@ -13,7 +13,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 from app.filedialog import FileDialog
-from fsapp.surfaceapi.v1 import Keycode, KeyDown, Keymod
+from fsapp.api.surface.v1 import Keycode, KeyDown, Keymod
 from fsapp.timerservice import TimerService
 from fsgui.image import Image
 from fsgui.keys import has_shortcut_modifiers

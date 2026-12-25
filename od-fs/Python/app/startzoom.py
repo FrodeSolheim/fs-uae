@@ -15,14 +15,14 @@ import time
 from collections.abc import Callable
 
 import fsemu
+from fsapp.api.surface import surface_api
 from fsapp.eventservice import Event, EventService
-from fsapp.surfaceapi import surface_api
 from fsgui.easing import ease_in_out_cubic
 from fsgui.scale import get_scale, to_pixels
 from fsgui.signal import Signal
 from fsgui.types import PixelRect
 from fsgui.windowmanager import get_client_origin
-from fsuae import launches
+from fsuae import launches, monitorknobs
 from fsuae.emulatorwindow import EmulatorWindow
 from uae.config.settings import VideoStandard
 
@@ -33,11 +33,32 @@ logger = logging.getLogger(__name__)
 
 DURATION_VARIABLE = "FSUAE_START_ZOOM_DURATION"
 HOLD_VARIABLE = "FSUAE_START_ZOOM_HOLD"
+ENABLED_VARIABLE = "FSUAE_START_ZOOM"
+
+
+def enabled() -> bool:
+    """Whether Start in the default front end zooms. Off for now: the emulator window goes straight
+    to the zoom's end result, as for other starts, unless FSUAE_START_ZOOM is 1."""
+    return os.environ.get(ENABLED_VARIABLE) == "1"
 
 
 def current_is_ntsc() -> bool:
     config = launches.current_configuration()
     return config is not None and VideoStandard().get(config) == "ntsc"
+
+
+def current_crop(ntsc: bool) -> tuple[int, int]:
+    """The crop of the current launch's monitor knobs (its configuration's, else the global
+    settings', else the defaults) in its video standard."""
+    config = launches.current_configuration()
+    options: dict[str, str] = {}
+    if config is not None:
+        for key in monitorknobs.CONFIG_KEYS:
+            value = config.get(key)
+            if value is not None:
+                options[key] = value
+    knobs = monitorknobs.resolve(options, monitorknobs.global_setting)
+    return monitorknobs.crop_size(knobs.size(ntsc), ntsc)
 
 
 class StartZoom:
@@ -90,7 +111,7 @@ class StartZoom:
     def start(self, on_end: Callable[[], None]) -> None:
         """Starts the zoom for the current launch; on_end is called when it has ended."""
         self._ntsc = current_is_ntsc()
-        self._crop = startzoomplan.crop_size(self._ntsc)
+        self._crop = current_crop(self._ntsc)
         decorations = self._window.begin_start_zoom()
         host = self._window.fill_rect()
         target = self._target(host)
@@ -146,7 +167,7 @@ class StartZoom:
         return max(to_pixels(get_client_origin()[1], get_scale()) - host[1], 0)
 
     def _target(self, host: PixelRect) -> PixelRect:
-        return fsemu.fit_picture(host, self._crop, startzoomplan.pixel_aspect_ratio(self._ntsc))
+        return fsemu.fit_picture(host, self._crop, monitorknobs.pixel_aspect_ratio(self._crop))
 
     def _on_session_ended(self, event: Event) -> None:
         # REVIEW: Every session end quits FS-UAE today (the main loop ends first), so this is seen

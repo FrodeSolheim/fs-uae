@@ -61,6 +61,10 @@ typedef void (*fsemu_inputmode_map_f)(fsemu_inputmode_t *, int, int, int);
 
 bool fsemu_inputmode_map(fsemu_inputmode_t *mode, int input, int action);
 
+// Maps every input of the mode to nothing. The mapping takes effect when the input is reconfigured
+// next (as after fsemu_inputmode_map).
+void fsemu_inputmode_clear(fsemu_inputmode_t *mode);
+
 #ifdef FSEMU_INTERNAL
 
 struct fsemu_inputmode {

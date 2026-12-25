@@ -74,6 +74,16 @@ int64_t fsapp_presentation_to_sdl_clock(int clock_id, int64_t time_ns)
 #endif
 }
 
+int64_t fsapp_presentation_get_last_refresh_ns(int64_t called_ns, int64_t output_ns,
+                                               int64_t period_ns)
+{
+    if (called_ns == 0 || output_ns == 0 || period_ns <= 0) {
+        return called_ns;
+    }
+    double periods = SDL_ceil((double)(output_ns - called_ns) / (double)period_ns);
+    return output_ns - (int64_t)periods * period_ns;
+}
+
 // Sets up the feedback with the backend for SDL's video driver, and logs which, or why none.
 static const fsapp_presentation_backend_t *fsapp_presentation_init(SDL_Window *window)
 {

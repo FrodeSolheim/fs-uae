@@ -1,7 +1,7 @@
 from typing import Callable
 
 import _fsapp  # type: ignore
-from fsapp.surfaceapi._handover import capsule_of
+from fsapp.api.surface._handover import capsule_of
 from fsgui.widget import Widget
 from fsgui.window import Window
 

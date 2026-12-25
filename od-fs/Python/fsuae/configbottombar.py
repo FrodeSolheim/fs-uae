@@ -15,7 +15,7 @@ from fsgui.label import Label
 from fsgui.layout import HorizontalLayout
 from fsgui.menubutton import MenuButton
 from fsgui.path import Path
-from fsgui.theme import FlatStyle, MenuStyle
+from fsgui.theme import CONTROL_RADIUS, FlatStyle, MenuStyle
 from fsgui.widget import Widget
 
 from fsuae.gui.theme import fsuae_theme, secondary_text, window_background
@@ -24,7 +24,7 @@ from fsuae.gui.theme import fsuae_theme, secondary_text, window_background
 PADDING = (12, 16, 12, 16)
 BUTTON_HEIGHT = 36
 BUTTON_PADDING = 16
-BUTTON_RADIUS = 2
+BUTTON_RADIUS = CONTROL_RADIUS
 
 
 SAVE_FONT = Font("UI", 13, Font.SEMI_BOLD)

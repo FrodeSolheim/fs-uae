@@ -52,7 +52,26 @@ typedef struct fsemu_video_frame_t {
     // counts as 1), set by the client: fsemu commits it with the frame, for a pass chain
     // (fsapp_surface_commit_streamed_frame). The last slice's counts.
     int rows_per_line;
+    // Whether two pixels of the picture, across and down, are one pixel of the emulated machine's
+    // lowest resolution, so that the picture is scaled by half steps (fs/emu/fit.h), set by the
+    // client. Also for the frames that use the higher resolution (hires or interlaced), so that
+    // the picture keeps its size when that changes.
+    bool half_steps;
+    // Whether the frame is shown with the area fit (fs/emu/layout.h), and its area in the frame's
+    // pixels, set by the client (fsemu_video_get_frame_area_picture): the upload region is then the
+    // frame's limits (the whole frame), and the part of it shown, and where, follows the window
+    // (fsemu_fit_area). The last slice's count.
+    bool area_fit;
+    fsemu_rect_t area;
     int flags;
+    // An optional patch over the picture (fsemu_video_set_frame_patch): pixels in the frame's
+    // format, placed over the frame's own at patch_rect (in the frame's pixels) when the frame is
+    // uploaded, before it is committed, and in screenshots, so that what is drawn over the picture
+    // (an RTG card's hardware sprite) is part of it without changing the client's buffer. Owned by
+    // the frame (freed with it). Only a frame's last slice's patch is used.
+    fsemu_rect_t patch_rect;
+    uint8_t *patch;
+    int patch_stride;
     // The emulated frame whose lines the picture has, set by the client before posting it
     // (fsemu_video_get_posting_frame_number).
     int number;
@@ -119,6 +138,10 @@ bool fsemu_video_vsync_prevented(void);
 // The measured host refresh interval in nanoseconds, rounded down to a whole nanosecond
 // (fsemu_video_get_host_refresh_interval_ns), and the host refresh rate it gives in whole Hz.
 int64_t fsemu_video_get_vsync_interval_ns(void);
+
+// Measures the host refresh interval afresh (not known until then), when the swap interval has
+// changed. Any thread.
+void fsemu_video_restart_vsync_interval(void);
 int fsemu_video_vsync_frequency(void);
 
 // The measured host refresh interval in nanoseconds: the trimmed mean of the intervals between the
@@ -196,6 +219,12 @@ static inline fsemu_video_frame_t *fsemu_video_alloc_frame(void)
 
 void fsemu_video_finalize_and_free_frame(fsemu_video_frame_t *frame);
 
+// Sets the frame's patch (fsemu_video_frame_t): a copy of rect's width x height pixels, rows stride
+// bytes apart, replacing any patch set before. Small patches only (it is copied for each frame).
+// Emulation thread, before the frame is posted.
+void fsemu_video_set_frame_patch(fsemu_video_frame_t *frame, const fsemu_rect_t *rect,
+                                 const void *pixels, int stride);
+
 // The frame number (fsemu_frame_get_emulated_frame_number) of the emulated frame whose picture the
 // emulation surface shows in the frame being drawn, or -1 while it shows none (no picture yet, or
 // dropped when the session stopped, or the surface is not in the frame). Drawing side.
@@ -218,6 +247,19 @@ int fsemu_video_get_posting_frame_number(bool after_frame_end);
 // (FSEMU_FRAME_FLAG_AUTO_CROP), and the drawing side decides the frame's upload region by its first
 // slice's mark. Emulation thread.
 fsemu_layout_crop_policy_t fsemu_video_get_frame_crop_policy(int number);
+
+// The monitor knobs (fs/emu/layout.h) of emulated frame `number` in its video standard, by which
+// the emulation thread chooses the frame's crop: read at the frame's first slice and the same for
+// all its later slices, as the crop policy. Makes the standard the one the shortcuts change.
+// Emulation thread.
+void fsemu_video_get_frame_monitor_knobs(int number, fsemu_layout_video_standard_t standard,
+                                         fsemu_layout_monitor_knobs_t *knobs);
+
+// Whether emulated frame `number` is shown with the area fit, and its picture in its video
+// standard (fsemu_layout_get_area_picture): read at the frame's first slice and the same for all
+// its later slices, as the monitor knobs. Emulation thread.
+bool fsemu_video_get_frame_area_picture(int number, fsemu_layout_video_standard_t standard,
+                                        fsemu_layout_area_picture_t *picture);
 
 // Posts a slice of emulated frame frame->number (frame->partial is the rows drawn so far, the
 // frame's height for its last slice, or 0 for a whole frame at once) to fsemu's queue, from the

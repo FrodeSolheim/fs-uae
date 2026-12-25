@@ -7,6 +7,23 @@
 
 #include "fs/emu/follow.h"
 
+int fsemu_follow_get_refreshes(int refreshes, double refresh_rate_hz, double frame_rate_hz,
+                               int max_refreshes)
+{
+    if (refresh_rate_hz <= 0.0 || frame_rate_hz <= 0.0) {
+        return 1;
+    }
+    double ratio = refresh_rate_hz / frame_rate_hz;
+    for (int n = 1; n <= max_refreshes; n++) {
+        double tolerance =
+            FSEMU_FOLLOW_TOLERANCE + (n == refreshes ? FSEMU_FOLLOW_HYSTERESIS : 0.0);
+        if (ratio / n > 1.0 - tolerance && ratio / n < 1.0 + tolerance) {
+            return n;
+        }
+    }
+    return 0;
+}
+
 void fsemu_follow_init(fsemu_follow_t *follow)
 {
     follow->following = true;

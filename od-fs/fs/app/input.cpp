@@ -408,6 +408,13 @@ static void route(const fsapp_routing_event_t *event, fsapp_routing_result_t *re
         // idles.
         fsapp_frame_wake();
     }
+    // Full keyboard emulation applies only while the emulation has the input.
+    static bool had_emulation_input = false;
+    bool emulation_input = fsapp_input_has_emulation_input();
+    if (emulation_input != had_emulation_input) {
+        had_emulation_input = emulation_input;
+        fsapp_main_on_emulation_input_changed();
+    }
     // The area is given before text input goes on, so that the input method starts with it.
     update_text_input_area(result->text_input);
     set_text_input(result->text_input);
@@ -459,6 +466,49 @@ void fsapp_input_toggle_grab(void)
     route(&event, &result);
 }
 
+static void request_grab_on_main_thread(void *userdata)
+{
+    (void)userdata;
+    fsapp_routing_event_t event = {};
+    event.kind = FSAPP_ROUTING_GRAB_REQUEST;
+    fsapp_routing_result_t result;
+    route(&event, &result);
+}
+
+void fsapp_input_request_grab(void)
+{
+    if (!SDL_RunOnMainThread(request_grab_on_main_thread, NULL, false)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not turn the input grab on: %s",
+                    SDL_GetError());
+    }
+}
+
+// The host window's focus, for routing: losing it lets go of the input grab (Alt-Tab).
+static void route_window_focus(bool focused)
+{
+    fsapp_routing_event_t event = {};
+    event.kind = focused ? FSAPP_ROUTING_WINDOW_FOCUS_GAINED : FSAPP_ROUTING_WINDOW_FOCUS_LOST;
+    fsapp_routing_result_t result;
+    route(&event, &result);
+}
+
+static void release_grab_on_main_thread(void *userdata)
+{
+    (void)userdata;
+    fsapp_routing_event_t event = {};
+    event.kind = FSAPP_ROUTING_GRAB_RELEASE;
+    fsapp_routing_result_t result;
+    route(&event, &result);
+}
+
+void fsapp_input_release_grab(void)
+{
+    if (!SDL_RunOnMainThread(release_grab_on_main_thread, NULL, false)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not let go of the input grab: %s",
+                    SDL_GetError());
+    }
+}
+
 bool fsapp_input_is_grab_wanted(void)
 {
     return SDL_GetAtomicInt(&fsapp_input.grab_wanted) != 0;
@@ -468,6 +518,15 @@ bool fsapp_input_is_grab_applied(void)
 {
     FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE();
     return fsapp_routing_is_grab_applied(get_routing());
+}
+
+bool fsapp_input_has_emulation_input(void)
+{
+    FSAPP_MAINTHREAD_ASSERT_HOST_WINDOW_SIDE();
+    const void *emulation_surface = fsapp_input.emulation_surface;
+    return fsapp_routing_is_grab_applied(get_routing()) ||
+           (emulation_surface != NULL &&
+            fsapp_routing_get_key_target(get_routing()) == emulation_surface);
 }
 
 bool fsapp_input_get_pointer_position(float *x, float *y)
@@ -480,9 +539,14 @@ bool fsapp_input_get_pointer_position(float *x, float *y)
     return fsapp_routing_is_pointer_inside(get_routing());
 }
 
-// Whether a key event is the shortcut modifier's, or comes while it is held.
+// Whether a key event is the shortcut modifier's, or comes while it is held; never in full keyboard
+// emulation, where Mod reaches the Amiga (the keys pressed while F12 is held are the shortcut
+// registry's).
 static bool is_shortcut_modifier_event(const SDL_Event *event)
 {
+    if (fsapp_main_is_full_keyboard_applied()) {
+        return false;
+    }
     return event->key.scancode == fsapp_main_get_shortcut_mod_scancode() ||
            (event->key.mod & fsapp_main_get_shortcut_mod()) != 0;
 }
@@ -759,9 +823,11 @@ static void queue_pointer_event(const SDL_Event *event, const fsapp_routing_even
         return;
     case SDL_EVENT_MOUSE_WHEEL: {
         queued.kind = FSAPP_INPUT_EVENT_POINTER_WHEEL;
-        float direction = event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
-        queued.wheel_x = event->wheel.x * direction;
-        queued.wheel_y = event->wheel.y * direction;
+        // As SDL gives them: with the scrolling direction the user chose for the system (natural
+        // scrolling, SDL_MOUSEWHEEL_FLIPPED, reversed), as other programs scroll. The emulation
+        // gets the physical direction instead (fs/emu/mainloop.cpp).
+        queued.wheel_x = event->wheel.x;
+        queued.wheel_y = event->wheel.y;
         break;
     }
     default:
@@ -901,9 +967,11 @@ int fsapp_input_handle_event(const SDL_Event *event)
         return FSAPP_INPUT_TO_EVENT_HOOKS | FSAPP_INPUT_TO_UI_COPY;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         queue_event(fsapp_routing_get_key_target(get_routing()), FSAPP_INPUT_EVENT_FOCUS_OUT, NULL);
+        route_window_focus(false);
         return 0;
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
         queue_event(fsapp_routing_get_key_target(get_routing()), FSAPP_INPUT_EVENT_FOCUS_IN, NULL);
+        route_window_focus(true);
         return 0;
     case SDL_EVENT_WINDOW_MOUSE_ENTER:
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:

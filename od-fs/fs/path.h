@@ -93,6 +93,31 @@ char *FS_JoinPathNullTerminated(const char *first, ...) FS_PATH_SENTINEL;
 char *FS_GetParentPath(const char *path);
 
 /**
+ * Clean up an absolute path without changing what it names, as FS-UAE shows and uses the folders
+ * it finds (a relative base_dir in Paths.ini gives `<portable>/../../Amiga`).
+ *
+ * `.` elements and repeated separators are removed, and so is a separator at the end. Each `..`
+ * is removed together with the element before it, except, outside Windows, when that element is a
+ * symbolic link on disk: the system takes `link/..` to the parent of the link's target, so that
+ * `..` and the rest of the path are kept. On Windows, the system removes `..` as text before it
+ * follows any link (as GetFullPathNameW does), so every `..` goes. A `..` right after the root
+ * goes, as the root is its own parent. The root is kept as it is written, and the elements after
+ * it are joined with FS_PATH_SEPARATOR.
+ *
+ * A relative path, and a path that starts with two separators (a UNC path on Windows), are copied
+ * unchanged. The result is never longer than the path.
+ *
+ * Free the returned string with SDL_free() when it is no longer needed.
+ *
+ * \param path the path, in UTF-8.
+ * \returns a newly allocated path in UTF-8 on success or NULL on failure; call SDL_GetError() for
+ *          more information.
+ *
+ * \threadsafety It is safe to call this function from any thread.
+ */
+char *FS_CleanPath(const char *path);
+
+/**
  * Check whether a path is a directory, following symbolic links.
  *
  * To check whether a path exists at all, call `SDL_GetPathInfo(path, NULL)`.

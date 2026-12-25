@@ -7,6 +7,9 @@ starts (fractions allowed). An item is one of:
 - The path of a .uae file, started as the command line starts one, or of a .fs-uae file, started as
   the configuration window's Start starts its configuration; either through the launch lifecycle
   (with a session running, it stops first).
+- The path of a file an emulator plugin runs (fsemu.emulatorplugins), started in it as the command
+  line starts one, through the launch lifecycle.
+- "reset", which resets the current launch's session as the session window's Reset does.
 - "restart", which posts the restart input action (the core's own restart, with the options the
   session runs with).
 - "stop", which stops the current launch's session through the launch lifecycle, with nothing to
@@ -31,19 +34,21 @@ from collections.abc import Callable
 
 import fsemu
 from fsapp.timerservice import TimerService
+from fsemu.emulatorplugins import emulator_plugin_for_file
 from fsuae import launches, messages, testoptions
 from fsuae.startconfig import restart_with_options
 from fsuae.testoptions import parse_timed
 from uae.config.files import load_configuration, load_uae_file
 from uae.inputevent import InputEvent
 
-from app.launch import start_configuration
+from app.launch import reset_session, start_configuration, start_emulator_plugin
 
 logger = logging.getLogger(__name__)
 
 VARIABLE = "FSUAE_TEST_LAUNCHES"
 RESTART = "restart"
 STOP = "stop"
+RESET = "reset"
 CORE_START = "core:"
 CORE_STOP = "core-stop:"
 
@@ -58,11 +63,14 @@ def handle(items: list[str], start_file: Callable[[str], None]) -> None:
         if item == RESTART:
             logger.info("Restart input action (%s)", VARIABLE)
             fsemu.post(InputEvent.SPC_RESTART)
+        elif item == RESET:
+            logger.info("Reset (%s)", VARIABLE)
+            reset_session()
         elif item == STOP:
-            live = launches.current()
+            current = launches.current_launch()
             preparing = launches.preparing()
-            if live is not None:
-                logger.info("Stop launch %d (%s)", live.launch, VARIABLE)
+            if current is not None:
+                logger.info("Stop launch %d (%s)", current.number, VARIABLE)
             elif preparing is not None:
                 logger.info("Stop launch %d while prepared (%s)", preparing.number, VARIABLE)
             else:
@@ -75,6 +83,9 @@ def handle(items: list[str], start_file: Callable[[str], None]) -> None:
             messages.stop_session(number)
         elif item.startswith(CORE_START):
             send_start_message(item.removeprefix(CORE_START))
+        elif (plugin := emulator_plugin_for_file(item)) is not None:
+            logger.info("Start %s in the %s plugin (%s)", item, plugin.title, VARIABLE)
+            start_emulator_plugin(item, plugin)
         elif item.endswith(".fs-uae"):
             logger.info("Start %s (%s)", item, VARIABLE)
             start_fs_uae_file(item)
@@ -87,7 +98,7 @@ def handle(items: list[str], start_file: Callable[[str], None]) -> None:
 
 def start_fs_uae_file(path: str) -> None:
     """Starts a .fs-uae file's configuration as the configuration window's Start does (its error
-    as an error notification)."""
+    is reported, show_start_error)."""
     path = os.path.abspath(path)
     loaded, _ = load_configuration(path)
     start_configuration(loaded.configuration, path)

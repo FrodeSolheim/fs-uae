@@ -1,8 +1,8 @@
 import logging
 import os
 
-from fsapp.surfaceapi._handover import CHROME_BAND, set_band
-from fsapp.surfaceapi.v1 import Band
+from fsapp.api.surface._handover import CHROME_BAND, set_band
+from fsapp.api.surface.v1 import Band
 from fsgui.borderlesswindow import BorderlessWindow
 from fsgui.scale import get_scale, line_to_pixels, scaled
 from fsgui.types import PixelSize
@@ -31,7 +31,10 @@ class MainWindowBorder:
     # Set by the main window.
     title_bar: MainWindowTitleBar
 
-    def __init__(self):
+    def __init__(self, *, native_decorations: bool = False):
+        # With the desktop's title bar and borders, there are none of FS-UAE's, except the title
+        # bar's space in full screen.
+        self._native = native_decorations
         self._maximized = False
         self._fullscreen = False
 
@@ -49,7 +52,7 @@ class MainWindowBorder:
         # FIXME: Maybe detect Wayland/Linux here... -Not entirely correct yet, we could be
         # running on XWayland...
         # In design units.
-        if os.environ.get("WAYLAND_DISPLAY"):
+        if os.environ.get("WAYLAND_DISPLAY") and not native_decorations:
             self._outline = 1
         else:
             self._outline = 0
@@ -87,7 +90,11 @@ class MainWindowBorder:
     def top(self) -> int:
         # In fullscreen, the title bar keeps its space although it is shown only at times, so that
         # it does not cover the windows when it shows.
-        if self._fullscreen or self._maximized:
+        if self._fullscreen:
+            return scaled(TITLE_BAR_HEIGHT)
+        if self._native:
+            return 0
+        if self._maximized:
             return scaled(TITLE_BAR_HEIGHT)
         return scaled(TITLE_BAR_HEIGHT) + self.outline + self._inner_top
 
@@ -100,15 +107,15 @@ class MainWindowBorder:
 
     @property
     def left(self) -> int:
-        return 0 if (self._fullscreen or self._maximized) else self._side
+        return 0 if (self._fullscreen or self._maximized or self._native) else self._side
 
     @property
     def right(self) -> int:
-        return 0 if (self._fullscreen or self._maximized) else self._side
+        return 0 if (self._fullscreen or self._maximized or self._native) else self._side
 
     @property
     def bottom(self) -> int:
-        return 0 if (self._fullscreen or self._maximized) else self._side
+        return 0 if (self._fullscreen or self._maximized or self._native) else self._side
 
     def _resize_border(self, fullscreen: bool, maximized: bool, size: PixelSize) -> None:
         """Places the title bar and the border around the client area of a host window of size (in
@@ -117,7 +124,7 @@ class MainWindowBorder:
         self._fullscreen = fullscreen
         self._maximized = maximized
 
-        show_border = not fullscreen and not maximized
+        show_border = not fullscreen and not maximized and not self._native
 
         self.top_border.set_visible(show_border)
         self.left_border.set_visible(show_border)
@@ -126,6 +133,12 @@ class MainWindowBorder:
 
         scale = get_scale()
         top = self.top
+
+        if self._native and not fullscreen:
+            # The title bar is hidden; placed in full screen's place.
+            self.title_bar.set_position((0, -scaled(TITLE_BAR_HEIGHT) / scale))
+            self.title_bar.set_size((size[0] / scale, TITLE_BAR_HEIGHT))
+            return
 
         if fullscreen or maximized:
             self.title_bar.set_position((0, -top / scale))

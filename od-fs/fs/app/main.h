@@ -51,7 +51,8 @@ void fsapp_main_set_test_system_theme(SDL_SystemTheme theme);
 // (fs/app/shortcuts.h has the rules) for each key event before anything else sees it. The key
 // events of a shortcut are consumed: they reach neither routing (fs/app/input.h), the event hooks
 // (the Amiga), fsapp's handling nor the copy for the UI thread. fsapp registers F11 and Mod+F
-// (fullscreen), Mod+G (the input grab, fsapp_input_toggle_grab) and Mod+Q (quit); Python code
+// (fullscreen), Mod+G (the input grab, fsapp_input_toggle_grab), Mod+K (full keyboard emulation)
+// and Mod+Q (quit), and makes F12 a modifier key too (F12+G is Mod+G); Python code
 // registers with _fsapp.register_shortcut, whose callback runs on the UI thread in its next UI
 // frame.
 
@@ -63,8 +64,8 @@ SDL_Keymod fsapp_main_get_shortcut_mod(void);
 // The key of Mod: SDL_SCANCODE_LALT, or SDL_SCANCODE_LGUI on macOS.
 SDL_Scancode fsapp_main_get_shortcut_mod_scancode(void);
 
-// Called on the main thread (the host window side) when the shortcut is pressed (not for its
-// repeats or its release).
+// Called on the main thread (the host window side) when the shortcut is pressed (and for its
+// repeats when it repeats; not for its release).
 typedef void (*fsapp_main_shortcut_callback_t)(void *data);
 
 // Registers a shortcut: the key with the modifiers that must be down (others may be down too;
@@ -73,6 +74,39 @@ typedef void (*fsapp_main_shortcut_callback_t)(void *data);
 // after fsapp_main_init; any thread.
 int fsapp_main_register_shortcut(SDL_Keycode key, SDL_Keymod modifiers,
                                  fsapp_main_shortcut_callback_t callback, void *data);
+
+// Sets a registered shortcut's flags (fs/app/shortcuts.h: FSAPP_SHORTCUTS_REPEATS, and
+// FSAPP_SHORTCUTS_EMULATION_INPUT for one that is only a shortcut while the emulation has the
+// input, which is while the emulation surface is the key target or the input grab is applied).
+// Returns false for an unknown id. Any thread.
+bool fsapp_main_set_shortcut_flags(int id, unsigned flags);
+
+// Full keyboard emulation: every key goes to the Amiga, as far as the system allows. Mod is no
+// longer a shortcut modifier (it and the keys pressed with it reach the Amiga), F12 is the only one
+// (F12+K turns the mode off, F12+Q quits), the keyboard is grabbed (SDL_SetWindowKeyboardGrab, and
+// on macOS the system's hot keys turned off while the host window has the focus), and the system's
+// quit keys (Cmd+Q, Alt+F4) no longer quit, all only while the emulation has the input. Only while
+// an emulation session runs: Mod+K (and F12+K) toggles it then, only while the emulation has the
+// input (it does nothing without a session or in the F12 workspace), and _fsapp.set_full_keyboard
+// from Python asks for it, on from the session's start when asked before. A change pushes the app
+// event FSAPP_FULL_KEYBOARD (intdata 1 when on, 0 when off, -1 when off because the session ended).
+bool fsapp_main_is_full_keyboard(void);
+
+// Whether full keyboard emulation is applied: on, and the emulation has the input
+// (fsapp_input_has_emulation_input). Only then is the keyboard grabbed and Mod ignored; while a UI
+// window has the keys (the F12 workspace over the session), keys and shortcuts are as without it.
+// Any thread.
+bool fsapp_main_is_full_keyboard_applied(void);
+
+// Called by routing when the emulation gets or loses the input. Host window side.
+void fsapp_main_on_emulation_input_changed(void);
+
+// Turns full keyboard emulation on or off: on while a session runs. Host window side.
+void fsapp_main_set_full_keyboard(bool on);
+
+// Whether an emulation session runs (from its first emulated frame until it ends), as fsemu tells
+// it (fsemu_mainloop_set_session). Any thread; taken in on the host window side.
+void fsapp_main_set_session_running(bool running);
 
 // Looks up a key event in the shortcut registry: returns true if it belongs to a shortcut (and is
 // consumed), after calling its callback (or queueing a Python one) on the shortcut's press, and
@@ -112,8 +146,10 @@ const char *fsapp_main_get_error(void);
 // returns its record at once; the window itself exists once the main loop has handled the request
 // (g_fsapp_window and g_window are set then). Called on the UI thread (_fsapp's create_window does
 // the same). The size is in pixels. Without the window or the context, the program stops with an
-// error.
-fsapp_window_t *fsapp_main_create_window(const char *title, int width, int height, bool fullscreen);
+// error. With native_decorations, the window has the desktop's title bar and borders, and the size
+// is its client area's; otherwise it is borderless, and the UI draws its own.
+fsapp_window_t *fsapp_main_create_window(const char *title, int width, int height, bool fullscreen,
+                                         bool native_decorations);
 
 // Sets the colour the host window is cleared with. Called on the UI thread (_fsapp's
 // set_window_background_color does the same).

@@ -38,6 +38,9 @@ typedef enum fsapp_gldraw_program {
     // Draws part of streamed content's texture into its picture rectangle and writes alpha 1
     // (fsapp_gldraw_draw_texture_part).
     FSAPP_GLDRAW_PROGRAM_STREAMED,
+    // As the streamed-content program, with the sharp filter (fsapp_gldraw_set_texture_scale, and
+    // linear filtering on the texture).
+    FSAPP_GLDRAW_PROGRAM_STREAMED_SHARP,
     // Draws the background dots (fsapp_gldraw_draw_dots), premultiplied, transparent between them.
     FSAPP_GLDRAW_PROGRAM_DOTS,
     // Draws a shadow (fsapp_gldraw_draw_shadow), premultiplied, nothing inside its surface's box.
@@ -79,6 +82,11 @@ void fsapp_gldraw_set_opacity(float opacity, bool opaque_content);
 // half a texel.
 void fsapp_gldraw_draw_texture_part(GLuint texture, const SDL_FRect *rect, double depth,
                                     const SDL_FRect *part, const SDL_FRect *clamp);
+
+// Set the texture's size in texels and the scale it is drawn at (pixels per texel, across and down)
+// for the following draws with the sharp streamed-content program begun.
+void fsapp_gldraw_set_texture_scale(int texture_width, int texture_height, float scale_x,
+                                    float scale_y);
 
 // Fill the rectangle (as for fsapp_gldraw_draw_texture) with the colour (components 0 to 1, written
 // as given: premultiplied for a translucent fill), with the fill program begun.

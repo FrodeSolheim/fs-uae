@@ -25,7 +25,11 @@
  *   toggled by Mod+G) and applied (relative mouse mode) only while wanted and the focused tree's
  *   key target is the emulation surface: focus on another tree suspends it, and focus back applies
  *   it again. The toggle changes nothing while the key target is another surface; turning the grab
- *   on focuses the emulation surface's tree.
+ *   on focuses the emulation surface's tree. The program's request (the automatic grab at a
+ *   session's start) makes it wanted without moving focus, while the host window has the focus,
+ *   and is ignored otherwise. The host window losing the focus (Alt-Tab) lets go of the grab, and
+ *   the focus coming back does not turn it on again. The host window counts as without the focus
+ *   until its first focus gain.
  * - The Amiga has the input while the key target is the emulation surface or the grab is applied.
  * - A key the shortcut registry consumed goes to its shortcut. Other keys, and gamepad buttons and
  *   axes, go to the Amiga when it has the input, else to the key target (gamepads through the
@@ -148,6 +152,14 @@ typedef enum fsapp_routing_event_kind {
     // The user toggled the input grab (Mod+G): off when applied, else on; nothing while a UI
     // surface has focus.
     FSAPP_ROUTING_GRAB_TOGGLE,
+    // The program lets go of the input grab: off, applied or suspended.
+    FSAPP_ROUTING_GRAB_RELEASE,
+    // The program asks for the input grab: wanted (applied when the key target is the emulation
+    // surface, else suspended), unless the host window does not have the focus.
+    FSAPP_ROUTING_GRAB_REQUEST,
+    // The host window gained or lost the (keyboard) focus; losing it lets go of the grab.
+    FSAPP_ROUTING_WINDOW_FOCUS_GAINED,
+    FSAPP_ROUTING_WINDOW_FOCUS_LOST,
     // A key (code: the scancode), pressed or released; also a repeat.
     FSAPP_ROUTING_KEY,
     // A gamepad button (code: SDL_GamepadButton) of device, pressed or released.

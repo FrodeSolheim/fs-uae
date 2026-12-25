@@ -83,10 +83,15 @@ class FSUAETheme(Theme):
 
     # --- Workspace windows ---
 
-    # The outline around a workspace window, the title bar's text and glyphs while the window is
+    # The outline around a workspace window below its title bar (not too dark, as it casts a
+    # shadow too), and around an unfocused window's title bar (around a focused one's it is
+    # fsgui's window_outline_focused, the accent darkened). The outline around the workspace's
+    # panels and the dock's tiles. The title bar's text and glyphs while the window is
     # focused and not (the bar is fsgui's title_bar_colour), and the gadgets' background (a colour
     # at an alpha from 0 to 1, blended onto the bar), with its alpha normally, under the pointer
     # and pressed.
+    workspace_window_outline: TColour = (0xA0, 0xA0, 0xA0, 0xFF)
+    window_outline_unfocused: TColour = (0xA0, 0xA0, 0xA0, 0xFF)
     workspace_outline: TColour = (0x88, 0x88, 0x88, 0xFF)
     title_bar_focused_text: TColour = Colour.WHITE
     title_bar_unfocused_text: TColour = (0x56, 0x56, 0x56, 0xFF)
@@ -175,6 +180,16 @@ class FSUAETheme(Theme):
     alerts_dot: TColour = (0xF0, 0xBD, 0x1E, 0xFF)
     alerts_dot_outline: TColour = (0x26, 0x26, 0x26, 0xFF)
 
+    # --- The Clock (fsuae/clock) ---
+
+    # The analogue face, its rim, its marks, the hour and minute hands, and the second hand (in
+    # the accent's place: a red as on the original's second hand, which the screen's pens gave).
+    clock_face: TColour = (0xFF, 0xFF, 0xFF, 0xFF)
+    clock_rim: TColour = (0x26, 0x26, 0x26, 0xFF)
+    clock_marks: TColour = (0x26, 0x26, 0x26, 0xFF)
+    clock_hands: TColour = (0x1A, 0x1E, 0x27, 0xFF)
+    clock_second_hand: TColour = (0xD0, 0x3A, 0x2F, 0xFF)
+
     # --- The ROM manager ---
 
     # Body text and values (the ROM manager's explanations).
@@ -213,6 +228,33 @@ class FSUAETheme(Theme):
         }
     )
 
+    # --- The Settings window's boxes (fsuae/gui/settingsbox.py, themecards.py, switches.py) ---
+
+    # A box of settings is card_background in this outline, its rows apart by the divider.
+    settings_box_outline: TColour = (0xD0, 0xD0, 0xD0, 0xFF)
+    settings_row_divider: TColour = (0xE2, 0xE2, 0xE2, 0xFF)
+    # A theme card: its background and outline, the outline under the pointer (the chosen card's is
+    # the accent), and its preview's outline.
+    option_card_background: TColour = Colour.WHITE
+    option_card_outline: TColour = (0xC8, 0xC8, 0xC8, 0xFF)
+    option_card_hover_outline: TColour = (0x8A, 0x5A, 0x91, 0xFF)
+    option_preview_outline: TColour = (0xB8, 0xB8, 0xB8, 0xFF)
+    # A radio indicator not chosen: its inside and its ring.
+    radio_background: TColour = Colour.WHITE
+    radio_outline: TColour = (0x9A, 0x9A, 0x9A, 0xFF)
+    # A two-way switch: its track, the chosen option on it, and the other option's text.
+    switch_track: TColour = (0xDC, 0xDC, 0xDC, 0xFF)
+    switch_selected: TColour = Colour.WHITE
+    switch_unselected_text: TColour = (0x4A, 0x4A, 0x4A, 0xFF)
+    # A toggle switch's track while off (the accent while on), and its knob.
+    toggle_off_track: TColour = (0xBD, 0xBD, 0xBD, 0xFF)
+    toggle_knob: TColour = Colour.WHITE
+    # A slider's track to the right of its thumb (to the left it is the accent; the thumb is too).
+    slider_track: TColour = (0xD0, 0xD0, 0xD0, 0xFF)
+    # A tag after a setting's label ("Next start"): its background (its text is
+    # accent_foreground).
+    tag_background: TColour = (0xEF, 0xE3, 0xF1, 0xFF)
+
     # --- Colours from the accent ---
 
     @property
@@ -250,6 +292,8 @@ class FSUAEDarkTheme(FSUAETheme, DarkTheme):
     # REVIEW: A first value, judged in one grab; tune on screen.
     window_shadow: BoxShadow | None = BoxShadow(colour=(0x00, 0x00, 0x00), alpha=0.5)
 
+    workspace_window_outline: TColour = (0x10, 0x10, 0x12, 0xFF)
+    window_outline_unfocused: TColour = (0x10, 0x10, 0x12, 0xFF)
     workspace_outline: TColour = (0x10, 0x10, 0x12, 0xFF)
     title_bar_focused_text: TColour = Colour.WHITE
     title_bar_unfocused_text: TColour = (0xA8, 0xAB, 0xB1, 0xFF)
@@ -309,6 +353,12 @@ class FSUAEDarkTheme(FSUAETheme, DarkTheme):
     alerts_dot: TColour = (0xF0, 0xBD, 0x1E, 0xFF)
     alerts_dot_outline: TColour = (0x10, 0x10, 0x12, 0xFF)
 
+    clock_face: TColour = (0x2A, 0x2C, 0x31, 0xFF)
+    clock_rim: TColour = (0x8A, 0x8D, 0x93, 0xFF)
+    clock_marks: TColour = (0xB8, 0xBB, 0xC0, 0xFF)
+    clock_hands: TColour = (0xE6, 0xE7, 0xEA, 0xFF)
+    clock_second_hand: TColour = (0xF0, 0x6A, 0x5E, 0xFF)
+
     # REVIEW: Stand-ins: only the ROM manager's light colours are designed.
     body_text: TColour = (0xCB, 0xCE, 0xD2, 0xFF)
     rom_found: tuple[TColour, TColour] = ((0x1E, 0x3A, 0x28, 0xFF), (0x8F, 0xD8, 0xA8, 0xFF))
@@ -321,6 +371,22 @@ class FSUAEDarkTheme(FSUAETheme, DarkTheme):
     rom_amiga_forever_icon: TColour = (0x6E, 0x96, 0xDC, 0xFF)
 
     sidebar_hover: TColour = (0x38, 0x3B, 0x41, 0xFF)
+
+    settings_box_outline: TColour = (0x42, 0x45, 0x4B, 0xFF)
+    settings_row_divider: TColour = (0x3A, 0x3C, 0x41, 0xFF)
+    option_card_background: TColour = (0x38, 0x3B, 0x41, 0xFF)
+    option_card_outline: TColour = (0x50, 0x54, 0x5B, 0xFF)
+    option_card_hover_outline: TColour = (0xB0, 0x7A, 0xBA, 0xFF)
+    option_preview_outline: TColour = (0x5A, 0x5E, 0x65, 0xFF)
+    radio_background: TColour = (0x20, 0x22, 0x25, 0xFF)
+    radio_outline: TColour = (0x7F, 0x82, 0x88, 0xFF)
+    switch_track: TColour = (0x1A, 0x1C, 0x1E, 0xFF)
+    switch_selected: TColour = (0x45, 0x48, 0x4F, 0xFF)
+    switch_unselected_text: TColour = (0xA8, 0xAB, 0xB1, 0xFF)
+    toggle_off_track: TColour = (0x50, 0x54, 0x5B, 0xFF)
+    toggle_knob: TColour = (0xE5, 0xE6, 0xE9, 0xFF)
+    slider_track: TColour = (0x50, 0x54, 0x5B, 0xFF)
+    tag_background: TColour = (0x4A, 0x2D, 0x50, 0xFF)
 
     @property
     def drop_highlight(self) -> TColour:

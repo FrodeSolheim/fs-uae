@@ -87,11 +87,20 @@ class SessionWarning:
 
 
 @dataclass(frozen=True)
+class SessionFailed:
+    """An emulator plugin's session could not be started, or stopped with an error: why, for the
+    user, where the plugin tells it (a few lines), else "". The stopped event follows."""
+
+    reason: str
+
+
+@dataclass(frozen=True)
 class SessionStopped:
     """The launch's session has stopped on a stop command: its shutdown is complete (its floppies,
     hard drives and other files flushed and closed), and the core waits for the next start."""
 
 
-# The events a launch's LiveState takes; it does not take warnings or the stopped event.
+# The events a launch's LiveState takes; it does not take warnings, or the failed and stopped
+# events.
 LiveEvent = Outcome | SessionChange
-Event = LiveEvent | SessionWarning | SessionStopped
+Event = LiveEvent | SessionWarning | SessionFailed | SessionStopped

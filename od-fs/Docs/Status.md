@@ -30,7 +30,7 @@ Basic mouse/keyboard GUI via F12 is implemented: a dock, configuration windows, 
 
 Keys reach the Amiga only while it has the keyboard focus. While a UI window (the configuration window or the F12 session window) has focus, typing does not reach the Amiga; clicking on the Amiga or closing the window gives the keys back.
 
-Shortcuts (Mod is Alt, or Cmd on macOS) never reach the Amiga: F11 or Mod+F (fullscreen), F12 (the UI's windows, the dock and the session window along the bottom), Mod+B (the session window), Mod+D (the dock), Mod+G (mouse grab), Mod+Q (quit), Mod+P (pause), Mod+S (integer scaling), Mod+K (auto-crop) and Mod+O (performance graph). Neither does the Left Alt (or Left Cmd) key itself, nor any key pressed while it is held. Other keys, such as F10, go only to the Amiga.
+Shortcuts (Mod is Alt, or Cmd on macOS) never reach the Amiga: F11 or Mod+F (fullscreen), F12 (the UI's windows, the dock and the session window along the bottom), Mod+B (the session window), Mod+D (the dock), Mod+G (mouse grab), Mod+Q (quit), Mod+P (pause), Mod+S (integer scaling), Mod+Z (auto-crop, only while the Amiga has the keyboard), Mod+J (pacing), Mod+O (performance graph), Mod+K ([full keyboard emulation](Full%20keyboard%20emulation.md)), and Mod+arrows and Mod+Shift+arrows (the picture's position and size, only while the Amiga has the keyboard). Neither does the Left Alt (or Left Cmd) key itself, nor any key pressed while it is held. F12 is a shortcut key too: F12 with another key is Mod with it (F12+G is Mod+G), and F12 alone shows the UI when it is released. In full keyboard emulation, Mod and the keys pressed with it go to the Amiga, and F12 is the only way to the shortcuts. Other keys, such as F10, go only to the Amiga.
 
 On high-DPI screens the user interface follows the desktop's display scale and the Amiga picture is drawn in device pixels ([High-DPI support](High-DPI%20support.md)).
 
@@ -44,11 +44,11 @@ Fullscreen mode is implemented. Must be toggled with F11 or Alt/Cmd+F. UAE gfx_f
 
 Video output is working, but with limited configurability. FS-UAE currently only shows a fixed view of the Amiga display displayed at approximate 4:3 display aspect ratio. UAE gfx_ options for setting display output parameters and filters are generally ignored/non-working.
 
-A few additional features have preliminary implementation (with Cmd instead of Alt on macOS): Alt+K toggles auto-crop, Alt+S toggles integer scaling mode, Alt+P toggles pause, and Alt+O (or `fs.performance_gui=sidebars` or `fs.performance_gui=detailed` in the config) toggles the detailed performance graph ([how to read it](Performance%20graphs.md)).
+A few additional features have preliminary implementation (with Cmd instead of Alt on macOS): Alt+arrows move the picture and Alt+Shift+arrows make it larger or smaller, as a monitor's position and size knobs do (`fs.monitor_h_position`, `fs.monitor_v_position`, `fs.monitor_h_size` and `fs.monitor_v_size` in the config, `fs.monitor_ntsc_h_size` and `fs.monitor_ntsc_v_size` for NTSC, or the same keys without `fs.` in `Settings.ini`; the shortcuts change only the running session), plugins can show a part of the picture as large as the window allows, in whole steps of Amiga pixels unless the Settings window's Integer scaling is off (`integer_scaling = 0` in `Settings.ini`, or `fs.integer_scaling` in the config), Alt+K toggles auto-crop, Alt+S goes through normal, lines (even lines, exact 4:3) and integer scaling, Alt+I goes through the filters (sharp, the default, nearest and linear), Alt+P toggles pause, and Alt+O goes through the performance graph's views (or `fs.performance_gui` in the config: `simple`, `detailed`, `sidebars` or `off`) ([how to read it](Performance%20graphs.md)).
 
 Adaptive sync (G-Sync/FreeSync) probably works fine. With v-sync, each frame is planned from a predicted vertical blank of the display (using presentation feedback on Wayland and X11), and the emulation is paced line by line, with input read at every scanline.
 
-RetroArch's GLSL shader presets (`.glslp`), such as libretro's CRT shaders, can be put on the picture with the `fs.shader` key in a `.uae` configuration ([Shaders](Shaders.md)); there is no setting for them in the UI yet.
+RetroArch's GLSL shader presets (`.glslp`), such as libretro's CRT shaders, can be put on the picture from the Settings window's Shaders page, or with the `fs.shader` key in a `.uae` configuration ([Shaders](Shaders.md)).
 
 Audio output is working, but with limited configurability. UAE options for specifying stereo separation works. FS-UAE decides frequency and output device (using OS default device) by itself. Paula runs at the audio device's own rate, with a small rate adjustment that keeps the audio buffer at its target level.
 
@@ -56,9 +56,11 @@ Keyboard input works, but is not configurable (no custom key mapping, no shortcu
 
 Joystick: Cursor keys/right ctrl or alt, right shift emulates joystick, or real gamepads can be used. Not configurable except for choosing input devices in the UI. SDL's own game controller mappings are used.
 
+Gamepads and joysticks only work while the FS-UAE window has focus, unless the Settings window's Controllers page says otherwise. See [Controllers](Controllers.md).
+
 Gamepads are hot pluggable and should in most cases be recognised / auto-configured. If not, there is not yet any UI to configure the gamepad.
 
-Mouse input works. A left click on the Amiga grabs the mouse (the click itself does not reach the Amiga), a middle click lets it go, and Alt+G (Cmd+G on macOS) toggles the grab. The grab is let go while a UI window has keyboard focus, and comes back when the Amiga has it again. Not configurable yet. Absolute mouse / mousehack / tablet mode is not implemented yet. See [Mouse input](Mouse%20input.md), also for trackpads.
+Mouse input works. The mouse is grabbed when the emulation starts (the Settings window's Mouse page, or `fs.initial_input_grab`, can turn that off), and switching to another window lets go of it. A left click on the Amiga grabs the mouse (the click itself does not reach the Amiga), a middle click lets it go, and Alt+G (Cmd+G on macOS) toggles the grab. The grab is let go while a UI window has keyboard focus, and comes back when the Amiga has it again. Absolute mouse / mousehack / tablet mode is not implemented yet. See [Mouse input](Mouse%20input.md), also for trackpads.
 
 Net play is not implemented yet.
 
@@ -78,7 +80,7 @@ MT-32 / CM-32L emulation is built in (with your own MT-32 ROMs), and MIDI output
 
 JIT: Working on x86-64, and on ARM64 (Linux, and macOS on Apple silicon).
 
-RTG / UAGFX / Picasso96: Basic output works, and the graphics cards are available. The RTG mouse pointer (Picasso96's hardware sprite) is not drawn.
+RTG / UAGFX / Picasso96: Basic output works, and the graphics cards are available. The RTG mouse pointer (Picasso96's hardware sprite, `gfxcard_hardware_sprite`) is drawn as part of the picture.
 
 PPC emulation: Working with the QEMU-UAE plugin (the AmigaOS 4.1 Final Edition install CD boots on a CyberStorm PPC).
 

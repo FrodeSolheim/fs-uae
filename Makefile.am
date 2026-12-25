@@ -1308,6 +1308,8 @@ libfsemu_a_SOURCES = \
 	od-fs/fs/emu/control.h \
 	od-fs/fs/emu/controller.cpp \
 	od-fs/fs/emu/controller.h \
+	od-fs/fs/emu/emulatorplugin.cpp \
+	od-fs/fs/emu/emulatorplugin.h \
 	od-fs/fs/emu/emuthread.cpp \
 	od-fs/fs/emu/emuthread.h \
 	od-fs/fs/emu/events.cpp \
@@ -1322,6 +1324,8 @@ libfsemu_a_SOURCES = \
 	od-fs/fs/emu/frameinfo.h \
 	od-fs/fs/emu/graphrows.cpp \
 	od-fs/fs/emu/graphrows.h \
+	od-fs/fs/emu/freerun.cpp \
+	od-fs/fs/emu/freerun.h \
 	od-fs/fs/emu/gamemode.cpp \
 	od-fs/fs/emu/gamemode.h \
 	od-fs/fs/emu/glib.h \
@@ -1358,6 +1362,27 @@ libfsemu_a_SOURCES = \
 	od-fs/fs/emu/options.h \
 	od-fs/fs/emu/perfgui.cpp \
 	od-fs/fs/emu/perfgui.h \
+	od-fs/fs/emu/plugins/cap32fs.h \
+	od-fs/fs/emu/plugins/caprice32.cpp \
+	od-fs/fs/emu/plugins/caprice32.h \
+	od-fs/fs/emu/plugins/dosbox.cpp \
+	od-fs/fs/emu/plugins/dosbox.h \
+	od-fs/fs/emu/plugins/dosboxfs.h \
+	od-fs/fs/emu/plugins/fuse.cpp \
+	od-fs/fs/emu/plugins/fuse.h \
+	od-fs/fs/emu/plugins/fusefs.h \
+	od-fs/fs/emu/plugins/hatari.cpp \
+	od-fs/fs/emu/plugins/hatari.h \
+	od-fs/fs/emu/plugins/hatarifs.h \
+	od-fs/fs/emu/plugins/mame.cpp \
+	od-fs/fs/emu/plugins/mame.h \
+	od-fs/fs/emu/plugins/mamefs.h \
+	od-fs/fs/emu/plugins/mednafen.cpp \
+	od-fs/fs/emu/plugins/mednafen.h \
+	od-fs/fs/emu/plugins/mednafenfs.h \
+	od-fs/fs/emu/plugins/vice.cpp \
+	od-fs/fs/emu/plugins/vice.h \
+	od-fs/fs/emu/plugins/vicefs.h \
 	od-fs/fs/emu/python.cpp \
 	od-fs/fs/emu/python.h \
 	od-fs/fs/emu/quit.cpp \
@@ -1379,6 +1404,8 @@ libfsemu_a_SOURCES = \
 	od-fs/fs/emu/sdlinput.h \
 	od-fs/fs/emu/slotplanner.cpp \
 	od-fs/fs/emu/slotplanner.h \
+	od-fs/fs/emu/smoothness.cpp \
+	od-fs/fs/emu/smoothness.h \
 	od-fs/fs/emu/stripe.cpp \
 	od-fs/fs/emu/stripe.h \
 	od-fs/fs/emu/testactions.cpp \
@@ -2335,6 +2362,7 @@ EXTRA_DIST += $(TESTS) $(EXTRA_TESTS) \
 	od-fs/build/dist/obs/obs-files.sh \
 	od-fs/build/dist/obs/obs-origin.sh \
 	od-fs/build/dist/rpm/fs-uae.spec \
+	od-fs/fs/emu/plugins/README.md \
 	od-fs/icon/fs-uae-mark.svg \
 	od-fs/icon/fs-uae-square.svg \
 	od-fs/icon/icon.json \
@@ -2685,6 +2713,7 @@ EXTRA_DIST += \
 	od-fs/Python/app/mainwindowtitlebar.py \
 	od-fs/Python/app/map_ports.py \
 	od-fs/Python/app/menus.py \
+	od-fs/Python/app/pluginbackend.py \
 	od-fs/Python/app/preparingpanel.py \
 	od-fs/Python/app/sessionwindow.py \
 	od-fs/Python/app/startzoom.py \
@@ -2696,32 +2725,37 @@ EXTRA_DIST += \
 	od-fs/Python/fsapp/_automation.py \
 	od-fs/Python/fsapp/_frame.py \
 	od-fs/Python/fsapp/_uitree.py \
+	od-fs/Python/fsapp/api/__init__.py \
+	od-fs/Python/fsapp/api/surface/__init__.py \
+	od-fs/Python/fsapp/api/surface/_capsule.py \
+	od-fs/Python/fsapp/api/surface/_enums_v1.py \
+	od-fs/Python/fsapp/api/surface/_events_v1.py \
+	od-fs/Python/fsapp/api/surface/_handover.py \
+	od-fs/Python/fsapp/api/surface/_impl_v1.py \
+	od-fs/Python/fsapp/api/surface/_uiframe.py \
+	od-fs/Python/fsapp/api/surface/automation.py \
+	od-fs/Python/fsapp/api/surface/v1.py \
 	od-fs/Python/fsapp/constants.py \
 	od-fs/Python/fsapp/event.py \
 	od-fs/Python/fsapp/eventname.py \
 	od-fs/Python/fsapp/eventservice.py \
 	od-fs/Python/fsapp/log.py \
 	od-fs/Python/fsapp/main.py \
-	od-fs/Python/fsapp/surfaceapi/__init__.py \
-	od-fs/Python/fsapp/surfaceapi/_capsule.py \
-	od-fs/Python/fsapp/surfaceapi/_enums_v1.py \
-	od-fs/Python/fsapp/surfaceapi/_events_v1.py \
-	od-fs/Python/fsapp/surfaceapi/_handover.py \
-	od-fs/Python/fsapp/surfaceapi/_impl_v1.py \
-	od-fs/Python/fsapp/surfaceapi/_uiframe.py \
-	od-fs/Python/fsapp/surfaceapi/automation.py \
-	od-fs/Python/fsapp/surfaceapi/v1.py \
 	od-fs/Python/fsapp/surfaceevent.py \
 	od-fs/Python/fsapp/systemtheme.py \
 	od-fs/Python/fsapp/timerservice.py \
 	od-fs/Python/fsemu/__init__.py \
 	od-fs/Python/fsemu/actions.py \
+	od-fs/Python/fsemu/cdimages.py \
 	od-fs/Python/fsemu/constants.py \
+	od-fs/Python/fsemu/emulatorplugins.py \
 	od-fs/Python/fsemu/inputdevice.py \
 	od-fs/Python/fsemu/inputdeviceservice.py \
 	od-fs/Python/fsemu/inputport.py \
 	od-fs/Python/fsemu/inputportmode.py \
 	od-fs/Python/fsemu/inputportservice.py \
+	od-fs/Python/fsemu/mameromsets.py \
+	od-fs/Python/fsemu/mednafenfiles.py \
 	od-fs/Python/fsemu/pause.py \
 	od-fs/Python/fsemu/shaders/__init__.py \
 	od-fs/Python/fsemu/shaders/chain.py \
@@ -2804,8 +2838,30 @@ EXTRA_DIST += \
 	od-fs/Python/fsuae/adfviewer/scrolling.py \
 	od-fs/Python/fsuae/alertservice.py \
 	od-fs/Python/fsuae/amigacontext.py \
+	od-fs/Python/fsuae/api/__init__.py \
+	od-fs/Python/fsuae/api/emulation/__init__.py \
+	od-fs/Python/fsuae/api/emulation/v1.py \
+	od-fs/Python/fsuae/api/picture/__init__.py \
+	od-fs/Python/fsuae/api/picture/v1.py \
+	od-fs/Python/fsuae/api/plugin/__init__.py \
+	od-fs/Python/fsuae/api/plugin/_discovery.py \
+	od-fs/Python/fsuae/api/plugin/_host.py \
+	od-fs/Python/fsuae/api/plugin/_loading.py \
+	od-fs/Python/fsuae/api/plugin/_uihost.py \
+	od-fs/Python/fsuae/api/plugin/_uiparts.py \
+	od-fs/Python/fsuae/api/session/__init__.py \
+	od-fs/Python/fsuae/api/session/v1.py \
+	od-fs/Python/fsuae/api/window/__init__.py \
+	od-fs/Python/fsuae/api/window/v1.py \
+	od-fs/Python/fsuae/backgroundcontrollers.py \
 	od-fs/Python/fsuae/capsimgwarning.py \
 	od-fs/Python/fsuae/checkpoints.py \
+	od-fs/Python/fsuae/cleanpath.py \
+	od-fs/Python/fsuae/clock/__init__.py \
+	od-fs/Python/fsuae/clock/clockwindow.py \
+	od-fs/Python/fsuae/clock/face.py \
+	od-fs/Python/fsuae/clock/model.py \
+	od-fs/Python/fsuae/clock/setalarmwindow.py \
 	od-fs/Python/fsuae/config/__init__.py \
 	od-fs/Python/fsuae/configbottombar.py \
 	od-fs/Python/fsuae/configrows.py \
@@ -2826,14 +2882,22 @@ EXTRA_DIST += \
 	od-fs/Python/fsuae/gui/alertspanel.py \
 	od-fs/Python/fsuae/gui/alertswindow.py \
 	od-fs/Python/fsuae/gui/brandedstyle.py \
+	od-fs/Python/fsuae/gui/description.py \
 	od-fs/Python/fsuae/gui/errorrequester.py \
+	od-fs/Python/fsuae/gui/fullkeyboardnotification.py \
+	od-fs/Python/fsuae/gui/groupheading.py \
 	od-fs/Python/fsuae/gui/hintpill.py \
 	od-fs/Python/fsuae/gui/inputgrabnotification.py \
 	od-fs/Python/fsuae/gui/insessionalert.py \
 	od-fs/Python/fsuae/gui/notificationservice.py \
 	od-fs/Python/fsuae/gui/notificationtype.py \
+	od-fs/Python/fsuae/gui/picturenotification.py \
+	od-fs/Python/fsuae/gui/settingsbox.py \
+	od-fs/Python/fsuae/gui/slider.py \
+	od-fs/Python/fsuae/gui/switches.py \
 	od-fs/Python/fsuae/gui/tail.py \
 	od-fs/Python/fsuae/gui/theme.py \
+	od-fs/Python/fsuae/gui/themecards.py \
 	od-fs/Python/fsuae/gui/workspacetitlebar.py \
 	od-fs/Python/fsuae/gui/workspacewindow.py \
 	od-fs/Python/fsuae/hardware.py \
@@ -2843,11 +2907,12 @@ EXTRA_DIST += \
 	od-fs/Python/fsuae/input/autodevices.py \
 	od-fs/Python/fsuae/input/devicerobotservice.py \
 	od-fs/Python/fsuae/input/inputdevicewindow.py \
+	od-fs/Python/fsuae/installedplugins.py \
 	od-fs/Python/fsuae/launches.py \
 	od-fs/Python/fsuae/machinebar.py \
 	od-fs/Python/fsuae/messages.py \
 	od-fs/Python/fsuae/misc/__init__.py \
-	od-fs/Python/fsuae/misc/clockapp.py \
+	od-fs/Python/fsuae/monitorknobs.py \
 	od-fs/Python/fsuae/mt32warning.py \
 	od-fs/Python/fsuae/multiview/__init__.py \
 	od-fs/Python/fsuae/multiview/cycler.py \
@@ -2864,6 +2929,7 @@ EXTRA_DIST += \
 	od-fs/Python/fsuae/multiview/pngicon.py \
 	od-fs/Python/fsuae/openconfigurations.py \
 	od-fs/Python/fsuae/pathsini.py \
+	od-fs/Python/fsuae/performanceoverlay.py \
 	od-fs/Python/fsuae/playable.py \
 	od-fs/Python/fsuae/portdevices.py \
 	od-fs/Python/fsuae/roms/__init__.py \
@@ -2900,23 +2966,20 @@ EXTRA_DIST += \
 	od-fs/Python/fsuae/svgicon.py \
 	od-fs/Python/fsuae/testoptions.py \
 	od-fs/Python/fsuae/uaeconfigservice.py \
+	od-fs/Python/fsuae/unplayable.py \
 	od-fs/Python/fsuae/whdload/__init__.py \
 	od-fs/Python/fsuae/whdload/amigaicon.py \
 	od-fs/Python/fsuae/whdload/downloads.py \
 	od-fs/Python/fsuae/whdload/runpreparation.py \
+	od-fs/Python/fsuae/windowdecorations.py \
+	od-fs/Python/fsuae/windowsize.py \
 	od-fs/Python/fsuae/workspace/__init__.py \
 	od-fs/Python/fsuae/workspace/backdropicon.py \
 	od-fs/Python/fsuae/workspace/drawerwindow.py \
+	od-fs/Python/fsuae/workspace/folders.py \
 	od-fs/Python/fsuae/workspace/icon.py \
 	od-fs/Python/fsuae/workspace/items.py \
 	od-fs/Python/fsuae/workspace/menus.py \
-	od-fs/Python/fsuae_plugin/__init__.py \
-	od-fs/Python/fsuae_plugin/_discovery.py \
-	od-fs/Python/fsuae_plugin/_host.py \
-	od-fs/Python/fsuae_plugin/_loading.py \
-	od-fs/Python/fsuae_plugin/_uihost.py \
-	od-fs/Python/fsuae_plugin/emulation/__init__.py \
-	od-fs/Python/fsuae_plugin/emulation/v1.py \
 	od-fs/Python/lhafile/__init__.py \
 	od-fs/Python/lhafile/lhafile.py \
 	od-fs/Python/sdl3/SDL.py \
@@ -3002,6 +3065,7 @@ EXTRA_DIST += \
 	od-fs/Python/uae/config/session.py \
 	od-fs/Python/uae/config/settings.py \
 	od-fs/Python/uae/config/variants.py \
+	od-fs/Python/uae/config/volumes.py \
 	od-fs/Python/uae/configkey.py \
 	od-fs/Python/uae/configurations/a1000.py \
 	od-fs/Python/uae/configurations/a1200.py \
@@ -3061,6 +3125,7 @@ EXTRA_DIST += \
 	od-fs/Resources/Images/Widgets/choice-arrow.png \
 	od-fs/Resources/Images/Widgets/eject.svg \
 	od-fs/Resources/Images/Widgets/inspect.svg \
+	od-fs/Resources/Images/Widgets/reset.svg \
 	od-fs/Resources/Images/Window/close.png \
 	od-fs/Resources/Images/Window/maximize.png \
 	od-fs/Resources/Images/Window/menu.png \

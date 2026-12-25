@@ -9,7 +9,7 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from fsapp.surfaceapi.v1 import Edge, Shadow
+from fsapp.api.surface.v1 import Edge, Shadow
 
 from .drawingcontext import DrawingContext, GradientStops
 from .image import Image
@@ -80,16 +80,69 @@ def faded(colour: TColour, opacity: float, background: TColour) -> TColour:
     )
 
 
+# The default height of controls (Theme.control_height, FlatStyle.height), in design units.
+DEFAULT_CONTROL_HEIGHT = 32
+# The corner radius of controls (text fields, buttons, choices, the flat look), in design units.
+CONTROL_RADIUS = 3
+# The focus ring (Theme.paint_focus_ring): its line's width, and the gap between it and the control.
+FOCUS_RING_WIDTH = 2
+FOCUS_RING_GAP = 2
+# How far the ring reaches outside the control: what a clip must leave around a control.
+FOCUS_RING_OUTSET = FOCUS_RING_GAP + FOCUS_RING_WIDTH
+# How much tighter the ring's corners are than concentric with the control's, in pixels, below a
+# display scale of FOCUS_RING_TIGHTENING_BELOW: at small radii in pixels a concentric ring's gap
+# looks wider at the corners than along the sides; from 200 % it looks even.
+# REVIEW: A trial (2026-12-18), instead of a larger CONTROL_RADIUS.
+FOCUS_RING_CORNER_TIGHTENING = 1
+FOCUS_RING_TIGHTENING_BELOW = 2.0
+
+
+def paint_rounded_rect(
+    dc: "DrawingContext",
+    position: Position,
+    size: Size,
+    fill: TColour | None,
+    outline: TColour | None = None,
+    *,
+    radius: float = CONTROL_RADIUS,
+    corners: tuple[bool, bool, bool, bool] = (True, True, True, True),
+    sides: tuple[bool, bool, bool, bool] = (True, True, True, True),
+) -> tuple["Path", tuple[int, int, int, int]]:
+    """A rectangle at position of size (design units) with rounded corners (radius), antialiased:
+    its outline (a line, inside the size) and its inside filled (no fill with None, for the caller
+    to fill, as with a gradient). corners says which corners are rounded (top left, top right,
+    bottom right, bottom left), sides which sides have the outline (top, right, bottom, left).
+    Returns the inside's path and rectangle, in the context's pixel view."""
+    x, y, width, height = dc.rect_to_view_pixels(position, size)
+    pixels = dc.pixel_view
+    scaled = radius * dc.scale
+    radii = tuple(scaled if rounded else 0.0 for rounded in corners)
+    inside = (x, y, width, height)
+    inner_radii = radii
+    if outline is not None:
+        unit = dc.design_line_to_pixels(1)
+        dc.set_fill_colour(outline)
+        pixels.fill_path(Path().rounded_rectangle(x, y, width, height, radii))
+        top, right, bottom, left = (unit if side else 0 for side in sides)
+        inside = (x + left, y + top, width - left - right, height - top - bottom)
+        inner_radii = tuple(max(r - unit, 0) for r in radii)
+    box = Path().rounded_rectangle(*inside, inner_radii)
+    if fill is not None:
+        dc.set_fill_colour(fill)
+        pixels.fill_path(box)
+    return box, inside
+
+
 @dataclass(frozen=True)
 class FlatStyle:
     """The flat look of a button, a choice or a segmented choice: a box in a thin outline with
     rounded corners, and a vector chevron, instead of the button images. Its colours are the
     theme's (Theme.flat_outline and its siblings) unless the style gives its own."""
 
-    height: float = 32
+    height: float = DEFAULT_CONTROL_HEIGHT
     # The outline's and the text's colour (None: the theme's).
     outline: ThemeColour | None = None
-    radius: float = 2
+    radius: float = CONTROL_RADIUS
     text: ThemeColour | None = None
     # A choice's space before and after its text; its chevron is centred in the last button_width.
     text_left: float = 12
@@ -106,6 +159,10 @@ class FlatStyle:
     gradient: bool = False
     # The box's colour when it is not a gradient (None: the theme's flat_background).
     background: ThemeColour | None = None
+
+
+# A button's look (Theme.paint_button): the flat look with its gradient.
+BUTTON_STYLE = FlatStyle(gradient=True)
 
 
 @dataclass(frozen=True)
@@ -153,9 +210,20 @@ class MenuStyle:
     text_left: float = 12
     text_right: float = 12
     min_width: float = 200
+    # In a menu with items that can be checked, the column before the texts for the check marks;
+    # the least space between an item's text and its shortcut; and the width of a submenu's arrow.
+    check_width: float = 20
+    shortcut_gap: float = 32
+    arrow_width: float = 12
     shadow: BoxShadow | None = BoxShadow()
     highlight: ThemeColour | None = None
     highlight_text: ThemeColour | None = None
+
+
+def menu_check_column(items: Sequence[Item], style: MenuStyle) -> float:
+    """The width of a styled menu's check mark column: the style's check_width when an item can be
+    checked, else 0."""
+    return style.check_width if any(item.checked is not None for item in items) else 0
 
 
 def menu_rows(items: Sequence[Item], style: MenuStyle) -> list[tuple[float, float]]:
@@ -178,11 +246,11 @@ class Theme:
 
     # The height of a control: a button, a choice, a text field, a check box's row, a slider, a
     # segmented choice and an icon button (as wide as it is high).
-    control_height: float = 28
+    control_height: float = DEFAULT_CONTROL_HEIGHT
     # The space beside a button's text.
     control_padding: float = 16
     # Where text starts inside a field (a text field, a choice, a list's items), from its edge.
-    text_inset: float = 6
+    text_inset: float = 8
     # The width of a choice's button (with the menu arrow), and of a menu button's arrow.
     choice_button_width: float = 24
     # A check box's box, and the gap between it and the text.
@@ -236,6 +304,8 @@ class Theme:
     field_disabled_background: TColour = Colour.GREY_EE
     field_disabled_outline: TColour = Colour.GREY_BB
     field_shade: TColour = (0xF2, 0xF2, 0xF2, 0xFF)
+    # A field's inset line, inside its outline along the top and the left (paint_box).
+    field_inset: TColour = (0xEC, 0xEC, 0xEC, 0xFF)
     field_shade_inner: TColour = (0xF6, 0xF6, 0xF6, 0xFF)
     field_corner: TColour = (0xD2, 0xD2, 0xD2, 0xFF)
     field_corner_inner: TColour = (0xCC, 0xCC, 0xCC, 0xFF)
@@ -267,7 +337,12 @@ class Theme:
     )
     flat_highlight: TColour = Colour.WHITE
     # A scroll area's thumb.
-    scroll_thumb: TColour = (0xB0, 0xB0, 0xB0, 0xFF)
+    scroll_thumb: TColour = (0xC4, 0xC4, 0xC4, 0xFF)
+    # The thumb with the pointer over its scroll bar, while it is dragged, and the track behind it
+    # then.
+    scroll_thumb_hover: TColour = (0xB4, 0xB4, 0xB4, 0xFF)
+    scroll_thumb_active: TColour = (0x70, 0x70, 0x70, 0xFF)
+    scroll_track: TColour = Colour.WHITE
     # A progress bar's track (its filled part is progress_fill, from the accent).
     progress_track: TColour = (0xCC, 0xCC, 0xCC, 0xFF)
     # A menu in its own style (MenuStyle): the outline, the box, the text, a disabled item's text,
@@ -310,7 +385,7 @@ class Theme:
 
     @property
     def window_outline_focused(self) -> TColour:
-        return darkened(self.accent, 0.4)
+        return darkened(self.accent, 0.25)
 
     @property
     def selection(self) -> TColour:
@@ -409,50 +484,48 @@ class Theme:
     # --- Painting ---
 
     def paint_box(self, dc: DrawingContext, position: Position, size: Size, *, enabled: bool):
-        """A field's box (fields' colours) with an outline, a shade inside its top and left edges
-        and softened corners, each a line of one design unit, drawn in pixels. Sets the context's
-        text colour to text, or disabled text."""
-        x1, y1, width, height = dc.rect_to_view_pixels(position, size)
-        unit = dc.design_line_to_pixels(1)
-        # Where the right and bottom edges' last lines start.
-        x2 = x1 + width - unit
-        y2 = y1 + height - unit
-        pixels = dc.pixel_view
-
-        if enabled:
-            dc.set_text_colour(self.text)
-            dc.set_pen_colour(self.field_outline)
-            dc.set_fill_colour(self.field_background)
-        else:
+        """A field's box (fields' colours): a rounded rectangle (CONTROL_RADIUS) in its outline,
+        and while enabled an inset line (field_inset) inside the outline along the top and the
+        left, following the corners, so that the field looks set in. Sets the context's text colour
+        to text, or disabled text."""
+        if not enabled:
             dc.set_text_colour(self.disabled_text)
-            dc.set_pen_colour(self.field_disabled_outline)
-            dc.set_fill_colour(self.field_disabled_background)
+            outline = self.field_disabled_outline
+            paint_rounded_rect(dc, position, size, self.field_disabled_background, outline)
+            return
+        dc.set_text_colour(self.text)
+        _, inside = paint_rounded_rect(dc, position, size, self.field_inset, self.field_outline)
+        # The background over the inside but its top and left line.
+        x, y, width, height = inside
+        unit = dc.design_line_to_pixels(1)
+        radius = max(CONTROL_RADIUS * dc.scale - 2 * unit, 0)
+        dc.set_fill_colour(self.field_background)
+        dc.pixel_view.fill_path(
+            Path().rounded_rectangle(x + unit, y + unit, width - unit, height - unit, (radius,) * 4)
+        )
 
-        pixels.draw_filled_rectangle_with_outline((x1, y1), (width, height), unit)
-
-        if enabled:
-            # A subtle shade.
-            dc.set_fill_colour(self.field_shade)
-            pixels.draw_filled_rectangle((x1 + unit, y1 + unit), (width - 2 * unit, unit))
-            pixels.draw_filled_rectangle((x1 + unit, y1 + 2 * unit), (unit, height - 3 * unit))
-
-            dc.set_fill_colour(self.field_shade_inner)
-            pixels.draw_filled_rectangle((x1 + 2 * unit, y1 + 2 * unit), (width - 3 * unit, unit))
-            pixels.draw_filled_rectangle((x1 + 2 * unit, y1 + 3 * unit), (unit, height - 4 * unit))
-
-        # The corners.
-        dc.set_fill_colour(self.field_corner)
-        for point in [(x1, y1), (x2, y1), (x1, y2), (x2, y2)]:
-            pixels.draw_filled_rectangle(point, (unit, unit))
-
-        dc.set_fill_colour(self.field_corner_inner)
-        for point in [
-            (x1 + unit, y1 + unit),
-            (x2 - unit, y1 + unit),
-            (x1 + unit, y2 - unit),
-            (x2 - unit, y2 - unit),
-        ]:
-            pixels.draw_filled_rectangle(point, (unit, unit))
+    def paint_focus_ring(
+        self, dc: DrawingContext, position: Position, size: Size, radius: float
+    ) -> None:
+        """The focus ring around a control at position of size with corners of radius (design
+        units): a FOCUS_RING_WIDTH line in focus_outline, FOCUS_RING_GAP outside the control, its
+        corners parallel to the control's (radius plus the gap inside, plus the outset outside).
+        Drawn in pixels around the control's box as its edges are rounded (to whole pixels), so
+        that the line is as sharp as the control's outline also where the control is not at a
+        whole pixel."""
+        x, y, width, height = dc.rect_to_view_pixels(position, size)
+        line = dc.design_line_to_pixels(FOCUS_RING_WIDTH)
+        gap = dc.design_line_to_pixels(FOCUS_RING_GAP)
+        out = gap + line / 2
+        tightening = FOCUS_RING_CORNER_TIGHTENING if dc.scale < FOCUS_RING_TIGHTENING_BELOW else 0
+        path = Path().rounded_rectangle(
+            x - out,
+            y - out,
+            width + 2 * out,
+            height + 2 * out,
+            (max(radius * dc.scale + out - tightening, 0),) * 4,
+        )
+        dc.pixel_view.stroke_path(path, line, colour=self.focus_outline)
 
     def paint_check_box(
         self, dc: DrawingContext, position: Position, size: Size, *, checked: bool, enabled: bool
@@ -499,32 +572,36 @@ class Theme:
         sides: tuple[bool, bool, bool, bool] = (True, True, True, True),
         pressed: bool = False,
         hover: bool = False,
+        position: Position = (0, 0),
     ) -> None:
-        """A flat box filling size: its outline (a line) with rounded corners, antialiased, and the
-        box inside it (flat_fill_colour, or the style's gradient, the hover gradient under the
-        pointer; flat_pressed when pressed). For a box that is part of a group (a split button),
-        corners says which corners are rounded (top left, top right, bottom right, bottom left)
-        and sides which sides have the outline (top, right, bottom, left)."""
-        x, y, width, height = dc.rect_to_view_pixels((0, 0), size)
-        unit = dc.design_line_to_pixels(1)
-        radius = style.radius * dc.scale
-        inner_radius = max(radius - unit, 0)
-        pixels = dc.pixel_view
-        dc.set_fill_colour(self.flat_outline_colour(style, enabled))
-        radii = tuple(radius if rounded else 0 for rounded in corners)
-        pixels.fill_path(Path().rounded_rectangle(x, y, width, height, radii))
-        top, right, bottom, left = (unit if side else 0 for side in sides)
-        inside = (x + left, y + top, width - left - right, height - top - bottom)
-        inner_radii = tuple(inner_radius if rounded else 0 for rounded in corners)
-        box = Path().rounded_rectangle(*inside, inner_radii)
-        if not pressed and style.gradient and (enabled or style.disabled_opacity is not None):
+        """A flat box at position of size: its outline (a line) with rounded corners, antialiased,
+        and the box inside it (flat_fill_colour, or the style's gradient, the hover gradient under
+        the pointer; flat_pressed when pressed). For a box that is part of a group (a split
+        button), corners says which corners are rounded (top left, top right, bottom right, bottom
+        left) and sides which sides have the outline (top, right, bottom, left)."""
+        outline = self.flat_outline_colour(style, enabled)
+        gradient = (
+            not pressed and style.gradient and (enabled or style.disabled_opacity is not None)
+        )
+        fill = None
+        if not gradient:
+            fill = self.flat_pressed if pressed else self.flat_fill_colour(style, enabled)
+        box, inside = paint_rounded_rect(
+            dc,
+            position,
+            size,
+            fill,
+            outline,
+            radius=style.radius,
+            corners=corners,
+            sides=sides,
+        )
+        if gradient:
+            unit = dc.design_line_to_pixels(1)
             stops = self.flat_gradient_stops(
                 style, enabled=enabled, hover=hover, highlight=unit / inside[3]
             )
-            pixels.fill_path_with_vertical_gradient(box, inside[1], inside[3], stops)
-            return
-        dc.set_fill_colour(self.flat_pressed if pressed else self.flat_fill_colour(style, enabled))
-        pixels.fill_path(box)
+            dc.pixel_view.fill_path_with_vertical_gradient(box, inside[1], inside[3], stops)
 
     def paint_styled_menu(
         self,
@@ -532,17 +609,23 @@ class Theme:
         items: list[Item],
         style: MenuStyle,
         highlighted: int | None,
+        *,
+        shortcut_prefix: str = "",
     ) -> None:
         """A menu in its own style, filling the drawing context: the box in its outline, and the
-        items inside its padding (menu_rows), the highlighted one filled. The style's shadow is not
-        painted: the menu's window asks fsapp for it."""
+        items inside its padding (menu_rows), the highlighted one filled. A checked item has a
+        check mark in the column before the texts (menu_check_column), an item with a shortcut has
+        the shortcut at its right after shortcut_prefix ("Ctrl+"), and an item with a submenu an
+        arrow there. The style's shadow is not painted: the menu's window asks fsapp for it."""
         width, height = dc.size
         dc.set_pen_colour(self.menu_outline)
         dc.set_fill_colour(self.menu_background)
         dc.draw_filled_rectangle_with_outline((0, 0), (width, height))
         inset = 1 + style.padding
         item_width = width - 2 * inset
-        text_width = item_width - style.text_left - style.text_right
+        check_column = menu_check_column(items, style)
+        text_left = inset + style.text_left + check_column
+        text_right = width - inset - style.text_right
         highlight = resolve_colour(style.highlight or self.menu_highlight, self)
         highlight_text = resolve_colour(style.highlight_text or self.menu_text, self)
         for i, (item, (row_top, row_height)) in enumerate(
@@ -560,12 +643,42 @@ class Theme:
                 dc.draw_filled_rectangle((inset, item_y), (item_width, row_height))
                 text_colour = highlight_text
             dc.set_text_colour(text_colour)
+            end = text_right
+            if item.subitems is not None:
+                end = text_right - style.arrow_width
+                self.paint_submenu_arrow(
+                    dc, (end, item_y), (style.arrow_width, row_height), text_colour
+                )
+            elif item.shortcut:
+                shortcut = shortcut_prefix + item.shortcut
+                shortcut_width = dc.measure_text(shortcut)[0]
+                end = text_right - shortcut_width
+                dc.draw_text_centred(shortcut, (end, item_y), (shortcut_width, row_height))
+            if item.checked:
+                self.paint_menu_check(
+                    dc, (inset + style.text_left, item_y), (check_column, row_height), text_colour
+                )
             dc.draw_text_centred(
-                item.text,
-                (inset + style.text_left, item_y),
-                (text_width, row_height),
-                elide=True,
+                item.text, (text_left, item_y), (end - text_left, row_height), elide=True
             )
+
+    def paint_menu_check(
+        self, dc: DrawingContext, position: Position, size: Size, colour: TColour
+    ) -> None:
+        """A menu item's check mark, 12 by 9 (M1 5 l3 3 7-7), stroked, at the left of the
+        rectangle and centred vertically."""
+        x, y = dc.snap_to_pixels((position[0], position[1] + (size[1] - 9) / 2))
+        check = Path().move_to(x + 1, y + 4.5).line_to(x + 4.5, y + 8).line_to(x + 11, y + 1)
+        dc.stroke_path(check, 1.8, colour=colour)
+
+    def paint_submenu_arrow(
+        self, dc: DrawingContext, position: Position, size: Size, colour: TColour
+    ) -> None:
+        """A submenu's arrow, a 6 by 10 ">" (M1 1 l4 4-4 4), stroked, at the right of the
+        rectangle and centred vertically."""
+        x, y = dc.snap_to_pixels((position[0] + size[0] - 6, position[1] + (size[1] - 10) / 2))
+        arrow = Path().move_to(x + 1, y + 1).line_to(x + 5, y + 5).line_to(x + 1, y + 9)
+        dc.stroke_path(arrow, 1.8, colour=colour)
 
     def paint_chevron(
         self, dc: DrawingContext, position: Position, size: Size, colour: TColour
@@ -645,17 +758,26 @@ class Theme:
         )
 
     def paint_button(
-        self, dc: DrawingContext, position: Position, size: Size, *, enabled: bool, pressed: bool
+        self,
+        dc: DrawingContext,
+        position: Position,
+        size: Size,
+        *,
+        enabled: bool,
+        pressed: bool,
+        hover: bool = False,
     ) -> None:
-        """A button (its 9-patch image), pressed in while pressed."""
-        if enabled:
-            if pressed:
-                image = self._image("Widgets/button-pressed.9p.png")
-            else:
-                image = self._image("Widgets/button.9p.png")
-        else:
-            image = self._image("Widgets/button_disabled.9p.png")
-        dc.draw_image_stretched(image, position, size)
+        """A button: the flat look with its gradient (BUTTON_STYLE), pressed while pressed, and
+        the hover gradient under the pointer."""
+        self.paint_flat_box(
+            dc,
+            size,
+            BUTTON_STYLE,
+            enabled=enabled,
+            pressed=enabled and pressed,
+            hover=hover,
+            position=position,
+        )
 
     def paint_segment(
         self,
@@ -733,6 +855,7 @@ class DarkTheme(Theme):
     field_text: TColour = (0xDC, 0xDE, 0xE1, 0xFF)
     field_disabled_item_text: TColour = (0x73, 0x76, 0x7C, 0xFF)
     field_background: TColour = (0x2D, 0x2F, 0x33, 0xFF)
+    field_inset: TColour = (0x27, 0x29, 0x2D, 0xFF)
     field_outline: TColour = (0x4E, 0x52, 0x58, 0xFF)
     field_disabled_background: TColour = (0x26, 0x27, 0x2A, 0xFF)
     field_disabled_outline: TColour = (0x3A, 0x3C, 0x41, 0xFF)
@@ -760,6 +883,9 @@ class DarkTheme(Theme):
     )
     flat_highlight: TColour = (0x40, 0x43, 0x48, 0xFF)
     scroll_thumb: TColour = (0x50, 0x54, 0x5B, 0xFF)
+    scroll_thumb_hover: TColour = (0x60, 0x64, 0x6B, 0xFF)
+    scroll_thumb_active: TColour = (0x80, 0x84, 0x8B, 0xFF)
+    scroll_track: TColour = (0x2D, 0x2F, 0x33, 0xFF)
     progress_track: TColour = (0x3A, 0x3C, 0x41, 0xFF)
     menu_outline: TColour = (0x56, 0x59, 0x60, 0xFF)
     menu_background: TColour = (0x2D, 0x2F, 0x33, 0xFF)
@@ -778,7 +904,7 @@ class DarkTheme(Theme):
     arrow: TColour = (0xCB, 0xCE, 0xD2, 0xFF)
     arrow_disabled: TColour = (0x5E, 0x61, 0x67, 0xFF)
     # The drawn button's corner radius, in design units.
-    button_radius: float = 3
+    button_radius: float = CONTROL_RADIUS
 
     def _paint_drawn_button(
         self,
@@ -813,7 +939,14 @@ class DarkTheme(Theme):
         )
 
     def paint_button(
-        self, dc: DrawingContext, position: Position, size: Size, *, enabled: bool, pressed: bool
+        self,
+        dc: DrawingContext,
+        position: Position,
+        size: Size,
+        *,
+        enabled: bool,
+        pressed: bool,
+        hover: bool = False,
     ) -> None:
         self._paint_drawn_button(dc, position, size, enabled=enabled, pressed=enabled and pressed)
 

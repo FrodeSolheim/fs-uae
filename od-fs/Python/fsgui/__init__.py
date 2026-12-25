@@ -1,6 +1,6 @@
 import logging
 
-from fsapp.surfaceapi.v1 import Registration, SurfaceAPI
+from fsapp.api.surface.v1 import Registration, SurfaceAPI
 
 from .resources import set_resource_dirs as set_resource_dirs
 

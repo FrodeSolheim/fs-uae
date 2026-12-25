@@ -46,7 +46,8 @@ LIVE_REASON = "Not available while the configuration is running"
 # (implicit, never saved) lets FS-UAE choose one. hard_drive_0 is a WHDLoad archive (more kinds of
 # hard drives to come), mounted as DH0 when the configuration starts; whdload_args (the slave and
 # WHDLoad's arguments, as FS-UAE Launcher's) boots it into its WHDLoad game, with whdload_version's
-# WHDLoad ("" for the default).
+# WHDLoad ("" for the default). shared_volume = 1 mounts the data folder's Shared folder as the
+# volume Shared: when the configuration starts, after its other hard drives (uae/config/volumes.py).
 def port_device_key(port: int) -> str:
     """The FS-UAE setting of the host device connected to a joystick port."""
     return f"joystick_port_{port}"
@@ -66,6 +67,7 @@ FS_SETTING_KEYS = (
     "hard_drive_0",
     "whdload_args",
     "whdload_version",
+    "shared_volume",
 )
 
 PORT_DEVICE_KEYS = (port_device_key(0), port_device_key(1))
@@ -86,7 +88,7 @@ def default_fs_setting(model: BaseModel, key: str) -> str:
         return "mouse"
     if key == port_mode_key(1):
         return "cd32 gamepad" if model.id == "CD32" else "joystick"
-    if key in ("hard_drive_0", "whdload_args", "whdload_version"):
+    if key in ("hard_drive_0", "whdload_args", "whdload_version", "shared_volume"):
         return ""
     raise KeyError(key)
 

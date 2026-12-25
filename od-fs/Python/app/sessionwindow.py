@@ -13,14 +13,16 @@ has the focus), accept presses the highlighted one, and back or menu give the fo
 import logging
 from collections.abc import Callable
 
-from fsapp.surfaceapi.v1 import Band, Navigation, NavigationEvent
+from fsapp.api.surface.v1 import Band, Navigation, NavigationEvent
 from fsemu.pause import Pause
 from fsgui.borderlesswindow import BorderlessWindow
 from fsgui.button import Button
 from fsgui.layout import HorizontalLayout
 from fsgui.windowmanager import WindowManager, get_client_size
-from fsuae import launches, messages
+from fsuae import launches
 from fsuae.gui.theme import fsuae_theme, session_background
+
+from app.launch import reset_session
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +33,10 @@ class SessionButton(Button):
     def __init__(self, text: str, name: str) -> None:
         super().__init__(text, name=name)
         self.highlighted = False
+
+    def accepts_focus(self) -> bool:
+        # The bar moves its own highlight between its buttons (navigation), not widget focus.
+        return False
 
     def set_highlighted(self, highlighted: bool) -> None:
         if highlighted != self.highlighted:
@@ -100,7 +106,7 @@ class SessionWindow(BorderlessWindow):
         return None
 
     def _reset(self) -> None:
-        messages.hard_reset()
+        reset_session()
 
     def _stop(self) -> None:
         """Stops the session; app/uiwindows.py goes back to the workspace when the launch has

@@ -21,6 +21,7 @@
 #include "uae/fs.h"
 #include "uae/uae.h" // libamiga
 
+#include "fs/emu/emulatorplugin.h"
 #include "fs/emu/frame.h"
 #include "fs/emu/quit.h"
 #include "fs/uae/floppy.h"
@@ -270,6 +271,66 @@ static void fsuae_messages_test_stop_delay(void)
     }
 }
 
+// The next line of text (up to a line break, which is skipped), or false if there is none.
+static bool fsuae_messages_next_line(const char **text, std::string *line)
+{
+    const char *end = SDL_strchr(*text, '\n');
+    if (end == NULL) {
+        return false;
+    }
+    line->assign(*text, end);
+    *text = end + 1;
+    return true;
+}
+
+// Runs an emulator plugin as the launch's session (FSUAE_MESSAGES_START_PLUGIN), when there is no
+// session of the core, and sends the session's stopped event when it has shut down.
+static void fsuae_messages_start_plugin(const char *data, fsuae_messages_handled_at_t at)
+{
+    char *end = NULL;
+    long launch = SDL_strtol(data, &end, 10);
+    if (end == data || *end != '\n' || launch <= 0 || launch > SDL_MAX_SINT32) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "A plugin start without a launch number, ignored");
+        return;
+    }
+    if (at == FSUAE_MESSAGES_AT_FRAME_BOUNDARY) {
+        // Python starts a launch only when there is no session, so this is not expected.
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Plugin start of launch %ld ignored: a session runs", launch);
+        return;
+    }
+    const char *rest = end + 1;
+    std::string name, module_path, roms_dir;
+    if (!fsuae_messages_next_line(&rest, &name) || !fsuae_messages_next_line(&rest, &module_path) ||
+        !fsuae_messages_next_line(&rest, &roms_dir)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "A plugin start without a plugin, a module and a ROMs folder");
+        return;
+    }
+    const char *file = rest;
+    const fsemu_emulatorplugin_t *plugin = fsemu_emulatorplugin_find(name.c_str());
+    SDL_Log("Launch %ld: the %s plugin runs %s", launch, name.c_str(), file);
+    SDL_SetAtomicInt(&g_session, FSUAE_MESSAGES_SESSION_ACTIVE);
+    g_session_ended = false;
+    if (plugin == NULL) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "No emulator plugin named %s", name.c_str());
+    } else if (!fsemu_emulatorplugin_run(plugin, module_path.c_str(),
+                                         roms_dir.empty() ? NULL : roms_dir.c_str(), file,
+                                         (int)launch)) {
+        fsuae_report_add_failed((int)launch, fsemu_emulatorplugin_get_error());
+    }
+    // As when the core's session has stopped (uae_fs_wait_between_sessions), also when the plugin
+    // could not be started: Python's launch ends with the stopped event.
+    fflush(NULL);
+    fsuae_messages_on_session_ended();
+    SDL_SetAtomicInt(&g_session, FSUAE_MESSAGES_SESSION_STOPPED);
+    if (!fsemu_quit_check()) {
+        fsuae_report_add_stopped((int)launch);
+        fsuae_report_send_events();
+    }
+}
+
 // Handles a command. A start message is handled only when there is no session (early or between
 // sessions); at the frame boundary, it is ignored. Not early, a start message with a newer one
 // behind it in the queue is skipped: only the newest would run, and Python's current launch is
@@ -278,12 +339,16 @@ static void fsuae_messages_handle_message(int type, const char *data,
                                           fsuae_messages_handled_at_t at)
 {
     if (at == FSUAE_MESSAGES_BETWEEN_SESSIONS && type != FSUAE_MESSAGES_RESTART_WITH_CONFIG &&
-        type != FSUAE_MESSAGES_ADD_ROM) {
+        type != FSUAE_MESSAGES_START_PLUGIN && type != FSUAE_MESSAGES_ADD_ROM) {
         SDL_Log("Message type %d dropped: no session runs", type);
         return;
     }
     if (type == FSUAE_MESSAGES_STOP) {
         fsuae_messages_stop(data);
+        return;
+    }
+    if (type == FSUAE_MESSAGES_START_PLUGIN) {
+        fsuae_messages_start_plugin(data, at);
         return;
     }
     if (type == FSUAE_MESSAGES_SET_OPTION) {
@@ -374,19 +439,25 @@ static void fsuae_messages_handle_message(int type, const char *data,
     }
 }
 
-void fsuae_messages_process_early(void)
+bool fsuae_messages_process_early(void)
 {
     SDL_assert(g_channel != NULL);
 
     int type;
     const char *data;
-    while (fsapp_channel_get_next_message(g_channel, &type, &data)) {
+    while (!fsemu_quit_check()) {
+        if (!fsapp_channel_get_next_message(g_channel, &type, &data)) {
+            fsapp_channel_wait(g_channel, FSUAE_MESSAGES_WAIT_NS);
+            continue;
+        }
         SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "[CHANNEL] Received message type %d", type);
         if (type == FSUAE_MESSAGES_EARLY_STOP) {
-            break;
+            return true;
         }
         fsuae_messages_handle_message(type, data, FSUAE_MESSAGES_BEFORE_FIRST_SESSION);
     }
+    SDL_Log("Quit requested before the first session");
+    return false;
 }
 
 void fsuae_messages_process(void)

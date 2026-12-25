@@ -1,6 +1,6 @@
 from typing import Self
 
-from fsapp.surfaceapi import v1
+from fsapp.api.surface import v1
 
 __all__ = ["Path"]
 
@@ -58,6 +58,17 @@ class Path:
         self.cubic_to(x + bl * k, bottom, x, bottom - bl * k, x, bottom - bl)
         self.line_to(x, y + tl)
         self.cubic_to(x, y + tl * k, x + tl * k, y, x + tl, y)
+        return self.close()
+
+    def ellipse(self, cx: float, cy: float, rx: float, ry: float) -> Self:
+        """A closed ellipse with the radii rx and ry, as a subpath of its own (four cubics)."""
+        # The control points' distance for a quarter of a circle, as a fraction of its radius.
+        k = 0.5522847498
+        self.move_to(cx + rx, cy)
+        self.cubic_to(cx + rx, cy + ry * k, cx + rx * k, cy + ry, cx, cy + ry)
+        self.cubic_to(cx - rx * k, cy + ry, cx - rx, cy + ry * k, cx - rx, cy)
+        self.cubic_to(cx - rx, cy - ry * k, cx - rx * k, cy - ry, cx, cy - ry)
+        self.cubic_to(cx + rx * k, cy - ry, cx + rx, cy - ry * k, cx + rx, cy)
         return self.close()
 
     def circle(self, cx: float, cy: float, radius: float) -> Self:

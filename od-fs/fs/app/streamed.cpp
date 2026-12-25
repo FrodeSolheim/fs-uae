@@ -176,6 +176,33 @@ void fsapp_surface_upload_streamed_slice(fsapp_surface_t *surface, int y, int he
                     upload.type, rows);
 }
 
+void fsapp_surface_upload_streamed_rect(fsapp_surface_t *surface, const SDL_Rect *rect,
+                                        const void *pixels, int stride)
+{
+    streamed &content = get_streamed(surface);
+    SDL_assert(content.begun);
+    upload_format upload = get_upload_format(surface->stream_format);
+    int pixel_size = fsapp_surface_get_stream_pixel_size(surface->stream_format);
+    SDL_assert(stride % pixel_size == 0);
+    // The part of the rectangle in the upload region (and the texture).
+    SDL_Rect region = {0, 0, content.region_width, content.region_height};
+    SDL_Rect clipped;
+    if (!content.begun || !SDL_GetRectIntersection(rect, &region, &clipped)) {
+        return;
+    }
+    const uint8_t *first = (const uint8_t *)pixels + (size_t)(clipped.y - rect->y) * stride +
+                           (size_t)(clipped.x - rect->x) * pixel_size;
+    // As for a slice: the back texture on fsapp's texture unit, and the whole unpack state.
+    fsapp_gl.ActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, content.textures[back_index(content)]);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, pixel_size);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, stride / pixel_size);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, clipped.x, clipped.y, clipped.w, clipped.h, upload.format,
+                    upload.type, first);
+}
+
 void fsapp_surface_commit_streamed_frame(fsapp_surface_t *surface, const SDL_Rect *source,
                                          const SDL_Rect *picture, int rows_per_line,
                                          int64_t trace_frame)
@@ -205,6 +232,11 @@ void fsapp_surface_set_streamed_filter(fsapp_surface_t *surface,
 void fsapp_surface_set_streamed_picture(fsapp_surface_t *surface, const SDL_Rect *picture)
 {
     get_streamed(surface).picture = *picture;
+}
+
+void fsapp_surface_set_streamed_source(fsapp_surface_t *surface, const SDL_Rect *source)
+{
+    get_streamed(surface).source = *source;
 }
 
 void fsapp_surface_drop_streamed_content(fsapp_surface_t *surface)

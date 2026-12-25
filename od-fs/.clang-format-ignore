@@ -5,6 +5,15 @@
 # covers libslirp, which has the .clang-format from its upstream).
 3rdparty/**
 
+# The plugins' interfaces, copies of the plugins' own headers (fs/emu/plugins/README.md).
+fs/emu/plugins/cap32fs.h
+fs/emu/plugins/dosboxfs.h
+fs/emu/plugins/fusefs.h
+fs/emu/plugins/hatarifs.h
+fs/emu/plugins/mamefs.h
+fs/emu/plugins/mednafenfs.h
+fs/emu/plugins/vicefs.h
+
 # Files that use od-fs/.clang-format but are not in its style: UAE code that still uses tabs, and
 # other code kept as it is. Reformatting them causes churn and makes it harder to compare and merge
 # code with WinUAE and Amiberry. Remove a file from the list when converting it to the style.

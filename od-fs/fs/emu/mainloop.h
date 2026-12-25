@@ -20,6 +20,7 @@ extern "C" {
 
 #include <SDL3/SDL.h>
 
+#include "fs/emu/freerun.h"
 #include "fs/emu/slotplanner.h"
 
 struct fsapp_surface;
@@ -71,10 +72,21 @@ void fsemu_mainloop_set_paused(bool paused);
 // fsemu_mainloop_set_session last said. Any thread.
 bool fsemu_mainloop_is_session_running(void);
 
+// The display's own refresh rate: as measured from its refreshes where the windowing system reports
+// them (macOS, where the display can change its rate), else as its mode has it. 0 when not known.
+// Any thread.
+double fsemu_mainloop_get_display_refresh_rate_hz(void);
+
+// For the free-running pacer (fs/emu/freerun.h), any thread: the display's refreshes as an even
+// grid, false when they are not known; and the swap offset, 0 before it is known.
+bool fsemu_mainloop_get_display_grid(int64_t now_ns, fsemu_displayclock_grid_t *grid);
+int64_t fsemu_mainloop_get_swap_offset_ns(void);
+
 // The emulation's decision whether to follow the host vertical blank with vsync on has changed
-// (fsemu_frame_is_following_host_vertical_blank): tells fsapp, so that the main loop's pacer
-// follows the host vertical blank (fsapp finds it with a glFinish() after the swap) only while the
-// emulation does. Called by fsemu_frame on the emulation thread.
+// (fsemu_frame_is_following_host_vertical_blank, or fsemu_frame_get_followed_refreshes): tells
+// fsapp, so that the main loop's pacer follows the host vertical blank (fsapp finds it with a
+// glFinish() after the swap) only while the emulation does. Called by fsemu_frame on the emulation
+// thread.
 void fsemu_mainloop_on_following_changed(void);
 
 // The slot timing starts afresh (a session start, which fsemu_mainloop_set_session does itself,

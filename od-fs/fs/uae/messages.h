@@ -1,6 +1,8 @@
 #ifndef FSUAE_MESSAGES_H
 #define FSUAE_MESSAGES_H
 
+#include <stdbool.h>
+
 #include "fs/app/channel.h"
 
 #ifdef __cplusplus
@@ -25,6 +27,14 @@ extern "C" {
 // and ROMs added; the others are logged and dropped, since there is no session for them. A quit
 // request (fsemu_quit_maybe, then fsuae_messages_wake) ends the wait, and with it the core's
 // restart loop.
+//
+// An emulator plugin's session (FSUAE_MESSAGES_START_PLUGIN, fs/emu/emulatorplugin.h) runs where a
+// start message would start one, with the early messages or between sessions: on the emulation
+// thread, until it is stopped (Python stops it directly, fsemu_emulatorplugin_request_stop, since
+// the channel is not read while it runs) or FS-UAE quits. When it has shut down, the emulation
+// thread tells fsemu that the session has ended and sends its stopped event with the launch, as for
+// the core's session, and goes on waiting for the next start. The core starts once, at the first
+// start message, which the early messages wait for.
 
 void fsuae_messages_set_channel(fsapp_channel_t *channel);
 
@@ -48,9 +58,10 @@ void fsuae_messages_wake(void);
 // Emulation thread only.
 void fsuae_messages_on_session_ended(void);
 
-// Handles the early messages, before the session (adding ROMs, the first restart), up to the early
-// stop.
-void fsuae_messages_process_early(void);
+// Handles the early messages, before the core's first session (adding ROMs, the first restart, and
+// plugins' sessions, which run here), waiting for them, up to the early stop; false when FS-UAE is
+// to quit first (fsemu_quit_check), and the core is not to start. Emulation thread only.
+bool fsuae_messages_process_early(void);
 // Handles the queued commands at the frame boundary.
 void fsuae_messages_process(void);
 
@@ -85,6 +96,10 @@ enum {
     // (for tests) holds the stopped event back that long after the shutdown, with the session
     // stopping.
     FSUAE_MESSAGES_STOP = 10018,
+    // Runs an emulator plugin's session as the launch, when there is no session of the core (see
+    // above): <launch>\n<plugin's name>\n<its module's path>\n<the ROMs folder, or
+    // nothing>\n<the file>. Ignored (logged) while the core's session runs.
+    FSUAE_MESSAGES_START_PLUGIN = 10019,
 };
 
 #ifdef __cplusplus

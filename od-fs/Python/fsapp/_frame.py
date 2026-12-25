@@ -6,10 +6,10 @@ import _fsapp
 import sdl3
 
 from fsapp import _automation, surfaceevent
+from fsapp.api.surface import _uiframe
 from fsapp.event import FSAppEvent
 from fsapp.eventname import EventName
 from fsapp.eventservice import EventService
-from fsapp.surfaceapi import _uiframe
 from fsapp.timerservice import TimerService
 
 logger = logging.getLogger(__name__)

@@ -1,7 +1,7 @@
 import sys
 from collections.abc import Callable
 
-from fsapp.surfaceapi.v1 import (
+from fsapp.api.surface.v1 import (
     DeviceKind,
     Keycode,
     KeyDown,
@@ -215,6 +215,10 @@ class TextField(Widget):
     def select_all(self) -> None:
         if self._edit is not None:
             self._select(0, len(self._edit))
+
+    def focus_ring_on_any_focus(self) -> bool:
+        # Focused, the field shows the ring also from a press (the window draws it).
+        return True
 
     def on_focus_gained(self) -> None:
         self._edit = self._text
@@ -574,9 +578,6 @@ class TextField(Widget):
             return
 
         window_focused = self.get_window().focused
-        if window_focused:
-            dc.set_pen_colour(theme.focus_outline)
-            dc.draw_outline((0, 0), self.size)
         self._update_scroll()
         # The text clipped to the box's inside, scrolled so that the caret shows, drawn in pixels.
         x, y = self.get_dc_offset()

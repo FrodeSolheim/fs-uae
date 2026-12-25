@@ -1,8 +1,8 @@
 import weakref
 from collections.abc import Callable
 
-from fsapp.surfaceapi.v1 import Band, PointerEvent, SurfaceEvent, SurfaceEventHandler
-from fsapp.surfaceapi.v1 import Surface as SurfaceHandle
+from fsapp.api.surface.v1 import Band, PointerEvent, SurfaceEvent, SurfaceEventHandler
+from fsapp.api.surface.v1 import Surface as SurfaceHandle
 
 from .borderlesswindow import BorderlessWindow
 from .types import PixelPosition

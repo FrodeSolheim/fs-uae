@@ -100,6 +100,13 @@ int64_t fsapp_testaids_get_simulated_lead_ns(void);
 bool fsapp_testaids_take_simulated_presentation(int64_t swap_number, int64_t tick_ns,
                                                 fsapp_frame_presented_t *presented);
 
+// The simulated display's refreshes (FSAPP_SIMULATED_DISPLAY_REFRESHES=1), for the frame record as
+// macOS reports the display's (fs/app/presentation-macos.cpp), also with swap interval 0: fills in
+// the ticks since the last call, up to now_ns (the newest max of them), and returns how many. None
+// without the variable. Drawing side only.
+int fsapp_testaids_take_simulated_refreshes(int64_t now_ns,
+                                            fsapp_frame_display_refresh_t *refreshes, int max);
+
 // The simulated drawing delay (FSAPP_SIMULATED_RENDER_US=<us>, or <us>@<swap number>), a test aid
 // for headless runs: how much later (in nanoseconds) than its rendering is done the swap with this
 // number (counted from 1, as the GL grab's swaps) has its rendering finished, as if drawing were

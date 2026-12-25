@@ -1,5 +1,5 @@
-from fsuae_plugin import EmulationPlugin
-from fsuae_plugin.emulation.v1 import Frame, FrameHandler
+from fsuae.api.emulation.v1 import Frame, FrameHandler
+from fsuae.api.plugin import EmulationPlugin
 
 from .effects import Rumbler
 from .turrican2 import Turrican2, Turrican2Intro

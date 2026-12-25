@@ -2,7 +2,7 @@
 background band, so that it is above the emulator window and behind every other window, in the
 client area's top left corner, below the ones before it, as the Workbench lays out its volumes."""
 
-from fsapp.surfaceapi.v1 import Band, Keycode, KeyDown
+from fsapp.api.surface.v1 import Band, Keycode, KeyDown
 from fsgui.borderlesswindow import BorderlessWindow
 from fsgui.layout import VerticalLayout
 
@@ -10,8 +10,9 @@ from .drawerwindow import open_item
 from .icon import ICON_SIZE, WorkspaceIcon
 from .items import WorkspaceItem
 
-# From the client area's top left corner, in design units.
-MARGIN = (16, 16)
+# From the client area's top left corner, in design units: below the alpha pill under the title bar
+# (app/alphapill.py), which is in front of the backdrop.
+MARGIN = (16, 60)
 ICON_GAP = 8
 
 

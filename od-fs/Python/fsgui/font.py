@@ -1,11 +1,16 @@
 from enum import Enum
 
-from fsapp.surfaceapi.v1 import Font as LoadedFont
+from fsapp.api.surface.v1 import Font as LoadedFont
 
 from .scale import get_scale, scaled, units_from_pixel_size
 
 # The size of widgets' text, in design units.
-UI_FONT_SIZE = 13
+UI_FONT_SIZE = 14
+# The size of descriptions: the line or two of explanation under a setting (in the secondary text
+# colour), in design units.
+UI_DESCRIPTION_FONT_SIZE = 13
+# The size of windows' titles in their title bars, in design units.
+UI_TITLE_FONT_SIZE = 14
 
 
 class FontWeight(Enum):
